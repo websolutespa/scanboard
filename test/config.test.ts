@@ -52,6 +52,7 @@ describe('scanboard.json', () => {
       gitleaks: { allowlists: [{ description: 'downloaded datasets', paths: ['^\\.data[\\\\/]datasets[\\\\/]'] }] },
       semgrep: { configs: ['p/javascript'] },
       codeql: { pathsIgnore: ['node_modules'], packCheckDays: 7 },
+      sonarqube: { exclusions: [' test\\fixtures/** ', 'vendor/**'], keepServer: true },
     });
     expect(c.dataDir).toBe('.data');
     expect(c.checks).toEqual(['audit', 'codeql']);
@@ -65,6 +66,8 @@ describe('scanboard.json', () => {
     expect(c.gitleaks.allowlists).toHaveLength(1);
     expect(c.semgrep.configs).toEqual(['p/javascript']);
     expect(c.codeql).toEqual({ pathsIgnore: ['node_modules'], packCheckDays: 7 });
+    expect(c.sonarqube).toEqual({ exclusions: ['test/fixtures/**', 'vendor/**'], keepServer: true });
+    expect(parseConfig({}).sonarqube).toEqual({ exclusions: [], keepServer: false });
   });
 
   it('every problem reported at once, typos included', () => {
@@ -76,12 +79,16 @@ describe('scanboard.json', () => {
         image: { tag: 'x' },
         semgrep: { configs: ['--config=/etc/passwd'] },
         codeql: { packCheckDays: 0 },
+        sonarqube: { exclusions: ['a/**,b/**'], keepServer: 'yes', server: 'x' },
         gitleaks: { allowlists: [{ description: 'bad', paths: ['('] }] },
       }),
     ).toThrow(
-      /unknown setting "dataDirr".*"dataDir" must be a folder inside the project.*"checks" must list.*unknown setting "image.tag".*not a regular expression: \(.*"semgrep.configs" must list registry rulesets.*"codeql.packCheckDays"/,
+      /unknown setting "dataDirr".*"dataDir" must be a folder inside the project.*"checks" must list.*unknown setting "image.tag".*not a regular expression: \(.*"semgrep.configs" must list registry rulesets.*"codeql.packCheckDays".*unknown setting "sonarqube.server".*"sonarqube.exclusions" must be a list of globs \(no commas\).*"sonarqube.keepServer" must be true or false/,
     );
     expect(() => parseConfig([])).toThrow(/must be a JSON object/);
+    expect(() => parseConfig({ sonarqube: [] })).toThrow(/^scanboard\.json: "sonarqube" must be an object$/);
+    for (const exclusions of ['x/**', [''], ['  '], [1]])
+      expect(() => parseConfig({ sonarqube: { exclusions } })).toThrow(/"sonarqube\.exclusions" must be a list of globs/);
   });
 
   it('suppressions: kept as written, an entry checked only by the report; not a list of entries, refused', () => {

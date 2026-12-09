@@ -53,7 +53,7 @@ import { existsSync, createWriteStream, mkdirSync, readdirSync, readFileSync, rm
 import { basename, dirname, join, relative } from 'node:path';
 import type { Readable } from 'node:stream';
 import { parseArgs } from 'node:util';
-import { fmt } from './cli-steps.mjs';
+import { fmt, openInBrowser } from './cli-steps.mjs';
 import { CODEQL_LANGUAGES, codeqlLanguages, type CodeqlLanguage } from './codeql-languages.mjs';
 import { loadFindings } from './codeql-report.mjs';
 import { CONFIG_FILE, loadProjectOrExit, projectDir, repositoryFiles, scannedImage, scannerArgs, type ProjectSpec } from './config.mjs';
@@ -134,7 +134,7 @@ const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep
   -h, --help
   -v, --version    scanboard's version
 
-Other commands: scanboard init · scanboard doctor · scanboard sbom · scanboard tool <gitleaks|semgrep|codeql> [options]`;
+Other commands: scanboard init · scanboard doctor · scanboard sbom · scanboard tool <gitleaks|semgrep|codeql|sonarqube> [options]`;
 
 let parsed: {
   values: {
@@ -1219,28 +1219,6 @@ process.on('exit', () => {
   }
 });
 process.on('SIGINT', () => process.exit(130));
-
-/**
- * The default browser, through the platform's opener; a failure only means opening the file by hand. Waits for the
- * opener to hand the file over (it exits at once), up to a few seconds: exiting first can kill it on the way, e.g.
- * under tsx (`pnpm dev`), where the browser then never opens.
- */
-function openInBrowser(file: string): Promise<void> {
-  const [cmd, args] =
-    process.platform === 'win32' ? ['explorer.exe', [file]] : process.platform === 'darwin' ? ['open', [file]] : ['xdg-open', [file]];
-  const failed = () => console.log(`Couldn't open the browser: open ${file} yourself.`);
-  return new Promise((done) => {
-    try {
-      const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
-      const timer = setTimeout(() => (child.unref(), done()), 5000);
-      child.on('exit', () => (clearTimeout(timer), done()));
-      child.on('error', () => (clearTimeout(timer), failed(), done()));
-    } catch {
-      failed();
-      done();
-    }
-  });
-}
 
 // ---------- main
 

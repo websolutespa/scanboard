@@ -5,7 +5,9 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "$schema": { "type": "string" },
+    "$schema": {
+      "type": "string"
+    },
     "dataDir": {
       "description": "Git-ignored folder for every scanner's output (<dataDir>/security, /codeql, /gitleaks, /semgrep).",
       "type": "string",
@@ -19,12 +21,16 @@
         "additionalProperties": false,
         "required": ["type", "path"],
         "properties": {
-          "type": { "enum": ["node", "python", "dotnet", "php"] },
+          "type": {
+            "enum": ["node", "python", "dotnet", "php"]
+          },
           "path": {
             "description": "Relative to the repository root, \".\" for the root: a folder (node, python, php), or a solution or project file (dotnet).",
             "type": "string",
             "minLength": 1,
-            "not": { "pattern": "^([\\\\/]|[a-zA-Z]:)|(^|[\\\\/])\\.\\.([\\\\/]|$)" }
+            "not": {
+              "pattern": "^([\\\\/]|[a-zA-Z]:)|(^|[\\\\/])\\.\\.([\\\\/]|$)"
+            }
           }
         }
       }
@@ -32,7 +38,9 @@
     "checks": {
       "description": "The checks `scanboard` runs when none is named. `trivy` is the alternative to `scout`: list one of them.",
       "type": "array",
-      "items": { "enum": ["audit", "eol", "scout", "trivy", "secrets", "semgrep", "codeql"] },
+      "items": {
+        "enum": ["audit", "eol", "scout", "trivy", "secrets", "semgrep", "codeql"]
+      },
       "minItems": 1,
       "uniqueItems": true,
       "default": ["audit", "eol", "scout", "secrets", "semgrep", "codeql"]
@@ -46,12 +54,21 @@
           "description": "The image the image checks read and scanboard --build tags. Default: <folder>:latest; read as <folder>:local (the tag before 0.7) when only that exists.",
           "type": "string"
         },
-        "context": { "description": "Build context.", "type": "string", "default": "." },
-        "dockerfile": { "description": "Dockerfile path, when it isn't <context>/Dockerfile.", "type": "string" },
+        "context": {
+          "description": "Build context.",
+          "type": "string",
+          "default": "."
+        },
+        "dockerfile": {
+          "description": "Dockerfile path, when it isn't <context>/Dockerfile.",
+          "type": "string"
+        },
         "buildArgs": {
           "description": "Extra `docker build` arguments, e.g. [\"--secret\", \"id=npm_token,env=NPM_TOKEN\"].",
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": []
         }
       }
@@ -63,17 +80,33 @@
       "properties": {
         "app": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": ["src/", "app/", "pages/", "components/", "lib/", "middleware.ts", "middleware.js", "proxy.ts", "proxy.js"]
         },
-        "scripts": { "type": "array", "items": { "type": "string" }, "default": ["scripts/"] },
-        "tests": { "type": "array", "items": { "type": "string" }, "default": ["test/", "tests/", "__tests__/", "e2e/"] }
+        "scripts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": ["scripts/"]
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": ["test/", "tests/", "__tests__/", "e2e/"]
+        }
       }
     },
     "envFiles": {
       "description": "Env files whose secret values gitleaks also looks for everywhere else. Default: every .env* in the project root except examples, samples and templates.",
       "type": "array",
-      "items": { "type": "string" }
+      "items": {
+        "type": "string"
+      }
     },
     "gitleaks": {
       "type": "object",
@@ -86,25 +119,40 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["description"],
-            "anyOf": [{ "required": ["paths"] }, { "required": ["files"] }],
+            "anyOf": [
+              {
+                "required": ["paths"]
+              },
+              {
+                "required": ["files"]
+              }
+            ],
             "properties": {
-              "description": { "type": "string" },
+              "description": {
+                "type": "string"
+              },
               "paths": {
                 "description": "Regular expressions on paths as gitleaks reports them (either slash; in the image, <dataDir>/gitleaks/image.tar!<path in the image>).",
                 "type": "array",
-                "items": { "type": "string" },
+                "items": {
+                  "type": "string"
+                },
                 "minItems": 1
               },
               "files": {
                 "description": "Globs: * within a name, ** across folders, every other character literal. Matched from any folder, inside the image too; a folder covers what's in it.",
                 "type": "array",
-                "items": { "type": "string" },
+                "items": {
+                  "type": "string"
+                },
                 "minItems": 1
               },
               "rules": {
                 "description": "gitleaks rule IDs (e.g. generic-api-key): only these are skipped there. Default: every rule, own secrets included.",
                 "type": "array",
-                "items": { "type": "string" },
+                "items": {
+                  "type": "string"
+                },
                 "minItems": 1
               }
             }
@@ -120,7 +168,10 @@
         "configs": {
           "description": "Semgrep registry rulesets.",
           "type": "array",
-          "items": { "type": "string", "pattern": "^p/[\\w.-]+$" },
+          "items": {
+            "type": "string",
+            "pattern": "^p/[\\w.-]+$"
+          },
           "minItems": 1,
           "default": ["p/default", "p/security-audit", "p/owasp-top-ten", "p/dockerfile"]
         }
@@ -133,7 +184,9 @@
         "pathsIgnore": {
           "description": "Folders CodeQL doesn't extract (the data folder is always added).",
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "default": ["node_modules", ".next"]
         },
         "packCheckDays": {
@@ -141,6 +194,27 @@
           "type": "integer",
           "minimum": 1,
           "default": 14
+        }
+      }
+    },
+    "sonarqube": {
+      "description": "The sonarqube check: code quality (maintainability and reliability) from a local SonarQube Community Build, in Docker.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exclusions": {
+          "description": "Tracked files SonarQube leaves out, as SonarQube globs (`**` across folders), e.g. test fixtures or vendored code. Git-ignored files are already left out.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^,]+$"
+          },
+          "default": []
+        },
+        "keepServer": {
+          "description": "Leave the SonarQube server running after a scan that started it: faster next scans, and its web UI. Default: stopped (it holds about 2 GB of memory).",
+          "type": "boolean",
+          "default": false
         }
       }
     },

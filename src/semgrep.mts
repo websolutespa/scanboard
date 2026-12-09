@@ -17,11 +17,11 @@
  * Exit code: 0 clean · 1 findings · 2 usage error or Docker not running · 3 Semgrep failed.
  */
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createSteps, fmt } from './cli-steps.mjs';
+import { codeKeys } from './code-key.mjs';
 import { loadProjectOrExit, semgrepToken } from './config.mjs';
 import type { SemgrepResults } from './findings.mjs';
 
@@ -108,30 +108,9 @@ function splitErrors(errors: NonNullable<Raw['errors']>): { proOnlyRules: string
 
 const list = (v: string | string[] | undefined) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
 
-/**
- * What identifies a match across runs: the rule, the file and the matched code (each line trimmed), hashed. The code
- * itself stays out of results.json: a secrets rule's match is the secret. Same key whether signed in or not.
- */
-function matchKey(r: RawResult, files: Map<string, string[] | null>): string {
-  if (!files.has(r.path)) {
-    try {
-      files.set(r.path, readFileSync(join(root, r.path), 'utf8').split(/\r?\n/));
-    } catch {
-      files.set(r.path, null);
-    }
-  }
-  const lines = files.get(r.path);
-  const code = lines
-    ? lines
-        .slice(r.start.line - 1, r.end.line)
-        .map((l) => l.trim())
-        .join('\n')
-    : `line ${r.start.line}`;
-  return createHash('sha256').update(`${r.check_id}\0${r.path}\0${code}`).digest('hex').slice(0, 16);
-}
-
+/** Semgrep's JSON, slimmed: a hash of the matched code (code-key.mts) in place of the code. Same key signed in or not. */
 function slim(raw: Raw, signedIn: boolean): SemgrepResults {
-  const files = new Map<string, string[] | null>();
+  const keyOf = codeKeys(root);
   return {
     semgrep: raw.version ?? '?',
     configs,
@@ -147,7 +126,7 @@ function slim(raw: Raw, signedIn: boolean): SemgrepResults {
         message: r.extra.message,
         file: r.path,
         line: r.start.line,
-        key: matchKey(r, files),
+        key: keyOf(r.check_id, r.path, r.start.line, r.end.line),
         cwe: list(m.cwe),
         owasp: list(m.owasp),
         confidence: m.confidence,

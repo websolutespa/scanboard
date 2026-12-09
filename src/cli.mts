@@ -3,7 +3,7 @@
  * The `scanboard` command.
  *
  *   scanboard [checks…] [--build] [--image <name>] [--report-only]   the checks, in parallel, and the report (run.mts)
- *   scanboard tool <gitleaks|semgrep|codeql> [options]               one scanner on its own, with all its options
+ *   scanboard tool <gitleaks|semgrep|codeql|sonarqube> [options]     one scanner on its own, with all its options
  *   scanboard init [--skill]                                         set up the current project
  *   scanboard doctor                                                 check this machine and the project's setup
  *   scanboard sbom [--out <folder>]                                  a CycloneDX SBOM per project (sbom-run.mts)

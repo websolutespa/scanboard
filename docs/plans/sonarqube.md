@@ -83,6 +83,33 @@ on `127.0.0.1` only, a data volume, the scanner's cache volume), on scanboard at
   (`sha256:94ee8e7807f7…`), `sonarsource/sonar-scanner-cli:latest` is SonarScanner CLI 8.5.0.16571
   (`sha256:8bb84373f003…`).
 
+## What phase 2 changed (2026-12-09)
+
+`src/sonarqube-server.mts` (the images, the server's lifecycle, the API client, the reading of its answers) and
+`src/sonarqube.mts` (`scanboard tool sonarqube`), tested with Docker and SonarQube's API faked from responses recorded
+from 26.12 (`test/samples/sonarqube-*.json`), then run for real on scanboard: 43 issues (the spike's 68 without the 25
+security ones), a first run in 1 min 33 s with the server's creation, 65 s from a stopped server. Where it departs from
+the plan below:
+
+- **No metadata file, no writable mount.** The scanner's image runs as a user of its own, which may not write to a
+  folder mounted from a Linux host. The task to wait for is the project's first one newer than its last before the scan
+  (`api/ce/component`), so the repository is the scanner's only mount, read-only.
+- **`node_modules` always left out.** git ignores it, but the scanner walks a folder before asking git: on scanboard,
+  278 warnings, one per pnpm link (Windows junctions, broken inside the container). `**/node_modules/**` in the
+  exclusions removes the walk and the warnings.
+- **Elasticsearch without memory-mapped files** (`-Dnode.store.allow_mmap=false`), so a Linux host doesn't need
+  `vm.max_map_count` raised. Checked on Docker Desktop (Windows); not yet on a Linux host.
+- **The password reaches Docker through a label file** (`--label-file`, deleted at once), never the command line. A
+  password that doesn't log in (a scan stopped before setting it: admin/admin still works) is set then; otherwise the
+  server is recreated.
+- **The scanner's image is amd64 only** (12.5.0.4351, SonarScanner CLI 8.5.0): emulated on Apple silicon. The server's
+  is multi-arch.
+- **Config ahead of phase 5:** `sonarqube.exclusions` and `sonarqube.keepServer` in `scanboard.json` and its schema
+  (a comma in a glob refused: SonarQube reads them as one comma-separated list), `dirs.sonarqube`, and `sonarqube` among
+  the tools of `scanboard tool`. The check itself joins `checks` in phase 4, with its runner.
+- Shared on the way: Semgrep's "hash of the matched code" is `src/code-key.mts` (same hashes, IDs unchanged);
+  `openInBrowser` moved to `cli-steps.mts`, whose steps can now be async.
+
 ## Decisions
 
 1. **Docker for both, a server shared by all repositories.** One container, `scanboard-sonarqube`, started when a scan
@@ -131,18 +158,19 @@ on `127.0.0.1` only, a data volume, the scanner's cache volume), on scanboard at
    password. Start it if stopped; wait for `api/system/status` UP (timeout 3 min); `DB_MIGRATION_NEEDED` means
    recreate, as above. A name conflict on `docker run` means another scan is creating it: wait for UP.
 3. Token: a `GLOBAL_ANALYSIS_TOKEN` named for this run.
-4. Scan: pull `SONAR_SCANNER_IMAGE` if it's missing, run it on the repository mounted read-only, with the cache volume
-   and the check's output folder mounted, the project key, `sonar.sources=.`, SCM on (git's ignore rules apply),
-   `sonar.exclusions` (`sonarqube.exclusions`: tracked files that aren't ours to judge; by default none, plus the data
-   folder when git doesn't ignore it), the `areas.tests` folders as tests, and `sonar.scanner.metadataFilePath` in the
-   output folder. The scanner's output goes to the check's log, as every tool's does.
-5. Poll `api/ce/task?id=<ceTaskId>` (from the metadata file) until it's done, then read:
-   - issues: `api/issues/search?components=<key>&impactSoftwareQualities=MAINTAINABILITY,RELIABILITY&statuses=OPEN,CONFIRMED`,
+4. Scan: pull `SONAR_SCANNER_IMAGE` if it's missing, run it on the repository mounted read-only (the only mount besides
+   the cache volume), with the project key, `sonar.sources=.`, SCM on (git's ignore rules apply), `sonar.exclusions`
+   (`**/node_modules/**` always, `sonarqube.exclusions` for tracked files that aren't ours to judge, the data folder
+   when it's in the project) and the `areas.tests` folders and test file names as tests. The scanner's output goes to
+   the check's log, as every tool's does.
+5. Wait until the server has processed the analysis: `api/ce/component` until its queue is empty and its last task is
+   newer than the one before the scan. Then read:
+   - issues: `api/issues/search?components=<key>&impactSoftwareQualities=MAINTAINABILITY,RELIABILITY&issueStatuses=OPEN,CONFIRMED`,
      paged (500 a page; the API stops at 10,000, more is said as "partial", not hidden);
    - measures: `api/measures/component` (lines of code, functions, complexity, cognitive complexity, duplicated lines
      %, duplicated blocks, technical debt and its ratio, the three ratings) and `api/measures/component_tree` (the ten
      files with the highest cognitive complexity, the ten with the most duplicated lines);
-   - for the rules found: name, language and the URL of their description on rules.sonarsource.com.
+   - for the rules found (`additionalFields=rules`): name and language.
 6. Revoke the token; stop the server if this scan started it and `keepServer` is off.
 7. Write `<dataDir>/sonarqube/results.json` (issues and measures, never source code: the code identifying an issue is
    hashed, as Semgrep's). Exit 0 clean, 1 issues, 2 usage error or Docker not running, 3 SonarQube failed.
@@ -194,14 +222,14 @@ side, is the best way to explore the measures).
 
 ## Phases
 
-| Phase                                                                                                | Estimate   |
-| ---------------------------------------------------------------------------------------------------- | ---------- |
-| 1. ~~To confirm, on the spike's setup~~ done 2026-12-09: see "What phase 1 settled"                  | half a day |
-| 2. `sonarqube.mts`: server lifecycle, token, scan, reading the API, `results.json`; `tool sonarqube` | 1–2 days   |
-| 3. Converter, IDs, samples and tests                                                                 | half a day |
-| 4. `run.mts` runner; Markdown and HTML quality section; exit code; `findings.json` and SARIF         | 1 day      |
-| 5. Config and schema, doctor, README, CHANGELOG, skill recipe                                        | half a day |
-| 6. Later, if .NET projects need it: C#                                                               | 1–2 days   |
+| Phase                                                                                                                                                | Estimate   |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| 1. ~~To confirm, on the spike's setup~~ done 2026-12-09: see "What phase 1 settled"                                                                  | half a day |
+| 2. ~~`sonarqube.mts`: server lifecycle, token, scan, reading the API, `results.json`; `tool sonarqube`~~ done 2026-12-09: see "What phase 2 changed" | 1–2 days   |
+| 3. Converter, IDs, samples and tests                                                                                                                 | half a day |
+| 4. `run.mts` runner; Markdown and HTML quality section; exit code; `findings.json` and SARIF                                                         | 1 day      |
+| 5. Config and schema, doctor, README, CHANGELOG, skill recipe                                                                                        | half a day |
+| 6. Later, if .NET projects need it: C#                                                                                                               | 1–2 days   |
 
 **Phase 6, C#:** the SonarScanner for .NET (`dotnet-sonarscanner`) runs `begin`, then `dotnet build` of each dotnet
 project, then `end`. On the host it needs the .NET SDK (already needed by the dotnet audit) and Java, or it runs in

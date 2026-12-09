@@ -268,8 +268,8 @@ and points to the right tool.
 
 ### 9. Code quality: SonarQube
 
-**Status:** planned 2026-12-09, on the `sonarqube` branch: [sonarqube.md](sonarqube.md). Phase 1 (what the spike
-left open) done the same day; next, the scanner module.
+**Status:** planned 2026-12-09, on the `sonarqube` branch: [sonarqube.md](sonarqube.md). Phases 1 (what the spike
+left open) and 2 (`scanboard tool sonarqube`) done the same day; next, the findings and their IDs.
 
 **Why.** The checks find what's unsafe, not what's in bad shape: reliability bugs, code smells, duplication,
 complexity, technical debt. SonarQube Community Build measures those, free for any code.

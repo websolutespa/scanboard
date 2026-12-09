@@ -79,7 +79,7 @@ export interface Allowlist {
 }
 
 export interface ScanboardConfig {
-  /** git-ignored folder for every scanner's output: <dataDir>/security, /codeql, /gitleaks, /semgrep */
+  /** git-ignored folder for every scanner's output: <dataDir>/security, /codeql, /gitleaks, /semgrep, /sonarqube */
   dataDir: string;
   /** the projects in the repository; when not set, detected at each run (detectProjects) */
   projects?: ProjectSpec[];
@@ -100,6 +100,12 @@ export interface ScanboardConfig {
   gitleaks: { allowlists: Allowlist[] };
   semgrep: { configs: string[] };
   codeql: { pathsIgnore: string[]; packCheckDays: number };
+  sonarqube: {
+    /** globs (SonarQube's: `**` across folders) of tracked files SonarQube leaves out; git-ignored ones are already out */
+    exclusions: string[];
+    /** leave the server running after a scan that started it (faster next scans, its web UI); default: stop it */
+    keepServer: boolean;
+  };
   /** findings accepted on purpose, as written: applySuppressions (findings.mts) reports an invalid entry, doesn't stop */
   suppressions: Suppression[];
 }
@@ -116,6 +122,7 @@ export const DEFAULTS: ScanboardConfig = {
   gitleaks: { allowlists: [] },
   semgrep: { configs: ['p/default', 'p/security-audit', 'p/owasp-top-ten', 'p/dockerfile'] },
   codeql: { pathsIgnore: ['node_modules', '.next'], packCheckDays: 14 },
+  sonarqube: { exclusions: [], keepServer: false },
   suppressions: [],
 };
 
@@ -130,7 +137,11 @@ export function parseConfig(raw: unknown): ScanboardConfig {
   const known = (o: Json, keys: string[], where: string) => {
     for (const k of Object.keys(o)) if (!keys.includes(k) && k !== '$schema') problems.push(`unknown setting "${where}${k}"`);
   };
-  known(raw, ['dataDir', 'projects', 'checks', 'image', 'areas', 'envFiles', 'gitleaks', 'semgrep', 'codeql', 'suppressions'], '');
+  known(
+    raw,
+    ['dataDir', 'projects', 'checks', 'image', 'areas', 'envFiles', 'gitleaks', 'semgrep', 'codeql', 'sonarqube', 'suppressions'],
+    '',
+  );
   const c: ScanboardConfig = structuredClone(DEFAULTS);
 
   if (raw.projects !== undefined) {
@@ -261,6 +272,24 @@ export function parseConfig(raw: unknown): ScanboardConfig {
         if (typeof d !== 'number' || !Number.isInteger(d) || d < 1)
           problems.push('"codeql.packCheckDays" must be a whole number of days, 1 or more');
         else c.codeql.packCheckDays = d;
+      }
+    }
+  }
+  if (raw.sonarqube !== undefined) {
+    if (!isObject(raw.sonarqube)) problems.push('"sonarqube" must be an object');
+    else {
+      known(raw.sonarqube, ['exclusions', 'keepServer'], 'sonarqube.');
+      const x = raw.sonarqube.exclusions;
+      if (x !== undefined) {
+        // SonarQube reads them as one comma-separated property: a comma would split a glob in two
+        if (!isStrings(x) || x.some((p) => !p.trim() || p.includes(',')))
+          problems.push('"sonarqube.exclusions" must be a list of globs (no commas), e.g. ["test/fixtures/**"]');
+        else c.sonarqube.exclusions = x.map((p) => p.trim().replace(/\\/g, '/'));
+      }
+      const k = raw.sonarqube.keepServer;
+      if (k !== undefined) {
+        if (typeof k !== 'boolean') problems.push('"sonarqube.keepServer" must be true or false');
+        else c.sonarqube.keepServer = k;
       }
     }
   }
@@ -466,7 +495,7 @@ export interface Project {
   /** where `projects` came from */
   projectsFrom: 'config' | 'detected';
   /** absolute paths of each scanner's output folder */
-  dirs: { data: string; security: string; codeql: string; gitleaks: string; semgrep: string };
+  dirs: { data: string; security: string; codeql: string; gitleaks: string; semgrep: string; sonarqube: string };
   /**
    * The data folder's path in the project (forward slashes), which the scans then skip and git must ignore: dataDir,
    * or where --data-dir put it. Undefined when --data-dir put it outside the project: nothing in the project changes.
@@ -615,6 +644,7 @@ export function loadProject(root = findRoot()): Project {
       codeql: join(data, 'codeql'),
       gitleaks: join(data, 'gitleaks'),
       semgrep: join(data, 'semgrep'),
+      sonarqube: join(data, 'sonarqube'),
     },
     dataInProject: inProject.startsWith('..') || isAbsolute(inProject) ? undefined : inProject.replace(/\\/g, '/'),
     imageName: config.image.name ?? defaultImageName(root),
@@ -631,7 +661,7 @@ export function loadProjectOrExit(): Project {
   }
 }
 
-export const SCANNERS = ['gitleaks', 'semgrep', 'codeql'] as const;
+export const SCANNERS = ['gitleaks', 'semgrep', 'codeql', 'sonarqube'] as const;
 
 /**
  * The node arguments that start one of this package's scanners: the compiled .mjs when installed, the .mts source

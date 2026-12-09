@@ -1,0 +1,57 @@
+{
+  "paging": {
+    "pageIndex": 1,
+    "pageSize": 3,
+    "total": 31
+  },
+  "baseComponent": {
+    "key": "scanboard-53ecb3",
+    "name": "scanboard",
+    "qualifier": "TRK",
+    "measures": []
+  },
+  "components": [
+    {
+      "key": "scanboard-53ecb3:src/findings.mts",
+      "name": "findings.mts",
+      "qualifier": "FIL",
+      "path": "src/findings.mts",
+      "language": "ts",
+      "measures": [
+        {
+          "metric": "cognitive_complexity",
+          "value": "526",
+          "bestValue": false
+        }
+      ]
+    },
+    {
+      "key": "scanboard-53ecb3:src/eol.mts",
+      "name": "eol.mts",
+      "qualifier": "FIL",
+      "path": "src/eol.mts",
+      "language": "ts",
+      "measures": [
+        {
+          "metric": "cognitive_complexity",
+          "value": "411",
+          "bestValue": false
+        }
+      ]
+    },
+    {
+      "key": "scanboard-53ecb3:src/run.mts",
+      "name": "run.mts",
+      "qualifier": "FIL",
+      "path": "src/run.mts",
+      "language": "ts",
+      "measures": [
+        {
+          "metric": "cognitive_complexity",
+          "value": "332",
+          "bestValue": false
+        }
+      ]
+    }
+  ]
+}

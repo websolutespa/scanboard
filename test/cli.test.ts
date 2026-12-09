@@ -229,7 +229,7 @@ describe('scanboard: --version and tool', () => {
     fakeTools();
     const r = await cli(repo, argv);
     expect(r.code).toBe(2);
-    expect(r.err).toMatch(/^Usage: scanboard tool <gitleaks\|semgrep\|codeql> \[options\]/);
+    expect(r.err).toMatch(/^Usage: scanboard tool <gitleaks\|semgrep\|codeql\|sonarqube> \[options\]/);
     expect(calls().filter((c) => c.cmd === process.execPath)).toEqual([]);
   });
 });

@@ -1,0 +1,70 @@
+{
+  "component": {
+    "key": "scanboard-53ecb3",
+    "name": "scanboard",
+    "qualifier": "TRK",
+    "measures": [
+      {
+        "metric": "complexity",
+        "value": "3089"
+      },
+      {
+        "metric": "duplicated_lines_density",
+        "value": "0.0",
+        "bestValue": true
+      },
+      {
+        "metric": "ncloc_language_distribution",
+        "value": "docker=19;ts=8116;web=66"
+      },
+      {
+        "metric": "functions",
+        "value": "872"
+      },
+      {
+        "metric": "software_quality_maintainability_remediation_effort",
+        "value": "2",
+        "bestValue": false
+      },
+      {
+        "metric": "sqale_debt_ratio",
+        "value": "0.3",
+        "bestValue": false
+      },
+      {
+        "metric": "software_quality_maintainability_debt_ratio",
+        "value": "0.0",
+        "bestValue": true
+      },
+      {
+        "metric": "sqale_index",
+        "value": "662",
+        "bestValue": false
+      },
+      {
+        "metric": "cognitive_complexity",
+        "value": "3035",
+        "bestValue": false
+      },
+      {
+        "metric": "duplicated_blocks",
+        "value": "0",
+        "bestValue": true
+      },
+      {
+        "metric": "ncloc",
+        "value": "8201"
+      },
+      {
+        "metric": "software_quality_reliability_rating",
+        "value": "4.0",
+        "bestValue": false
+      },
+      {
+        "metric": "software_quality_maintainability_rating",
+        "value": "1.0",
+        "bestValue": true
+      }
+    ]
+  }
+}

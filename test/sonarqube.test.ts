@@ -1,0 +1,792 @@
+/**
+ * `scanboard tool sonarqube` (src/sonarqube.mts) and the server it runs (src/sonarqube-server.mts), in a temporary
+ * repository with Docker faked (test/harness.mts) and SonarQube's web API faked behind fetch, answering from responses
+ * recorded from SonarQube 26.12 (test/samples/sonarqube-*.json): the server created, started, recreated or left alone,
+ * its password never on a command line, the scanner's arguments and token, the results written, what's printed, the
+ * server stopped or not at the end, and the exit codes.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { codeKeys } from '../src/code-key.mjs';
+import {
+  backoff,
+  CACHE_VOLUME,
+  DATA_VOLUME,
+  projectKey,
+  ratingLetter,
+  readIssues,
+  readMeasures,
+  scannerRunArgs,
+  serverPort,
+  serverState,
+  SERVER,
+  SERVER_ENV,
+  SonarApi,
+  SONAR_SCANNER_IMAGE,
+  SONARQUBE_IMAGE,
+  testGlobs,
+  type Docker,
+  type RawIssue,
+} from '../src/sonarqube-server.mjs';
+import { calls, fakeTools, runScript, tempRepo, tool, type Call, type Handler, type Reply } from './harness.mjs';
+
+vi.mock('node:child_process', async (real) => (await import('./harness.mjs')).childProcessMock(await real()));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const sample = (name: string) => JSON.parse(readFileSync(join(import.meta.dirname, 'samples', name), 'utf8'));
+const ISSUES = sample('sonarqube-issues.json') as { issues: RawIssue[]; rules: { key: string; name: string; lang: string }[] };
+const MEASURES = sample('sonarqube-measures.json');
+const TREE = sample('sonarqube-component-tree.json');
+const PORT = 59999;
+const BASE = `http://127.0.0.1:${PORT}`;
+/** the project the samples come from: their issues' components are `<it>:<file>` */
+const SAMPLE_KEY = 'scanboard-53ecb3';
+
+// ---------- a fake SonarQube, behind fetch
+
+interface FakeSonar {
+  /** what api/system/status answers, in turn (the last one from then on); undefined: not answering */
+  statuses: (string | undefined)[];
+  /** the admin password the server accepts */
+  password: string;
+  /** the last processed analysis task; each scan adds one */
+  task?: { id: string; status: string; errorMessage?: string };
+  tasks: number;
+  /** the status of the task the next scan makes */
+  nextStatus: string;
+  /** how many times api/ce/component still shows the new task queued */
+  queued: number;
+  /** api/user_tokens/revoke fails */
+  revokeFails?: boolean;
+  issues: RawIssue[];
+  /** the total the issues API reports (default: the issues' count) */
+  total?: number;
+  projectExists: boolean;
+  tokens: string[];
+  revoked: string[];
+  /** every request: method and path */
+  requests: string[];
+}
+
+function fakeSonar(o: Partial<FakeSonar> = {}): FakeSonar {
+  return {
+    statuses: ['UP'],
+    password: 'admin',
+    tasks: 0,
+    nextStatus: 'SUCCESS',
+    queued: 0,
+    issues: [],
+    projectExists: true,
+    tokens: [],
+    revoked: [],
+    requests: [],
+    ...o,
+  };
+}
+
+/** The issues of the samples, for a project with this key (the samples' are another project's). */
+const issuesFor = (key: string): RawIssue[] => ISSUES.issues.map((i) => ({ ...i, component: i.component.replace(SAMPLE_KEY, key) }));
+
+function stubFetch(s: FakeSonar) {
+  const json = (v: unknown, status = 200) => new Response(v === undefined ? null : JSON.stringify(v), { status });
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
+    const url = new URL(input);
+    expect(url.origin).toBe(BASE);
+    const method = init.method ?? 'GET';
+    const path = url.pathname.slice(1);
+    s.requests.push(`${method} ${path}`);
+    const params = method === 'POST' ? new URLSearchParams(String(init.body ?? '')) : url.searchParams;
+    if (path === 'api/system/status') {
+      const status = s.statuses.length > 1 ? s.statuses.shift() : s.statuses[0];
+      if (status === undefined) throw new TypeError('fetch failed');
+      return json({ status, version: '26.12.0.136340' });
+    }
+    const auth = Buffer.from(String((init.headers as Record<string, string>).Authorization).replace(/^Basic /, ''), 'base64').toString();
+    const authorized = auth === `admin:${s.password}`;
+    if (path === 'api/authentication/validate') return json({ valid: authorized });
+    if (!authorized) return json({ errors: [{ msg: 'Unauthorized' }] }, 401);
+    switch (path) {
+      case 'api/users/change_password':
+        expect(params.get('previousPassword')).toBe(s.password);
+        s.password = params.get('password')!;
+        return json(undefined, 204);
+      case 'api/user_tokens/generate': {
+        expect(params.get('type')).toBe('GLOBAL_ANALYSIS_TOKEN');
+        s.tokens.push(params.get('name')!);
+        return json({ name: params.get('name'), token: `squ_fake_${s.tokens.length}` });
+      }
+      case 'api/user_tokens/revoke':
+        if (s.revokeFails) return json({ errors: [{ msg: 'Insufficient privileges' }] }, 403);
+        s.revoked.push(params.get('name')!);
+        return json(undefined, 204);
+      case 'api/ce/component':
+        if (!s.task) return json({ errors: [{ msg: `Component key '${params.get('component')}' not found` }] }, 404);
+        if (s.queued > 0)
+          return (s.queued--, json({ queue: [{ id: 'queued', status: 'IN_PROGRESS' }], current: { id: 'older', status: 'SUCCESS' } }));
+        return json({ queue: [], current: { ...s.task, executedAt: '2026-12-09T18:32:07+0000', executionTimeMs: 2750 } });
+      case 'api/components/show':
+        return s.projectExists ? json({ component: { key: params.get('component') } }) : json({ errors: [{ msg: 'not found' }] }, 404);
+      case 'api/issues/search': {
+        expect(params.get('impactSoftwareQualities')).toBe('MAINTAINABILITY,RELIABILITY');
+        expect(params.get('issueStatuses')).toBe('OPEN,CONFIRMED');
+        const ps = Number(params.get('ps'));
+        const p = Number(params.get('p'));
+        const page = s.issues.slice((p - 1) * ps, p * ps);
+        return json({ paging: { pageIndex: p, pageSize: ps, total: s.total ?? s.issues.length }, issues: page, rules: ISSUES.rules });
+      }
+      case 'api/measures/component':
+        return json(MEASURES);
+      case 'api/measures/component_tree':
+        // the duplicated-lines tree: no file has any
+        return json(params.get('metricKeys') === 'cognitive_complexity' ? TREE : { components: [] });
+    }
+    return json({ errors: [{ msg: `unexpected ${method} ${path}` }] }, 400);
+  });
+}
+
+// ---------- a fake Docker, holding the server's container
+
+interface FakeDocker {
+  container?: { running: boolean; labels: Record<string, string> };
+  images: Set<string>;
+  network: boolean;
+  /** the docker run answering for the scanner */
+  scanner?: Reply;
+  /** answers instead of the usual success */
+  create?: Reply;
+  start?: Reply;
+  /** what the server does when the container (re)starts: the statuses it answers then */
+  onStart?: () => void;
+}
+
+const labelsOf = (call: Call) => {
+  const file = call.args[call.args.indexOf('--label-file') + 1];
+  return Object.fromEntries(
+    readFileSync(file, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
+  );
+};
+
+function fakeDocker(d: FakeDocker, s: FakeSonar): Handler[] {
+  return [
+    tool('docker', { stdout: '29.10.1' }, (a) => a[0] === 'version'),
+    tool(
+      'docker',
+      () =>
+        d.container
+          ? { stdout: `${d.container.running} ${JSON.stringify(d.container.labels)}\n` }
+          : { status: 1, stderr: `Error: No such container: ${SERVER}` },
+      (a) => a[0] === 'container' && a[1] === 'inspect',
+    ),
+    tool(
+      'docker',
+      (c) => (d.images.has(c.args[2]) ? { stdout: 'sha256:x' } : { status: 1 }),
+      (a) => a[0] === 'image' && a[1] === 'inspect',
+    ),
+    tool(
+      'docker',
+      (c) => ({ effect: () => d.images.add(c.args[2]) }),
+      (a) => a[0] === 'pull',
+    ),
+    tool(
+      'docker',
+      () => (d.network ? { stdout: SERVER } : { status: 1 }),
+      (a) => a[0] === 'network' && a[1] === 'inspect',
+    ),
+    tool('docker', { effect: () => (d.network = true) }, (a) => a[0] === 'network' && a[1] === 'create'),
+    tool(
+      'docker',
+      (c) =>
+        d.create ?? {
+          stdout: 'abc123\n',
+          effect: () => {
+            d.container = { running: true, labels: labelsOf(c) };
+            s.password = 'admin';
+            s.task = undefined; // a new database
+            d.onStart?.();
+          },
+        },
+      (a) => a[0] === 'run' && a[1] === '-d',
+    ),
+    tool(
+      'docker',
+      () => d.start ?? { effect: () => ((d.container!.running = true), d.onStart?.()) },
+      (a) => a[0] === 'start',
+    ),
+    tool('docker', { effect: () => d.container && (d.container.running = false) }, (a) => a[0] === 'stop'),
+    tool('docker', { effect: () => (d.container = undefined) }, (a) => a[0] === 'rm'),
+    tool('docker', {}, (a) => a[0] === 'volume' && a[1] === 'rm'),
+    tool('docker', { stdout: `127.0.0.1:${PORT}\n` }, (a) => a[0] === 'port'),
+    tool('docker', { stdout: 'ERROR es: bootstrap checks failed\n' }, (a) => a[0] === 'logs'),
+    tool(
+      'docker',
+      () =>
+        d.scanner ?? {
+          stdout: 'INFO  EXECUTION SUCCESS\n',
+          effect: () => (s.task = { id: `task-${++s.tasks}`, status: s.nextStatus }),
+        },
+      (a) => a[0] === 'run' && a[1] === '--rm',
+    ),
+  ];
+}
+
+/** A server as scanboard leaves it: from the pinned image, with its password. */
+const ours = (running: boolean, password = 'pw-from-label-1A!') => ({
+  running,
+  labels: { 'scanboard.image': SONARQUBE_IMAGE, 'scanboard.password': password },
+});
+
+function setup(o: { docker?: Partial<FakeDocker>; sonar?: Partial<FakeSonar>; files?: Record<string, string> } = {}) {
+  const repo = tempRepo({ '.gitignore': '/.scanboard/\n', 'package.json': '{}', 'src/a.ts': 'export const a = 1;\n', ...o.files });
+  const key = projectKey(repo);
+  const s = fakeSonar({ issues: issuesFor(key), ...o.sonar });
+  const d: FakeDocker = { images: new Set([SONARQUBE_IMAGE, SONAR_SCANNER_IMAGE]), network: true, ...o.docker };
+  if (d.container?.labels['scanboard.password'] && !o.sonar?.password) s.password = d.container.labels['scanboard.password'];
+  stubFetch(s);
+  fakeTools(...fakeDocker(d, s));
+  const run = (argv: string[] = []) => runScript('sonarqube', { cwd: repo, argv, env: { SCANBOARD_DATA_DIR: undefined } });
+  const results = join(repo, '.scanboard', 'sonarqube', 'results.json');
+  const dockerCalls = () => calls().filter((c) => c.cmd === 'docker');
+  const did = (...prefix: string[]) => dockerCalls().some((c) => prefix.every((p, i) => c.args[i] === p));
+  return { repo, key, s, d, run, results, dockerCalls, did };
+}
+
+const scannerCall = () => calls().find((c) => c.cmd === 'docker' && c.args[0] === 'run' && c.args[1] === '--rm')!;
+
+describe('scanboard tool sonarqube: a scan', () => {
+  it('the first one: images pulled, the server created with its password in a label file, the results read; exit 1, server stopped', async () => {
+    const t = setup({ docker: { images: new Set(), network: false }, sonar: { statuses: [undefined, 'STARTING', 'UP'] } });
+    let labels: Record<string, string> = {};
+    t.d.onStart = () => (labels = t.d.container!.labels);
+    const r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+
+    // both images pulled once, by digest
+    expect(
+      t
+        .dockerCalls()
+        .filter((c) => c.args[0] === 'pull')
+        .map((c) => c.args),
+    ).toEqual([
+      ['pull', '--quiet', SONARQUBE_IMAGE],
+      ['pull', '--quiet', SONAR_SCANNER_IMAGE],
+    ]);
+    expect(t.did('network', 'create', SERVER)).toBe(true);
+    const create = t.dockerCalls().find((c) => c.args[0] === 'run' && c.args[1] === '-d')!;
+    expect(create.args).toEqual([
+      'run',
+      '-d',
+      '--name',
+      SERVER,
+      '--network',
+      SERVER,
+      '-p',
+      '127.0.0.1::9000',
+      '--mount',
+      `type=volume,source=${DATA_VOLUME},target=/opt/sonarqube/data`,
+      '--label-file',
+      expect.any(String),
+      ...Object.entries(SERVER_ENV).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
+      SONARQUBE_IMAGE,
+    ]);
+    // the password: random, in the label file only (deleted once the container has it), then set as admin's
+    const password = labels['scanboard.password'];
+    expect(password).toMatch(/^[\w-]{32}Aa1!$/);
+    expect(labels['scanboard.image']).toBe(SONARQUBE_IMAGE);
+    expect(existsSync(create.args[create.args.indexOf('--label-file') + 1])).toBe(false);
+    expect(calls().some((c) => c.args.some((a) => a.includes(password)))).toBe(false);
+    expect(t.s.password).toBe(password);
+    expect(r.out).not.toContain(password);
+
+    // the scanner: the repository read-only, the token by name only, revoked at the end
+    const scan = scannerCall();
+    expect(scan.args.slice(0, 11)).toEqual([
+      'run',
+      '--rm',
+      '--network',
+      SERVER,
+      '-e',
+      'SONAR_TOKEN',
+      '--mount',
+      `type=bind,source=${t.repo},target=/usr/src,readonly`,
+      '--mount',
+      `type=volume,source=${CACHE_VOLUME},target=/opt/sonar-scanner/.sonar/cache`,
+      SONAR_SCANNER_IMAGE,
+    ]);
+    expect(scan.args).toContain(`-Dsonar.projectKey=${t.key}`);
+    expect(scan.env?.SONAR_TOKEN).toBe('squ_fake_1');
+    expect(scan.args.join(' ')).not.toContain('squ_fake_1');
+    expect(r.out).not.toContain('squ_fake_1');
+    expect(t.s.revoked).toEqual(t.s.tokens);
+    expect(t.s.tokens[0]).toMatch(new RegExp(`^scanboard-${t.key}-\\d+$`));
+
+    // the results: the sample's issues and measures, a hash in place of the code
+    const results = JSON.parse(readFileSync(t.results, 'utf8'));
+    expect(results).toMatchObject({
+      sonarqube: '26.12.0.136340',
+      scanner: '8.5.0.16571',
+      projectKey: t.key,
+      analyzedAt: '2026-12-09T18:32:07+0000',
+      notRead: 0,
+      notAnalyzed: [],
+      measures: {
+        ncloc: 8201,
+        functions: 872,
+        cognitiveComplexity: 3035,
+        duplicatedLinesDensity: 0,
+        technicalDebtMinutes: 2,
+        ratings: { maintainability: 'A', reliability: 'D' },
+        languages: { docker: 19, ts: 8116, web: 66 },
+      },
+      mostComplex: [
+        { file: 'src/findings.mts', value: 526 },
+        { file: 'src/eol.mts', value: 411 },
+        { file: 'src/run.mts', value: 332 },
+      ],
+      mostDuplicated: [],
+    });
+    expect(results.issues).toHaveLength(4);
+    expect(results.issues[2]).toEqual({
+      rule: 'typescript:S2871',
+      ruleName: '"Array.prototype.sort()" and "Array.prototype.toSorted()" should use a compare function',
+      language: 'ts',
+      file: 'src/config.mts',
+      line: 401,
+      endLine: 401,
+      message: 'Provide a compare function that depends on "String.localeCompare", to reliably sort elements alphabetically.',
+      effort: '10min',
+      impacts: [{ quality: 'RELIABILITY', severity: 'HIGH' }],
+      key: expect.stringMatching(/^[0-9a-f]{16}$/),
+    });
+
+    expect(r.out).toMatch(/4 issue\(s\) in 8201 lines of code \(ts 8116, web 66, docker 19\)/);
+    expect(r.out).toMatch(/Maintainability A · reliability D · duplication 0% · cognitive complexity 3035 · technical debt 2 min/);
+    expect(r.out).toMatch(/\[HIGH reliability\] typescript:S2871\n {4}src\/config\.mts:401 {2}Provide a compare function/);
+    expect(r.out).toMatch(/created the server \(SonarQube 26\.12\.0\.136340\)/);
+    expect(r.out).toMatch(
+      /▶ \[1\/4\] SonarQube server[\s\S]*▶ \[2\/4\] Scan[\s\S]*▶ \[3\/4\] Server processing[\s\S]*processed in 2\.8s[\s\S]*▶ \[4\/4\] Read results/,
+    );
+    // started by this scan: stopped when it ends
+    expect(r.out).toMatch(/Stopping the SonarQube server \(this scan started it/);
+    expect(t.d.container!.running).toBe(false);
+    expect(t.dockerCalls().at(-1)!.args).toEqual(['stop', '-t', '60', SERVER]);
+  });
+
+  it('a running server is used as it is, and left running; a clean project: exit 0', async () => {
+    const t = setup({ docker: { container: ours(true) }, sonar: { issues: [], task: { id: 'old', status: 'SUCCESS' } } });
+    const r = await t.run();
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(t.did('run', '-d')).toBe(false);
+    expect(t.did('start')).toBe(false);
+    expect(t.did('stop')).toBe(false);
+    expect(t.did('pull')).toBe(false);
+    expect(r.out).toMatch(/the server is running/);
+    expect(r.out).toMatch(/\n0 issue\(s\) in 8201 lines of code/);
+    expect(JSON.parse(readFileSync(t.results, 'utf8')).issues).toEqual([]);
+  });
+
+  it('a stopped server is started, then stopped; kept running with --keep-server or "keepServer": true', async () => {
+    let t = setup({ docker: { container: ours(false) } });
+    let r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(r.out).toMatch(/started the server \(it was stopped\)/);
+    expect(t.did('start', SERVER)).toBe(true);
+    expect(t.did('stop')).toBe(true);
+
+    t = setup({ docker: { container: ours(false) } });
+    r = await t.run(['--keep-server']);
+    expect(t.did('start', SERVER)).toBe(true);
+    expect(t.did('stop')).toBe(false);
+    expect(r.out).not.toMatch(/Stopping/);
+
+    t = setup({ docker: { container: ours(false) }, files: { 'scanboard.json': JSON.stringify({ sonarqube: { keepServer: true } }) } });
+    await t.run();
+    expect(t.did('stop')).toBe(false);
+  });
+
+  it("a server from another image, or not scanboard's, is removed with its data and created again", async () => {
+    const labelSets: Record<string, string>[] = [
+      { 'scanboard.image': 'sonarqube:26.11.0.134175-community@sha256:old', 'scanboard.password': 'x' },
+      {},
+    ];
+    for (const labels of labelSets) {
+      const t = setup({ docker: { container: { running: true, labels } } });
+      const r = await t.run();
+      expect(r.code, r.out + r.err).toBe(1);
+      const order = t.dockerCalls().map((c) => c.args.slice(0, 2).join(' '));
+      expect(order.indexOf('rm -f')).toBeLessThan(order.indexOf('volume rm'));
+      expect(order.indexOf('volume rm')).toBeLessThan(order.indexOf('run -d'));
+      expect(t.did('volume', 'rm', DATA_VOLUME)).toBe(true);
+      expect(r.out).toMatch(/removing the server and its data, to create it again/);
+      expect(r.out).toMatch(
+        labels['scanboard.image'] ? /the server runs sonarqube:26\.11\.0\.134175-community,/ : /an image scanboard did not label/,
+      );
+    }
+  });
+
+  it('a database from another version is replaced once; a second time, the scan fails (exit 3)', async () => {
+    let t = setup({ docker: { container: ours(false) }, sonar: { statuses: ['DB_MIGRATION_NEEDED'] } });
+    t.d.onStart = () => (t.s.statuses = ['UP']);
+    t.d.onStart = (() => {
+      let starts = 0;
+      // the restart of the old server asks for a migration; the new one is fine
+      return () => (t.s.statuses = [++starts === 1 ? 'DB_MIGRATION_NEEDED' : 'UP']);
+    })();
+    let r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(r.out).toMatch(/its database is from another SonarQube version \(the embedded one cannot be upgraded\): removing/);
+    expect(t.did('volume', 'rm', DATA_VOLUME)).toBe(true);
+
+    t = setup({ docker: { container: ours(true) }, sonar: { statuses: ['DB_MIGRATION_NEEDED'] } });
+    t.d.onStart = () => (t.s.statuses = ['DB_MIGRATION_NEEDED']);
+    r = await t.run();
+    expect(r.code, r.out + r.err).toBe(3);
+    expect(r.out).toMatch(/✖ the SonarQube server is DB_MIGRATION_NEEDED\. Its last log lines:\nERROR es: bootstrap checks failed/);
+    expect(existsSync(t.results)).toBe(false);
+  });
+
+  it("a password that doesn't log in: admin/admin gets it set; otherwise the server is recreated, and a second failure is exit 3", async () => {
+    // a scan that stopped between creating the server and setting its password
+    let t = setup({ docker: { container: ours(true, 'set-later-1A!') }, sonar: { password: 'admin' } });
+    let r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(t.s.password).toBe('set-later-1A!');
+    expect(t.did('run', '-d')).toBe(false);
+
+    // someone changed it: recreated, its new password set
+    t = setup({ docker: { container: ours(true, 'label-1A!') }, sonar: { password: 'changed-by-hand' } });
+    r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(r.out).toMatch(/its admin password isn't the one scanboard set: removing/);
+    expect(t.did('run', '-d')).toBe(true);
+
+    // and when even the new server won't take it
+    t = setup({ docker: { container: ours(true, 'label-1A!') }, sonar: { password: 'changed-by-hand' } });
+    t.d.onStart = () => (t.s.password = 'something-else');
+    r = await t.run();
+    expect(r.code, r.out + r.err).toBe(3);
+    expect(r.out).toMatch(/✖ can't log in to the SonarQube server, even after creating it again/);
+  });
+
+  it('a server that stops while starting, or never answers: exit 3 with its last log lines', async () => {
+    const t = setup({ docker: { container: ours(false) }, sonar: { statuses: [undefined] } });
+    t.d.onStart = () => (t.d.container!.running = false); // it exits at once
+    const r = await t.run();
+    expect(r.code, r.out + r.err).toBe(3);
+    expect(r.out).toMatch(/✖ the SonarQube server is EXITED\. Its last log lines:\nERROR es: bootstrap checks failed/);
+  });
+
+  it('another scan creating the server at the same time: this one waits for it, and leaves it to that scan to stop', async () => {
+    const t = setup({
+      docker: {
+        create: { status: 125, stderr: `docker: Error response from daemon: Conflict. The container name "/${SERVER}" is already in use.` },
+      },
+    });
+    // the other scan's server, created meanwhile
+    t.d.create = {
+      status: 125,
+      stderr: `Conflict. The container name "/${SERVER}" is already in use`,
+      effect: () => {
+        t.d.container = ours(true, 'other-1A!');
+        t.s.password = 'other-1A!';
+      },
+    };
+    const r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(r.out).toMatch(/another scan is creating the server: waiting for it/);
+    expect(t.did('stop')).toBe(false);
+  });
+
+  it("a server that can't be created, or started: exit 3", async () => {
+    let t = setup({ docker: { create: { status: 125, stderr: 'no space left on device' } } });
+    let r = await t.run();
+    expect(r.code, r.out + r.err).toBe(3);
+    expect(r.out).toMatch(/✖ couldn't create the SonarQube server: no space left on device/);
+
+    t = setup({ docker: { container: ours(false), start: { status: 1, stderr: 'port is already allocated' } } });
+    r = await t.run();
+    expect(r.code, r.out + r.err).toBe(3);
+    expect(r.out).toMatch(/✖ couldn't start the SonarQube server: port is already allocated/);
+  });
+
+  it('the scanner failing: exit 3, the token revoked, the server stopped, the previous results gone', async () => {
+    const t = setup({ docker: { container: ours(false), scanner: { status: 1 } } });
+    mkdirSync(join(t.repo, '.scanboard', 'sonarqube'), { recursive: true });
+    writeFileSync(t.results, '{"stale":true}');
+    const r = await t.run();
+    expect(r.code, r.out + r.err).toBe(3);
+    expect(r.out).toMatch(/✖ the scanner exited with 1/);
+    expect(t.s.revoked).toEqual(t.s.tokens);
+    expect(t.s.tokens).toHaveLength(1);
+    expect(t.did('stop')).toBe(true);
+    expect(existsSync(t.results)).toBe(false);
+  });
+
+  it("the server still processing: waited for; a token that won't revoke: a warning, not a failure", async () => {
+    const t = setup({ docker: { container: ours(true) }, sonar: { queued: 2, revokeFails: true } });
+    const r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(t.s.requests.filter((x) => x === 'GET api/ce/component').length).toBeGreaterThanOrEqual(4);
+    expect(r.out).toMatch(/⚠ couldn't revoke the scan's token: POST api\/user_tokens\/revoke: HTTP 403 Insufficient privileges/);
+  });
+
+  it("SonarQube's processing failing: exit 3 with its message", async () => {
+    const t = setup({ docker: { container: ours(true) }, sonar: { nextStatus: 'FAILED' } });
+    t.s.task = undefined;
+    const r = await t.run();
+    expect(r.code, r.out + r.err).toBe(3);
+    expect(r.out).toMatch(/✖ SonarQube's processing of the analysis ended FAILED: no message/);
+  });
+
+  it('a missing image that fails to pull: exit 3', async () => {
+    const t = setup({ docker: { images: new Set() } });
+    fakeTools(
+      tool('docker', { status: 1, stderr: 'net/http: TLS handshake timeout' }, (a) => a[0] === 'pull'),
+      ...fakeDocker(t.d, t.s),
+    );
+    const r = await t.run();
+    expect(r.code, r.out + r.err).toBe(3);
+    expect(r.out).toMatch(/✖ couldn't pull sonarqube:26\.12\.0\.136340-community@sha256:94ee.*: net\/http: TLS handshake timeout/);
+  });
+
+  it('issues past one page are all read; past the API limit of 10,000, the rest counted as not read', async () => {
+    const one = issuesFor('x')[0];
+    let t = setup();
+    t.s.issues = Array.from({ length: 501 }, (_, i) => ({ ...one, component: `${t.key}:src/a.ts`, line: i + 1 }));
+    let r = await t.run();
+    expect(JSON.parse(readFileSync(t.results, 'utf8')).issues).toHaveLength(501);
+    expect(t.s.requests.filter((x) => x === 'GET api/issues/search')).toHaveLength(2);
+    expect(r.out).toMatch(/… and 451 more in results\.json/);
+
+    t = setup();
+    t.s.issues = Array.from({ length: 10_000 }, () => ({ ...one, component: `${t.key}:src/a.ts` }));
+    t.s.total = 10_250;
+    r = await t.run();
+    const results = JSON.parse(readFileSync(t.results, 'utf8'));
+    expect(results.issues).toHaveLength(10_000);
+    expect(results.notRead).toBe(250);
+    expect(r.out).toMatch(/10000 issue\(s\) \(and 250 more SonarQube's API doesn't hand out\)/);
+  });
+
+  it('settings and projects: exclusions, tests, the data folder; C# said not analyzed', async () => {
+    const t = setup({
+      files: {
+        'scanboard.json': JSON.stringify({
+          projects: [
+            { type: 'node', path: '.' },
+            { type: 'dotnet', path: 'Api.slnx' },
+          ],
+          areas: { tests: ['spec/', 'conftest.py'] },
+          sonarqube: { exclusions: ['test/fixtures/**', 'public\\vendor/**'] },
+        }),
+        'Api.slnx': '<Solution />',
+      },
+    });
+    const r = await t.run();
+    const props = scannerCall().args.filter((a) => a.startsWith('-D'));
+    const tests = 'spec/**,conftest.py,**/*.test.*,**/*.spec.*,**/test_*.py,**/*_test.py,**/conftest.py';
+    expect(props).toEqual([
+      '-Dsonar.host.url=http://scanboard-sonarqube:9000',
+      `-Dsonar.projectKey=${t.key}`,
+      `-Dsonar.projectName=${t.repo.split(/[\\/]/).pop()}`,
+      '-Dsonar.sources=.',
+      '-Dsonar.tests=.',
+      `-Dsonar.test.inclusions=${tests}`,
+      `-Dsonar.exclusions=**/node_modules/**,test/fixtures/**,public/vendor/**,.scanboard/**,${tests}`,
+      '-Dsonar.test.exclusions=**/node_modules/**,test/fixtures/**,public/vendor/**,.scanboard/**',
+      '-Dsonar.working.directory=/tmp/scannerwork',
+    ]);
+    expect(JSON.parse(readFileSync(t.results, 'utf8')).notAnalyzed).toEqual(['C#']);
+    expect(r.out).toMatch(/Not analyzed: C# \(SonarQube needs a build for it\)/);
+  });
+});
+
+describe('scanboard tool sonarqube: --open, --stop, usage', () => {
+  it('--open: the server started and left running, the project opened, the password shown', async () => {
+    const t = setup({ docker: { container: ours(false, 'shown-1A!') } });
+    const r = await t.run(['--open']);
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out).toContain(`SonarQube: ${BASE}/dashboard?id=${t.key}`);
+    expect(r.out).toMatch(/Log in as admin, password shown-1A! \(the server answers on this machine only\)/);
+    expect(t.did('stop')).toBe(false);
+    expect(t.did('run', '--rm')).toBe(false);
+    expect(calls().some((c) => /^(explorer|open|xdg-open)/.test(c.cmd) && c.args[0] === `${BASE}/dashboard?id=${t.key}`)).toBe(true);
+  });
+
+  it('--open before any scan of this repository: the home page, and how to scan', async () => {
+    const t = setup({ docker: { container: ours(true) }, sonar: { projectExists: false } });
+    const r = await t.run(['--open']);
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out).toContain(`SonarQube: ${BASE}\n`);
+    expect(r.out).toMatch(/No analysis of this repository yet: scanboard tool sonarqube makes one/);
+  });
+
+  it('--stop: stops a running server; says so when none runs; a failure is exit 3', async () => {
+    let t = setup({ docker: { container: ours(true) } });
+    let r = await t.run(['--stop']);
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out).toMatch(/SonarQube server stopped/);
+    expect(t.did('stop', '-t', '60', SERVER)).toBe(true);
+
+    t = setup();
+    r = await t.run(['--stop']);
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out).toMatch(/The SonarQube server is not running/);
+
+    t = setup({ docker: { container: ours(true) } });
+    fakeTools(
+      tool('docker', { status: 1, stderr: 'permission denied' }, (a) => a[0] === 'stop'),
+      ...fakeDocker(t.d, t.s),
+    );
+    r = await t.run(['--stop']);
+    expect(r.code, r.out + r.err).toBe(3);
+    expect(r.err).toMatch(/Couldn't stop the SonarQube server: permission denied/);
+  });
+
+  it('usage: --help, an unknown option, two of the options at once, Docker not running', async () => {
+    const t = setup();
+    let r = await t.run(['--help']);
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out).toMatch(/^Usage: scanboard tool sonarqube \[--keep-server \| --open \| --stop\]/);
+    r = await t.run(['--nope']);
+    expect(r.code, r.out + r.err).toBe(2);
+    expect(r.err).toMatch(/Unknown option '--nope'[\s\S]*Usage:/);
+    r = await t.run(['--open', '--stop']);
+    expect(r.code, r.out + r.err).toBe(2);
+    expect(r.err).toMatch(/Give one of --keep-server, --open and --stop/);
+
+    fakeTools(tool('docker', { status: 1, stderr: 'Cannot connect to the Docker daemon' }));
+    r = await t.run();
+    expect(r.code, r.out + r.err).toBe(2);
+    expect(r.err).toMatch(/Docker is not running: SonarQube runs in containers/);
+  });
+});
+
+describe('sonarqube-server: the pure parts', () => {
+  it('projectKey: the folder name and 6 hex of the path, case-blind on Windows, safe characters only', () => {
+    expect(projectKey('/home/me/web', 'linux')).toMatch(/^web-[0-9a-f]{6}$/);
+    expect(projectKey('/home/me/web', 'linux')).not.toBe(projectKey('/home/you/web', 'linux'));
+    expect(projectKey('C:\\Code\\Web', 'win32')).toBe(projectKey('c:\\code\\web', 'win32').replace(/^web/, 'Web'));
+    expect(projectKey('/srv/my app (2)', 'linux')).toMatch(/^my-app-2-?-[0-9a-f]{6}$/);
+    expect(projectKey('/srv/.hidden', 'linux')).toMatch(/^hidden-[0-9a-f]{6}$/);
+    expect(projectKey('/', 'linux')).toMatch(/^project-[0-9a-f]{6}$/);
+  });
+
+  it('testGlobs: areas.tests prefixes as globs, exact names kept, the root left out, test files by name added', () => {
+    expect(testGlobs(['test/', 'conftest.py', './', '.', 'test/'])).toEqual([
+      'test/**',
+      'conftest.py',
+      '**/*.test.*',
+      '**/*.spec.*',
+      '**/test_*.py',
+      '**/*_test.py',
+      '**/conftest.py',
+    ]);
+  });
+
+  it('scannerRunArgs: no data folder in the project, nothing more left out than node_modules', () => {
+    const args = scannerRunArgs({ root: '/r', key: 'r-abc123', exclusions: [], tests: [] });
+    expect(args).toContain('-Dsonar.test.exclusions=**/node_modules/**');
+    expect(args.find((a) => a.startsWith('-Dsonar.exclusions='))).toBe(
+      '-Dsonar.exclusions=**/node_modules/**,**/*.test.*,**/*.spec.*,**/test_*.py,**/*_test.py,**/conftest.py',
+    );
+    expect(scannerRunArgs({ root: '/', key: 'k', exclusions: [], tests: [] })).toContain('-Dsonar.projectName=k');
+  });
+
+  it('readMeasures: MQR metrics first, the classic ones as fallback, ratings as letters, languages split', () => {
+    expect(
+      readMeasures([
+        { metric: 'sqale_index', value: '90' },
+        { metric: 'sqale_debt_ratio', value: '1.5' },
+        { metric: 'software_quality_maintainability_rating', value: '2.0' },
+        { metric: 'software_quality_reliability_rating', value: '5.0' },
+        { metric: 'ncloc_language_distribution', value: 'py=10;bad;css=x' },
+        { metric: 'ncloc' },
+      ]),
+    ).toEqual({
+      ncloc: undefined,
+      functions: undefined,
+      complexity: undefined,
+      cognitiveComplexity: undefined,
+      duplicatedLinesDensity: undefined,
+      duplicatedBlocks: undefined,
+      technicalDebtMinutes: 90,
+      debtRatio: 1.5,
+      ratings: { maintainability: 'B', reliability: 'E' },
+      languages: { py: 10 },
+    });
+    expect(ratingLetter('1.0')).toBe('A');
+    expect(ratingLetter(undefined)).toBeUndefined();
+  });
+
+  it('readIssues: security impacts dropped, an issue on the project has no file, a line without a range', () => {
+    const repo = tempRepo({ 'a.py': 'x = 1\n  y = 2  \n' });
+    const keyOf = codeKeys(repo);
+    const read = readIssues(
+      [
+        {
+          rule: 'python:S1',
+          component: 'k:a.py',
+          line: 2,
+          message: 'm',
+          impacts: [
+            { softwareQuality: 'SECURITY', severity: 'HIGH' },
+            { softwareQuality: 'MAINTAINABILITY', severity: 'LOW' },
+          ],
+        },
+        { rule: 'python:S2', component: 'k', message: 'project-wide' },
+      ],
+      [{ key: 'python:S1', name: 'Rule one', lang: 'py' }],
+      'k',
+      keyOf,
+    );
+    expect(read[0]).toEqual({
+      rule: 'python:S1',
+      ruleName: 'Rule one',
+      language: 'py',
+      file: 'a.py',
+      line: 2,
+      endLine: 2,
+      message: 'm',
+      effort: undefined,
+      impacts: [{ quality: 'MAINTAINABILITY', severity: 'LOW' }],
+      key: keyOf('python:S1', 'a.py', 2, 2),
+    });
+    // the code, not the line number: the same issue moved down a line has the same key
+    expect(read[0].key).toBe(codeKeys(tempRepo({ 'a.py': '\nx = 1\ny = 2\n' }))('python:S1', 'a.py', 3, 3));
+    expect(read[1]).toMatchObject({ rule: 'python:S2', file: undefined, line: undefined, impacts: [], ruleName: undefined });
+  });
+
+  it('serverState and serverPort: read from docker, odd answers survived', () => {
+    const answer =
+      (stdout: string, status = 0): Docker =>
+      () =>
+        ({ status, stdout, stderr: '' }) as ReturnType<Docker>;
+    expect(serverState(answer('', 1))).toEqual({ exists: false });
+    expect(serverState(answer('false null\n'))).toEqual({ exists: true, running: false, image: undefined, password: undefined });
+    expect(serverState(answer('true {not json\n'))).toMatchObject({ exists: true, running: true, image: undefined });
+    expect(serverPort(answer('127.0.0.1:51125\n[::1]:51126\n'))).toBe(51125);
+    expect(serverPort(answer('', 1))).toBeUndefined();
+  });
+
+  it("SonarApi: SonarQube's error messages, or the text when it isn't JSON; valid() false on any failure", async () => {
+    const replies = [
+      new Response(JSON.stringify({ errors: [{ msg: 'a' }, { msg: 'b' }] }), { status: 400 }),
+      new Response('<html>Bad gateway</html>', { status: 502 }),
+      new Response('', { status: 500 }),
+    ];
+    vi.stubGlobal('fetch', async () => replies.shift() ?? Promise.reject(new TypeError('fetch failed')));
+    const api = new SonarApi('http://x', 'admin', 'p');
+    await expect(api.call('GET', 'api/a')).rejects.toThrow(/^GET api\/a: HTTP 400 a; b$/);
+    await expect(api.call('POST', 'api/b', { x: 1 })).rejects.toThrow(/^POST api\/b: HTTP 502 <html>Bad gateway<\/html>$/);
+    await expect(api.call('GET', 'api/c')).rejects.toMatchObject({ status: 500, message: 'GET api/c: HTTP 500' });
+    expect(await api.valid()).toBe(false);
+    expect([0, 1, 2, 3, 10].map(backoff)).toEqual([250, 500, 1000, 2000, 2000]);
+  });
+});

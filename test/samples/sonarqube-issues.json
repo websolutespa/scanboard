@@ -1,0 +1,217 @@
+{
+  "total": 43,
+  "p": 1,
+  "ps": 4,
+  "paging": {
+    "pageIndex": 1,
+    "pageSize": 4,
+    "total": 43
+  },
+  "effortTotal": 752,
+  "issues": [
+    {
+      "key": "sample-key-3d952f94c09b",
+      "rule": "typescript:S8786",
+      "severity": "MAJOR",
+      "component": "scanboard-53ecb3:src/config.mts",
+      "project": "scanboard-53ecb3",
+      "line": 171,
+      "hash": "91eead8bedba9b07b3b373dbdd8e0a00",
+      "textRange": {
+        "startLine": 171,
+        "endLine": 171,
+        "startOffset": 61,
+        "endOffset": 67
+      },
+      "flows": [],
+      "status": "OPEN",
+      "message": "Simplify this regular expression to reduce its runtime, as it has super-linear performance due to backtracking.",
+      "effort": "20min",
+      "debt": "20min",
+      "tags": ["regex", "performance"],
+      "creationDate": "2026-12-09T18:29:57+0000",
+      "updateDate": "2026-12-09T18:29:57+0000",
+      "type": "CODE_SMELL",
+      "scope": "MAIN",
+      "quickFixAvailable": false,
+      "messageFormattings": [],
+      "codeVariants": [],
+      "cleanCodeAttribute": "EFFICIENT",
+      "cleanCodeAttributeCategory": "INTENTIONAL",
+      "impacts": [
+        {
+          "softwareQuality": "RELIABILITY",
+          "severity": "MEDIUM"
+        }
+      ],
+      "issueStatus": "OPEN",
+      "prioritizedRule": false,
+      "fromSonarQubeUpdate": false,
+      "internalTags": [],
+      "linkedTicketStatus": "NOT_LINKED"
+    },
+    {
+      "key": "sample-key-439588e7-b599-43cf-b820-61d88319a88d",
+      "rule": "typescript:S8786",
+      "severity": "MAJOR",
+      "component": "scanboard-53ecb3:src/config.mts",
+      "project": "scanboard-53ecb3",
+      "line": 308,
+      "hash": "115ecc56eb031e2da2b53c7b861b669f",
+      "textRange": {
+        "startLine": 308,
+        "endLine": 308,
+        "startOffset": 59,
+        "endOffset": 65
+      },
+      "flows": [],
+      "status": "OPEN",
+      "message": "Simplify this regular expression to reduce its runtime, as it has super-linear performance due to backtracking.",
+      "effort": "20min",
+      "debt": "20min",
+      "tags": ["regex", "performance"],
+      "creationDate": "2026-12-09T18:29:57+0000",
+      "updateDate": "2026-12-09T18:29:57+0000",
+      "type": "CODE_SMELL",
+      "scope": "MAIN",
+      "quickFixAvailable": false,
+      "messageFormattings": [],
+      "codeVariants": [],
+      "cleanCodeAttribute": "EFFICIENT",
+      "cleanCodeAttributeCategory": "INTENTIONAL",
+      "impacts": [
+        {
+          "softwareQuality": "RELIABILITY",
+          "severity": "MEDIUM"
+        }
+      ],
+      "issueStatus": "OPEN",
+      "prioritizedRule": false,
+      "fromSonarQubeUpdate": false,
+      "internalTags": [],
+      "linkedTicketStatus": "NOT_LINKED"
+    },
+    {
+      "key": "sample-key-92620133-2d46-4f06-a34d-9b43bf606fea",
+      "rule": "typescript:S2871",
+      "severity": "CRITICAL",
+      "component": "scanboard-53ecb3:src/config.mts",
+      "project": "scanboard-53ecb3",
+      "line": 401,
+      "hash": "36eeafef24078204f4ffeb2d40b18011",
+      "textRange": {
+        "startLine": 401,
+        "endLine": 401,
+        "startOffset": 20,
+        "endOffset": 24
+      },
+      "flows": [],
+      "status": "OPEN",
+      "message": "Provide a compare function that depends on \"String.localeCompare\", to reliably sort elements alphabetically.",
+      "effort": "10min",
+      "debt": "10min",
+      "tags": ["type-dependent", "bad-practice"],
+      "creationDate": "2026-12-09T18:29:57+0000",
+      "updateDate": "2026-12-09T18:29:57+0000",
+      "type": "BUG",
+      "scope": "MAIN",
+      "quickFixAvailable": true,
+      "messageFormattings": [],
+      "codeVariants": [],
+      "cleanCodeAttribute": "CLEAR",
+      "cleanCodeAttributeCategory": "INTENTIONAL",
+      "impacts": [
+        {
+          "softwareQuality": "RELIABILITY",
+          "severity": "HIGH"
+        }
+      ],
+      "issueStatus": "OPEN",
+      "prioritizedRule": false,
+      "fromSonarQubeUpdate": false,
+      "internalTags": [],
+      "linkedTicketStatus": "NOT_LINKED"
+    },
+    {
+      "key": "sample-key-c271426e-2646-4cea-926f-727652de2998",
+      "rule": "typescript:S8786",
+      "severity": "MAJOR",
+      "component": "scanboard-53ecb3:src/config.mts",
+      "project": "scanboard-53ecb3",
+      "line": 524,
+      "hash": "b324a5d89e1104debd5d244e8b541e3a",
+      "textRange": {
+        "startLine": 524,
+        "endLine": 524,
+        "startOffset": 13,
+        "endOffset": 19
+      },
+      "flows": [],
+      "status": "OPEN",
+      "message": "Simplify this regular expression to reduce its runtime, as it has super-linear performance due to backtracking.",
+      "effort": "20min",
+      "debt": "20min",
+      "tags": ["regex", "performance"],
+      "creationDate": "2026-12-09T18:29:57+0000",
+      "updateDate": "2026-12-09T18:29:57+0000",
+      "type": "CODE_SMELL",
+      "scope": "MAIN",
+      "quickFixAvailable": false,
+      "messageFormattings": [],
+      "codeVariants": [],
+      "cleanCodeAttribute": "EFFICIENT",
+      "cleanCodeAttributeCategory": "INTENTIONAL",
+      "impacts": [
+        {
+          "softwareQuality": "RELIABILITY",
+          "severity": "MEDIUM"
+        }
+      ],
+      "issueStatus": "OPEN",
+      "prioritizedRule": false,
+      "fromSonarQubeUpdate": false,
+      "internalTags": [],
+      "linkedTicketStatus": "NOT_LINKED"
+    }
+  ],
+  "components": [
+    {
+      "key": "scanboard-53ecb3:src/config.mts",
+      "enabled": true,
+      "qualifier": "FIL",
+      "name": "config.mts",
+      "longName": "src/config.mts",
+      "path": "src/config.mts"
+    },
+    {
+      "key": "scanboard-53ecb3",
+      "enabled": true,
+      "qualifier": "TRK",
+      "name": "scanboard",
+      "longName": "scanboard"
+    }
+  ],
+  "rules": [
+    {
+      "key": "typescript:S7773",
+      "name": "Number static methods and properties should be preferred over global equivalents",
+      "lang": "ts",
+      "status": "READY",
+      "langName": "TypeScript"
+    },
+    {
+      "key": "typescript:S8786",
+      "name": "Regular expressions should not cause non-linear backtracking",
+      "lang": "ts",
+      "status": "READY",
+      "langName": "TypeScript"
+    },
+    {
+      "key": "typescript:S2871",
+      "name": "\"Array.prototype.sort()\" and \"Array.prototype.toSorted()\" should use a compare function",
+      "lang": "ts",
+      "status": "READY",
+      "langName": "TypeScript"
+    }
+  ]
+}
