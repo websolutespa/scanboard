@@ -48,50 +48,95 @@ keeps its rules (findings, exit codes, baselines); quality sits next to it witho
   lines of code, 806 functions, cognitive complexity 2,881, duplication 0%, technical debt 662 min, maintainability A,
   reliability D. Rules active in the default "Sonar way" profiles: TypeScript 199, Python 235, PHP 78, C# 121.
 
+## What phase 1 settled (2026-12-09)
+
+The four points left open by the first spike, on a server set up as decided below (its own Docker network, the port
+on `127.0.0.1` only, a data volume, the scanner's cache volume), on scanboard at 561a1d9.
+
+- **SCM stays on: SonarQube needs git to skip what git ignores.** On a repository with a tracked, an untracked and a
+  git-ignored file, all with the same bug: with SCM on, the tracked and untracked files were analyzed and the ignored
+  one wasn't; with `sonar.scm.disabled=true` the ignored file was analyzed too, and 29 files under `.git/` were
+  indexed. On scanboard, git's ignore rules kept 5,203 files out (`node_modules`, `.scanboard`, `dist`) with no
+  exclusion of ours. The cost, `git blame`, is paid once: the first analysis of the whole repository blamed its 79
+  source files in 7 s; the next ones blamed none, since the server keeps each file's blame and only redoes changed
+  files. So the data volume must outlive the container, and exclusions are only needed for tracked files that aren't
+  ours to judge (test fixtures, vendored code).
+- **The embedded database can't be upgraded, not even by one release.** A server on 26.11 and one on 25.12, each with
+  an analyzed project, then the 26.12 image on the same volume: both stuck in `DB_MIGRATION_NEEDED`, and
+  `api/system/migrate_db` answers "Upgrade is not supported on embedded database". The API is unusable until the volume
+  is replaced. Community Build has a release every month. Recreating the container on the _same_ image keeps
+  everything (password, projects, blame).
+- **Memory.** The server holds 3.8 GiB with SonarQube's defaults, at rest and while processing (Elasticsearch, the web
+  server and the Compute Engine are three JVMs). With smaller heaps (`SONAR_WEB_JAVAOPTS=-Xmx512m`,
+  `SONAR_CE_JAVAOPTS=-Xmx768m`, `SONAR_SEARCH_JAVAOPTS=-Xms384m -Xmx384m`) it peaked at 2.0 GiB, with the same 68
+  issues. The scanner peaks at 2.0–2.3 GiB whatever its own heap (`-Xmx512m` changed nothing): the Node process that
+  analyzes JavaScript/TypeScript is most of it. Run in parallel with `scanboard semgrep codeql` (CodeQL rebuilding its
+  database), the scan took 39 s as alone, Semgrep's container peaked at 0.5 GiB, and the host's memory in use went from
+  24.2 to 27.6 GB (of 31). No need for `sonarqube` to wait for `codeql`.
+- **No quality gate wait.** With `sonar.qualitygate.wait=true` the scanner does wait for the server to process the
+  report, but a failed gate makes it print "EXECUTION FAILURE" and exit 3; a real failure (an invalid token) exits 1.
+  Telling them apart by exit code would rely on something undocumented, for a gate scanboard doesn't use. Instead:
+  `sonar.scanner.metadataFilePath` into the check's output folder, then `api/ce/task?id=<ceTaskId>` until it's done
+  (2.8 s for scanboard). A non-zero scanner exit then always means "SonarQube failed".
+- Also: restarting a stopped server on its volume takes about 30 s; the update centre can only be turned off at start
+  (`SONAR_UPDATECENTER_ACTIVATE=false`), not through the API. Images: `sonarqube:community` is 26.12.0.136340
+  (`sha256:94ee8e7807f7…`), `sonarsource/sonar-scanner-cli:latest` is SonarScanner CLI 8.5.0.16571
+  (`sha256:8bb84373f003…`).
+
 ## Decisions
 
 1. **Docker for both, a server shared by all repositories.** One container, `scanboard-sonarqube`, started when a scan
    needs it, its data in the volume `scanboard-sonarqube-data`; the scanner's analyzers in `scanboard-sonarqube-cache`
    (the naming of `scanboard-trivy-cache`). One SonarQube project per repository, keyed like `--tmp`'s folder:
    `<folder name>-<6 hex of its path>`.
-2. **The server is disposable.** scanboard computes its own finding IDs and keeps its own history (`checks/`,
-   `known.json`, the baseline), so nothing of value lives in SonarQube. When the image changes, the container and its
-   data volume are recreated rather than upgraded.
-3. **Reachable from this machine only.** The web port is published on `127.0.0.1` only, on a port Docker picks
+2. **Both images pinned by digest, as Trivy's** (`SONARQUBE_IMAGE`, `SONAR_SCANNER_IMAGE`): pulled only when missing,
+   moved to a newer release with a scanboard release. A floating tag would replace the server's database every month
+   (H2 can't be upgraded), and change the rules under the user's feet: findings "new" or "fixed" because SonarQube
+   changed, not the code. Pinned, the rules move only when scanboard's version does.
+3. **The server is disposable.** scanboard computes its own finding IDs and keeps its own history (`checks/`,
+   `known.json`, the baseline), so nothing of value lives in SonarQube. The container carries the image it was created
+   from as a label: when scanboard pins another one, or the server reports `DB_MIGRATION_NEEDED`, the container and its
+   data volume are recreated (that scan pays the first-run costs: about 30 s of start-up, blame, the analyzers'
+   download).
+4. **Reachable from this machine only.** The web port is published on `127.0.0.1` only, on a port Docker picks
    (`-p 127.0.0.1::9000`, read back with `docker port`): no clash with a SonarQube the user already runs on 9000. The
    scanner reaches the server on a Docker network of its own (`scanboard-sonarqube`), not through the host.
-4. **Credentials never in a file.** On creation scanboard sets a random admin password and keeps it as a label of the
+5. **Credentials never in a file.** On creation scanboard sets a random admin password and keeps it as a label of the
    container (anyone who can read it can already `docker exec` into the container). Each scan creates an analysis
    token, passes it to the scanner by name only (`-e SONAR_TOKEN`, as Semgrep's token), and revokes it at the end.
-5. **Quality only.** scanboard reads issues that have a MAINTAINABILITY or RELIABILITY impact; their severity comes
+6. **Quality only.** scanboard reads issues that have a MAINTAINABILITY or RELIABILITY impact; their severity comes
    from those impacts only. Issues whose only impact is SECURITY, and security hotspots, are never read: Semgrep,
    CodeQL and gitleaks own security. The default "Sonar way" profiles stay as they are: no profile for scanboard to
    maintain on the server.
-6. **The check is `sonarqube`** (named by its tool, as `semgrep` and `codeql` are), **opt-in**: not in the default
+7. **The check is `sonarqube`** (named by its tool, as `semgrep` and `codeql` are), **opt-in**: not in the default
    `checks`, and `init` doesn't add it. Existing configs stay as they are. `scanboard sonarqube` runs it once without
    adding it.
-7. **Quality doesn't decide the exit code.** `--fail-on` and `--baseline` count security findings only. Quality
+8. **Quality doesn't decide the exit code.** `--fail-on` and `--baseline` count security findings only. Quality
    findings still get IDs, suppressions, and "new" and "fixed since the previous run", exactly like the others.
-8. **Server stopped after the scan, if the scan started it.** It holds 2–3 GB of memory while it runs, and starting
-   it again takes about 30 s. `"sonarqube": { "keepServer": true }` leaves it running for faster scans and for its web
-   UI. If another repository's scan is using the server at that moment, it fails with "server stopped during the scan,
-   run again" (rare, and said plainly).
-9. **C# later**, as its own phase (below). Until then the check's target says, as CodeQL's does for PHP: "C# not
-   analyzed: SonarQube needs a build for it".
+9. **Smaller heaps, run in parallel.** The server is created with the heaps measured above (2.0 GiB instead of 3.8);
+   the check runs alongside the others, `codeql` included.
+10. **Server stopped after the scan, if the scan started it.** It holds about 2 GiB while it runs, and starting it
+    again takes about 30 s. `"sonarqube": { "keepServer": true }` leaves it running for faster scans and for its web
+    UI. If another repository's scan is using the server at that moment, it fails with "server stopped during the scan,
+    run again" (rare, and said plainly).
+11. **C# later**, as its own phase (below). Until then the check's target says, as CodeQL's does for PHP: "C# not
+    analyzed: SonarQube needs a build for it".
 
 ## How a scan runs (`src/sonarqube.mts`, `scanboard tool sonarqube`)
 
 1. Docker running, else exit 2 (the check shows "Docker is not running", as semgrep's does).
-2. Server: pull `sonarqube:community` (as Semgrep's image, the local copy if offline). If the container doesn't exist,
-   or runs another image, (re)create the container and its volume with telemetry off (`SONAR_TELEMETRY_ENABLE=false`)
-   and the update centre off; then set the admin password. Start it if stopped; wait for `api/system/status` UP
-   (timeout 3 min). A name conflict on `docker run` means another scan is creating it: wait for UP.
+2. Server: pull `SONARQUBE_IMAGE` if it's missing. If the container doesn't exist, or its label names another image,
+   (re)create the container and its data volume with telemetry and the update centre off
+   (`SONAR_TELEMETRY_ENABLE=false`, `SONAR_UPDATECENTER_ACTIVATE=false`) and the smaller heaps; then set the admin
+   password. Start it if stopped; wait for `api/system/status` UP (timeout 3 min); `DB_MIGRATION_NEEDED` means
+   recreate, as above. A name conflict on `docker run` means another scan is creating it: wait for UP.
 3. Token: a `GLOBAL_ANALYSIS_TOKEN` named for this run.
-4. Scan: pull `sonarsource/sonar-scanner-cli`, run it on the repository mounted read-only, with the cache volume, the
-   project key, `sonar.sources=.`, `sonar.exclusions` (`sonarqube.exclusions`, by default the dependency and build
-   folders of the projects' types, as `codeql.pathsIgnore`, plus the data folder), the `areas.tests` folders as
-   tests, and `sonar.qualitygate.wait=true`. The scanner's output goes to the check's log, as every tool's does.
-5. Wait for the server to finish (`api/ce/task`), then read:
+4. Scan: pull `SONAR_SCANNER_IMAGE` if it's missing, run it on the repository mounted read-only, with the cache volume
+   and the check's output folder mounted, the project key, `sonar.sources=.`, SCM on (git's ignore rules apply),
+   `sonar.exclusions` (`sonarqube.exclusions`: tracked files that aren't ours to judge; by default none, plus the data
+   folder when git doesn't ignore it), the `areas.tests` folders as tests, and `sonar.scanner.metadataFilePath` in the
+   output folder. The scanner's output goes to the check's log, as every tool's does.
+5. Poll `api/ce/task?id=<ceTaskId>` (from the metadata file) until it's done, then read:
    - issues: `api/issues/search?components=<key>&impactSoftwareQualities=MAINTAINABILITY,RELIABILITY&statuses=OPEN,CONFIRMED`,
      paged (500 a page; the API stops at 10,000, more is said as "partial", not hidden);
    - measures: `api/measures/component` (lines of code, functions, complexity, cognitive complexity, duplicated lines
@@ -135,8 +180,8 @@ side, is the best way to explore the measures).
 - **Config:** `"sonarqube": { "exclusions": [...], "keepServer": false }` in `config.mts` and `scanboard.schema.json`;
   `sonarqube` in `ALL_CHECKS` but not in `DEFAULT_CHECKS`; `SCANNERS` gets `sonarqube`.
 - **doctor**, only with `sonarqube` in `checks`: Docker running; the memory Docker can use (`docker info`), with a
-  warning below 4 GB (the server and the scanner together, while CodeQL may run too); the server's state and version;
-  whether the images are there (first pull: 2.4 + 1.4 GB).
+  warning below 6 GB (the server and the scanner together peak at about 4 GiB, next to Semgrep and the image checks);
+  the server's state, and whether it runs the pinned image; whether the images are there (first pull: 2.4 + 1.4 GB).
 - **README:** the check in "Each check"; "What leaves your machine": nothing about the code (server and scanner local,
   telemetry and the update centre off), Docker Hub for the two images; "Requirements and licences": SonarQube
   Community Build and the scanner, LGPL-3.0, free for any code. The package description and keywords say "and code
@@ -151,23 +196,12 @@ side, is the best way to explore the measures).
 
 | Phase                                                                                                | Estimate   |
 | ---------------------------------------------------------------------------------------------------- | ---------- |
-| 1. To confirm (below), on the spike's setup                                                          | half a day |
+| 1. ~~To confirm, on the spike's setup~~ done 2026-12-09: see "What phase 1 settled"                  | half a day |
 | 2. `sonarqube.mts`: server lifecycle, token, scan, reading the API, `results.json`; `tool sonarqube` | 1–2 days   |
 | 3. Converter, IDs, samples and tests                                                                 | half a day |
 | 4. `run.mts` runner; Markdown and HTML quality section; exit code; `findings.json` and SARIF         | 1 day      |
 | 5. Config and schema, doctor, README, CHANGELOG, skill recipe                                        | half a day |
 | 6. Later, if .NET projects need it: C#                                                               | 1–2 days   |
-
-**To confirm, before phase 2:**
-
-- Without `git blame` (`sonar.scm.disabled=true`, 6 s saved), does SonarQube still skip git-ignored files? If not,
-  keep SCM on, or pass the exclusions from `git ls-files` ourselves.
-- Does the H2 database survive an image upgrade, or must it be recreated (decision 2 assumes the latter; if it
-  survives, a version change needs no new volume)?
-- The peak memory of the server and the scanner while CodeQL and Semgrep run in parallel: if it's too much for a
-  laptop, `sonarqube` waits for `codeql` as the image checks wait for `--build`.
-- `sonar.qualitygate.wait`: does it replace polling `api/ce/task`, and does a failed quality gate change the scanner's
-  exit code (which must not read as "SonarQube failed")?
 
 **Phase 6, C#:** the SonarScanner for .NET (`dotnet-sonarscanner`) runs `begin`, then `dotnet build` of each dotnet
 project, then `end`. On the host it needs the .NET SDK (already needed by the dotnet audit) and Java, or it runs in
