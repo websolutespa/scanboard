@@ -266,6 +266,20 @@ and points to the right tool.
 
 **Estimate:** an hour for the section; 1–2 days for the import, if ever.
 
+### 9. Code quality: SonarQube
+
+**Status:** planned 2026-12-09, on the `sonarqube` branch: [sonarqube.md](sonarqube.md), with what the spike settled.
+
+**Why.** The checks find what's unsafe, not what's in bad shape: reliability bugs, code smells, duplication,
+complexity, technical debt. SonarQube Community Build measures those, free for any code.
+
+**Scope.** An opt-in `sonarqube` check: a local SonarQube server and its scanner, both in Docker, nothing leaving the
+machine. Only maintainability and reliability issues are read (security stays with Semgrep, CodeQL and gitleaks), and
+they appear in a code quality section of the board, with SonarQube's measures. They don't decide the exit code. C#
+needs a build, so it comes in a later phase.
+
+**Estimate:** 4–5 days, C# not included.
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |
