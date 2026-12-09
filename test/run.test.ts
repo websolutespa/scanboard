@@ -591,7 +591,7 @@ describe('sonarqube', () => {
     scanner: '8.5.0.16571',
     projectKey: 'x-abc123',
     measures: { ncloc: 8201, ratings: { maintainability: 'A', reliability: 'D' }, languages: { web: 66, ts: 8116 } },
-    mostComplex: [],
+    mostComplex: [{ file: 'src/app.ts', value: 42 }],
     mostDuplicated: [],
     notRead: 0,
     notAnalyzed: [],
@@ -611,22 +611,43 @@ describe('sonarqube', () => {
   const sonarWrites = (repo: string, r: SonarqubeResults, status = 1): Handler =>
     scanner('sonarqube', { status, effect: () => write(data(repo, 'sonarqube', 'results.json'), JSON.stringify(r)) });
 
-  it('not among the default checks; asked for by name: its findings, the lines and languages as target', async () => {
+  it('not among the default checks; asked for by name: its findings in a quality section of their own, not in the exit code', async () => {
     const repo = tempRepo({ 'src/app.ts': 'x\n' });
     fakeTools(sonarWrites(repo, sonarResults()));
     const r = await scan(repo, ['sonarqube']);
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(0); // a quality finding never fails the run
     expect(ran(/sonarqube\.m[jt]s/)).toHaveLength(1);
     expect(json(security(repo, 'checks', 'sonarqube.json'))).toMatchObject({
       status: 'findings',
       target: '8201 lines of code (ts, web)',
       tool: 'SonarQube 26.12.0.136340',
       report: '.scanboard/sonarqube/results.json',
+      quality: { measures: { ncloc: 8201 }, mostComplex: [{ file: 'src/app.ts', value: 42 }] },
     });
-    expect(json(security(repo, 'findings.json')).open).toMatchObject([
-      { check: 'sonarqube', severity: 'high', area: 'app', rule: 'typescript:S2871' },
+    const findings = json(security(repo, 'findings.json'));
+    expect(findings.open).toEqual([]);
+    expect(findings.quality).toMatchObject([{ check: 'sonarqube', severity: 'high', area: 'app', rule: 'typescript:S2871' }]);
+    expect(findings.checks.find((c: { check: string }) => c.check === 'sonarqube')).toMatchObject({
+      quality: { measures: { ratings: { reliability: 'D' } } },
+    });
+    const md = readFileSync(security(repo, 'report.md'), 'utf8');
+    expect(md).toMatch(/\| SonarQube \| 8201 lines of code \(ts, web\) \|/);
+    expect(md).toContain('## Open findings (0)');
+    expect(md).toMatch(
+      /## Code quality[\s\S]*\| Reliability rating \| D \|[\s\S]*\| \[src\/app\.ts\]\(\.\.\/\.\.\/src\/app\.ts\) \| 42 \|/,
+    );
+    expect(md).toContain('### Open quality findings (1)');
+    const html = readFileSync(security(repo, 'report.html'), 'utf8');
+    expect(html).toMatch(/<h2>Code quality<\/h2>[\s\S]*data-board="quality"[\s\S]*id="sonarqube-[0-9a-f]{8}"/);
+    expect(html).toMatch(/<div class="tile sev-high"><span class="n">0<\/span>/); // the tiles: security only
+    const sarif = json(security(repo, 'findings.sarif'));
+    expect(sarif.runs.map((x: { tool: { driver: { name: string; version?: string } } }) => x.tool.driver)).toMatchObject([
+      { name: 'scanboard' },
+      { name: 'SonarQube', version: '26.12.0.136340' },
     ]);
-    expect(readFileSync(security(repo, 'report.md'), 'utf8')).toMatch(/\| SonarQube \| 8201 lines of code \(ts, web\) \|/);
+    expect(sarif.runs[0].results).toEqual([]);
+    expect(r.out).toMatch(/^Open findings: 0$/m);
+    expect(r.out).toMatch(/^Code quality findings: 1 \(in the report's Code quality section; not counted for the exit code\)$/m);
     // the summary's column of names, as wide as sonarqube
     expect(r.out).toMatch(/^ {2}audit {5}not run yet$/m);
     expect(r.out).toMatch(/^ {2}sonarqube 1 finding\(s\)$/m);

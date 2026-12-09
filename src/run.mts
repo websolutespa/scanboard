@@ -40,7 +40,8 @@
  * rotated can't be suppressed.
  *
  * Exit code: 0 no open findings · 1 open findings (with --fail-on and --baseline: those they count) · 2 a check that
- * was asked for failed or was already running in another process, the build failed, or a usage error.
+ * was asked for failed or was already running in another process, the build failed, or a usage error. Code quality
+ * findings (sonarqube) never count: they have a section of their own in the reports.
  */
 import {
   spawn,
@@ -61,6 +62,9 @@ import { CONFIG_FILE, loadProjectOrExit, projectDir, repositoryFiles, scannedIma
 import { collectPins, evaluatePins, loadCatalogue } from './eol.mjs';
 import {
   applySuppressions,
+  isQuality,
+  QUALITY_CHECKS,
+  sides,
   byPriority,
   CHECKS,
   fromAudit,
@@ -982,6 +986,7 @@ const runSonarqube: Runner = async (logFile) => {
     tool: `SonarQube ${results.sonarqube}`,
     report: rel(resultsPath),
     findings: fromSonarqube(results, areas),
+    quality: { measures: results.measures, mostComplex: results.mostComplex, mostDuplicated: results.mostDuplicated },
   });
 };
 
@@ -1189,6 +1194,7 @@ function writeReport(): Report {
   const jsonPath = join(out, 'findings.json');
   const sarifPath = join(out, 'findings.sarif');
   const fresh = newIds(results);
+  const { security, quality } = sides(s);
   const ctx = { generatedAt, commit, dirty, branch, rootFromReport: '../..', running: startedAt, checks: shown };
   writeFileSync(reportPath, renderReport(results, s, ctx));
   writeFileSync(htmlPath, renderHtmlReport(results, s, { ...ctx, root }));
@@ -1207,7 +1213,9 @@ function writeReport(): Report {
           const { findings, ...rest } = r;
           return { ...rest, ranAt: new Date(r.ranAt).toISOString(), ms: Math.round(r.ms), findings: findings.length, runningSince };
         }),
-        open: s.open.map((f) => (fresh.has(f.id) ? { ...f, new: true } : f)),
+        open: security.open.map((f) => (fresh.has(f.id) ? { ...f, new: true } : f)),
+        // code quality (QUALITY_CHECKS): never counted for the exit code; the measures are in its checks[] entry
+        quality: quality.open.map((f) => (fresh.has(f.id) ? { ...f, new: true } : f)),
         suppressed: s.suppressed.map(({ finding, suppression }) => ({ ...finding, suppression })),
         fixed: Object.values(results).flatMap((r) =>
           (r.changes?.fixed ?? []).map((f) => ({
@@ -1225,7 +1233,8 @@ function writeReport(): Report {
       2,
     ),
   );
-  writeFileSync(sarifPath, JSON.stringify(toSarif(s, version), null, 2));
+  const tools = Object.fromEntries(QUALITY_CHECKS.map((c) => [c, results[c]?.tool]));
+  writeFileSync(sarifPath, JSON.stringify(toSarif(s, version, tools), null, 2));
   return { reportPath, htmlPath, jsonPath, sarifPath, s, results, shown };
 }
 
@@ -1366,16 +1375,23 @@ for (const c of report.shown) {
   console.log(`  ${c.padEnd(nameWidth)} ${state}${r?.reason ? `: ${r.reason}` : ''}${now}`);
 }
 const { s } = report;
+const { security, quality } = sides(s);
 const fresh = newIds(report.results);
-const fixedCount = Object.values(report.results).reduce((n, r) => n + (r.changes?.fixed?.length ?? 0), 0);
-const freshOpen = s.open.filter((f) => fresh.has(f.id)).length;
-console.log(
-  `\nOpen findings: ${s.open.length}${freshOpen ? ` · new: ${freshOpen}` : ''}${fixedCount ? ` · fixed: ${fixedCount}` : ''}${s.suppressed.length ? ` · suppressed: ${s.suppressed.length}` : ''}`,
-);
-for (const f of s.open.slice(0, 15))
+/** "3 · new: 1 · fixed: 2 · suppressed: 1" for one side of the board */
+const counts = (side: typeof security, ofQuality: boolean) => {
+  const fixed = Object.values(report.results)
+    .filter((r) => isQuality(r) === ofQuality)
+    .reduce((n, r) => n + (r.changes?.fixed?.length ?? 0), 0);
+  const freshOpen = side.open.filter((f) => fresh.has(f.id)).length;
+  return `${side.open.length}${freshOpen ? ` · new: ${freshOpen}` : ''}${fixed ? ` · fixed: ${fixed}` : ''}${side.suppressed.length ? ` · suppressed: ${side.suppressed.length}` : ''}`;
+};
+console.log(`\nOpen findings: ${counts(security, false)}`);
+for (const f of security.open.slice(0, 15))
   console.log(`  ${f.id}  ${f.severity.padEnd(8)} ${f.area.padEnd(15)} ${f.title} · ${f.location}${fresh.has(f.id) ? '  (new)' : ''}`);
-if (s.open.length > 15) console.log(`  … and ${s.open.length - 15} more in the report`);
-if (s.open.some((f) => f.rotate))
+if (security.open.length > 15) console.log(`  … and ${security.open.length - 15} more in the report`);
+if (quality.open.length || quality.suppressed.length || report.shown.some((c) => isQuality({ check: c }) && report.results[c]))
+  console.log(`\nCode quality findings: ${counts(quality, true)} (in the report's Code quality section; not counted for the exit code)`);
+if (security.open.some((f) => f.rotate))
   console.log('\n🔑 Secrets to rotate: see the report. Removing a committed or shipped key does not undo the exposure.');
 const problems = s.unused.length + s.expired.length + s.invalid.length;
 if (problems) console.log(`\n${problems} problem(s) in "suppressions" in ${CONFIG_FILE}: see the end of the report.`);
@@ -1410,7 +1426,7 @@ if (opts.baseline && !baseline)
   console.log('\nNo baseline yet: every open finding counts (scanboard --save-baseline accepts the current ones).');
 if (opts['fail-on'] || opts.baseline)
   console.log(
-    `\nFor the exit code: ${counted.length} of ${s.open.length} open finding(s)${failOn !== 'note' ? `, ${failOn} or above` : ''}${opts.baseline && baseline ? `, not in the baseline of ${new Date(baseline.savedAt).toLocaleString('en-GB')}` : ''}.`,
+    `\nFor the exit code: ${counted.length} of ${security.open.length} open finding(s)${failOn !== 'note' ? `, ${failOn} or above` : ''}${opts.baseline && baseline ? `, not in the baseline of ${new Date(baseline.savedAt).toLocaleString('en-GB')}` : ''}.`,
   );
 
 const failed = ranNow.some((r) => r.status === 'error') || buildFailed || blocked.length > 0;

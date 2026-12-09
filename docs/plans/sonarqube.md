@@ -125,6 +125,35 @@ with `scanboard sonarqube` on scanboard: 43 findings (9 high, 34 medium), 65 s. 
   repository rules.sonarsource.com doesn't have.
 - The summary's column of check names is as wide as `sonarqube`.
 
+## What phase 4 changed (2026-12-09)
+
+The board, as "The board" below says. Run for real on scanboard: the 43 SonarQube findings in the Code quality section
+of both reports, `Open findings` and the tiles with the 12 security ones only, the exit code set by those 12. Where
+it departs from the plan, or adds to it:
+
+- **`QUALITY_CHECKS` and `isQuality` in `findings.mts`, and `sides()`,** which splits the suppression result
+  into security and quality (open and suppressed each). Everything that shows or counts findings goes through them.
+- **`findings.json`: `open` is security only; the quality findings are a `quality` list next to it** (same shape,
+  `"new": true` included), not mixed into `open` with their check. A script or CI step that counts `open` keeps
+  counting what decides the exit code, and the scanboard-fix skill's default ("every open finding") doesn't turn into
+  43 quality fixes. `suppressed` and `fixed` stay one list each: every entry has its check. The measures are in the
+  check's `checks[]` entry, as `quality` (`measures`, `mostComplex`, `mostDuplicated`); the same field on
+  `checks/sonarqube.json`.
+- **The baseline doesn't keep quality findings either:** `--save-baseline` skips quality checks (it would say "the
+  findings of sonarqube are accepted" for findings that never count).
+- **SARIF:** scanboard's run keeps the security findings; each quality check with findings gets a run of its own,
+  tool `SonarQube` with the server's version. Its rules carry GitHub's `problem.severity` (error, warning,
+  recommendation) and the tags `quality` and the check, no `security-severity`.
+- **The measures:** both ratings (A–E), lines of code by language, functions, cyclomatic and cognitive complexity
+  (each also per function), duplicated lines and blocks, technical debt in SonarQube's 8-hour days and its ratio;
+  then the ten most complex and most duplicated files. The section appears once a quality check has measured or found
+  something, not while it's only configured.
+- **HTML:** the filterable list is now a "board", one per side, each with its own tabs, text filter and chips; the
+  quality board's filters live in the URL under `quality-`, security's unprefixed as before. A link to a finding opens
+  it on its own board. The Findings heading reads "Security findings" when the quality section is there.
+- **Summary:** `Open findings` counts security; a `Code quality findings` line follows, with new, fixed and
+  suppressed for quality. `For the exit code: n of m` counts out of the security findings.
+
 ## Decisions
 
 1. **Docker for both, a server shared by all repositories.** One container, `scanboard-sonarqube`, started when a scan
@@ -212,8 +241,8 @@ side, is the best way to explore the measures).
 - **A "Code quality" section after the open findings:** the measures (ratings, lines of code, duplication, cognitive
   complexity, technical debt, the most complex and most duplicated files), then the open quality findings in the same
   table and details layout as security. The open findings section and the severity tiles stay security only.
-- Markdown and HTML reports both; `findings.json` gets the quality findings with their check (so the scanboard-fix
-  skill can tell them apart), and the measures; `findings.sarif` gets them too, as a separate run (the SonarQube tool,
+- Markdown and HTML reports both; `findings.json` gets the quality findings in a `quality` list of their own (so the
+  scanboard-fix skill can tell them apart), and the measures; `findings.sarif` gets them too, as a separate run (the SonarQube tool,
   its own rules), so a SARIF viewer can filter them out.
 - `QUALITY_CHECKS = ['sonarqube']` decides what the exit code, the tiles and the security section leave out: one list,
   so a second quality tool later is one entry.
@@ -242,7 +271,7 @@ side, is the best way to explore the measures).
 | 1. ~~To confirm, on the spike's setup~~ done 2026-12-09: see "What phase 1 settled"                                                                  | half a day |
 | 2. ~~`sonarqube.mts`: server lifecycle, token, scan, reading the API, `results.json`; `tool sonarqube`~~ done 2026-12-09: see "What phase 2 changed" | 1–2 days   |
 | 3. ~~Converter, IDs, samples and tests~~ done 2026-12-09: see "What phase 3 changed"                                                                 | half a day |
-| 4. `run.mts` runner; Markdown and HTML quality section; exit code; `findings.json` and SARIF                                                         | 1 day      |
+| 4. ~~`run.mts` runner; Markdown and HTML quality section; exit code; `findings.json` and SARIF~~ done 2026-12-09: see "What phase 4 changed"         | 1 day      |
 | 5. Config and schema, doctor, README, CHANGELOG, skill recipe                                                                                        | half a day |
 | 6. Later, if .NET projects need it: C#                                                                                                               | 1–2 days   |
 

@@ -17,6 +17,9 @@ import {
   fromScout,
   fromSemgrep,
   fromSonarqube,
+  fmtDebt,
+  measureRows,
+  sides,
   sonarRuleUrl,
   parsePurl,
   renderReport,
@@ -730,6 +733,93 @@ describe('priority and report', () => {
   it('a gitleaks finding never carries more than the rule, place and fingerprint', () => {
     const json = JSON.stringify(fromGitleaks(gitleaks));
     for (const k of ['Secret', 'Match', 'secret"', 'match"']) expect(json).not.toContain(k);
+  });
+});
+
+describe('code quality', () => {
+  const none = { unused: [], expired: [], invalid: [] };
+  const quality = fromSonarqube(sonarqube);
+  const sec = {
+    id: 'semgrep-11111111',
+    check: 'semgrep',
+    severity: 'low',
+    area: 'app',
+    rule: 'r',
+    title: 'XSS',
+    location: 'src/x.ts:1',
+    fix: 'f',
+  } as const;
+  const results: Partial<Record<'semgrep' | 'sonarqube', CheckResult>> = {
+    semgrep: { check: 'semgrep', status: 'findings', target: 'sources', ranAt: 0, ms: 1, findings: [sec] },
+    sonarqube: {
+      check: 'sonarqube',
+      status: 'findings',
+      target: '8201 lines of code',
+      ranAt: 0,
+      ms: 1,
+      findings: quality,
+      quality: {
+        measures: {
+          ncloc: 8201,
+          functions: 400,
+          complexity: 1200,
+          cognitiveComplexity: 800,
+          duplicatedLinesDensity: 1.4,
+          duplicatedBlocks: 7,
+          technicalDebtMinutes: 1100,
+          debtRatio: 0.4,
+          ratings: { maintainability: 'A', reliability: 'D' },
+          languages: { web: 66, ts: 8116 },
+        },
+        mostComplex: [{ file: 'src/run.mts', value: 120 }],
+        mostDuplicated: [{ file: 'src/a b.ts', value: 30 }],
+      },
+    },
+  };
+
+  it('sides: security apart from quality, open and suppressed', () => {
+    const s = sides({
+      open: [sec, quality[0]],
+      suppressed: [{ finding: quality[1], suppression: { id: quality[1].id, reason: 'x' } }],
+      ...none,
+    });
+    expect(s.security).toEqual({ open: [sec], suppressed: [] });
+    expect(s.quality.open).toEqual([quality[0]]);
+    expect(s.quality.suppressed.map((x) => x.finding)).toEqual([quality[1]]);
+  });
+
+  it('the measures: ratings, sizes, per function, duplication, debt in 8-hour days; missing ones left out', () => {
+    expect(measureRows(results.sonarqube!.quality!.measures)).toEqual([
+      { label: 'Maintainability rating', value: 'A', rating: 'A' },
+      { label: 'Reliability rating', value: 'D', rating: 'D' },
+      { label: 'Lines of code', value: '8,201 (ts 8,116 · web 66)' },
+      { label: 'Functions', value: '400' },
+      { label: 'Cyclomatic complexity', value: '1,200 (3.0 per function)' },
+      { label: 'Cognitive complexity', value: '800 (2.0 per function)' },
+      { label: 'Duplicated lines', value: '1.4% (7 duplicated block(s))' },
+      { label: 'Technical debt', value: '2d 2h (0.4% of the time to write the code)' },
+    ]);
+    expect(measureRows({ complexity: 5, ratings: {}, languages: {} })).toEqual([{ label: 'Cyclomatic complexity', value: '5' }]);
+    expect([0, 45, 60, 320, 480, 545].map(fmtDebt)).toEqual(['0min', '45min', '1h', '5h 20min', '1d', '1d 1h']);
+  });
+
+  it('Markdown: open findings and their count are security only; a Code quality section with the measures and its findings', () => {
+    const md = renderReport(results, { open: [sec, ...quality], suppressed: [], ...none }, { generatedAt: 0, rootFromReport: '../..' });
+    const [security, rest] = md.split('## Code quality');
+    expect(security).toContain('## Open findings (1)');
+    expect(security).toContain('🟥 0 critical · 🟧 0 high · 🟨 0 medium · 🟦 1 low · ⬜ 0 note');
+    expect(security).not.toMatch(/\| \[sonarqube-/);
+    expect(rest).toContain('### Measures (SonarQube)');
+    expect(rest).toContain('| Reliability rating | D |');
+    expect(rest).toContain('| [src/run.mts](../../src/run.mts) | 120 |');
+    expect(rest).toContain('| [src/a b.ts](../../src/a%20b.ts) | 30 |');
+    expect(rest).toContain(`### Open quality findings (${quality.length})`);
+    expect(rest).toContain(`#### Details`);
+    expect(rest).toContain(`##### ${quality[0].id}`);
+    // no quality check run and no quality findings: no section
+    expect(
+      renderReport({ semgrep: results.semgrep }, { open: [sec], suppressed: [], ...none }, { generatedAt: 0, rootFromReport: '../..' }),
+    ).not.toContain('Code quality');
   });
 });
 

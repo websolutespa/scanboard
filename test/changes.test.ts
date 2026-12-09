@@ -97,6 +97,19 @@ describe('the baseline and the exit code', () => {
     expect(countedForExit(open, { failOn: 'high', baseline })).toHaveLength(0);
   });
 
+  it('quality findings never count, whatever --fail-on, and the baseline keeps none', () => {
+    const quality = finding('sonarqube-1', { check: 'sonarqube', severity: 'critical', area: 'app' });
+    expect(countedForExit([quality], { failOn: 'note' })).toEqual([]);
+    expect(countedForExit([quality, ...open], { failOn: 'critical' }).map((f) => f.id)).toEqual(['a']);
+    const r = saveBaseline(
+      undefined,
+      { audit: result([finding('a')]), sonarqube: result([quality], { check: 'sonarqube' }) },
+      { savedAt: 'y' },
+    );
+    expect(r.saved).toEqual(['audit']);
+    expect(r.baseline.checks.sonarqube).toBeUndefined();
+  });
+
   it('saving: complete results replace their entry, partial ones add to it, failed ones keep it', () => {
     const before: Baseline = { savedAt: 'x', checks: { audit: { ranAt: 1, ids: ['a', 'b'] }, codeql: { ranAt: 1, ids: ['q'] } } };
     const r = saveBaseline(
@@ -203,5 +216,45 @@ describe('SARIF', () => {
       level: 'note',
       suppressions: [{ kind: 'external', status: 'accepted', justification: 'Only reachable from our own admin scripts.' }],
     });
+  });
+});
+
+describe('SARIF: quality findings in a run of their own', () => {
+  const sec = finding('semgrep-1', { check: 'semgrep', rule: 'xss' });
+  const bug = finding('sonarqube-1', {
+    check: 'sonarqube',
+    rule: 'typescript:S2871',
+    severity: 'high',
+    area: 'app',
+    file: 'src/a.ts',
+    line: 3,
+  });
+  const smell = finding('sonarqube-2', { check: 'sonarqube', rule: 'typescript:S1854', severity: 'low', area: 'app' });
+  const s: SuppressionCheck = {
+    open: [bug, sec],
+    suppressed: [{ finding: smell, suppression: { id: 'sonarqube-2', reason: 'Kept for readability of the parser.' } }],
+    unused: [],
+    expired: [],
+    invalid: [],
+  };
+
+  it("security in scanboard's run; quality in SonarQube's, with its version, tagged quality, no security-severity", () => {
+    const log = toSarif(s, '0.9.0', { sonarqube: 'SonarQube 26.12.0.136340' });
+    expect(log.runs).toHaveLength(2);
+    expect(log.runs[0].results.map((r) => r.ruleId)).toEqual(['xss']);
+    const [, quality] = log.runs;
+    expect(quality.tool.driver).toMatchObject({ name: 'SonarQube', version: '26.12.0.136340' });
+    expect(quality.tool.driver.rules.map((r) => r.id)).toEqual(['typescript:S2871', 'typescript:S1854']);
+    expect(quality.tool.driver.rules[0].properties).toEqual({ 'problem.severity': 'error', tags: ['quality', 'sonarqube'] });
+    expect(quality.tool.driver.rules[1].properties['problem.severity']).toBe('recommendation');
+    expect(quality.results.map((r) => [r.ruleIndex, r.partialFingerprints['scanboard/v1'], !!r.suppressions])).toEqual([
+      [0, 'sonarqube-1', false],
+      [1, 'sonarqube-2', true],
+    ]);
+  });
+
+  it('no quality findings: no quality run; an unknown tool string: no version', () => {
+    expect(toSarif({ ...s, open: [sec], suppressed: [] }, '0.9.0').runs).toHaveLength(1);
+    expect(toSarif(s, '0.9.0', { sonarqube: 'something else' }).runs[1].tool.driver.version).toBeUndefined();
   });
 });

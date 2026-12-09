@@ -2,7 +2,9 @@
  * The HTML report (<dataDir>/security/report.html): the same checks, findings and suppressions as report.md, in one
  * self-contained page to read in a browser, with filters (severity, check, area, text), the details of each finding
  * folded under it, links that open the file at the line in VS Code, and a button that copies a suppression entry.
- * Findings new since their check's previous run are marked (and can be filtered); what it fixed is listed.
+ * Findings new since their check's previous run are marked (and can be filtered); what it fixed is listed. Code quality
+ * (QUALITY_CHECKS) has a section of its own after the security findings: the measures, then its findings, filtered the
+ * same way; the severity tiles count security findings only.
  * While a check runs, the page reloads itself every few seconds, keeping the filters and the open findings.
  *
  * Every value comes from the scanners (rule texts, advisories, file paths), so none of it is trusted: the page is built
@@ -19,14 +21,21 @@ import {
   CHECKS,
   fixedSince,
   fmtMs,
+  isQuality,
+  MEASURES_NOTE,
+  measureRows,
   newIds,
+  QUALITY_NOTE,
   SEVERITIES,
+  sides,
   type CheckResult,
   type ReportContext,
   type SecurityFinding,
+  type Side,
   type Suppression,
   type SuppressionCheck,
 } from './findings.mjs';
+import type { SonarFileMeasure } from './sonarqube-server.mjs';
 
 export interface HtmlReportContext extends ReportContext {
   /** the repository root, absolute: file links open in VS Code at vscode://file/<root>/<file>:<line> */
@@ -219,19 +228,152 @@ function chips(name: string, label: string, values: { value: string; text: strin
   </div>`;
 }
 
+/**
+ * A list of findings with its own tabs (open, suppressed), text filter and chips: one for security, one for quality.
+ * The script finds each by its `board` class, and keeps its filters in the URL under its name (security's unprefixed).
+ */
+function board(
+  name: 'security' | 'quality',
+  side: Side,
+  results: Partial<Record<(typeof CHECKS)[number], CheckResult>>,
+  ctx: HtmlReportContext,
+): Raw {
+  const all = [...side.open, ...side.suppressed.map((x) => x.finding)];
+  if (!all.length) return html`<p class="muted">None.</p>`;
+  const fresh = newIds(results);
+  const checksPresent = CHECKS.filter((c) => all.some((f) => f.check === c));
+  const areasPresent = [...new Set(all.map((f) => f.area))];
+  // the "since the previous run" filter, once a check of this side has something to compare with
+  const compared = Object.values(results).some((r) => r.changes && isQuality(r) === (name === 'quality'));
+  return html`<div class="board" data-board="${name}">
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="open" aria-selected="true">Open <span class="count">${side.open.length}</span></button>
+      <button type="button" role="tab" data-tab="suppressed" aria-selected="false">
+        Suppressed <span class="count">${side.suppressed.length}</span>
+      </button>
+    </div>
+    <div class="filters">
+      <input type="search" class="q" placeholder="Filter by ID, title, rule, location…" aria-label="Filter ${name} findings" />
+      ${chips(
+        'severity',
+        'Severity',
+        SEVERITIES.map((v) => ({ value: v, text: SEVERITY_LABEL[v] })),
+      )}
+      ${chips(
+        'check',
+        'Check',
+        checksPresent.map((v) => ({ value: v, text: CHECK_LABEL[v] })),
+      )}
+      ${chips(
+        'area',
+        'Area',
+        areasPresent.map((v) => ({ value: v, text: v })),
+      )}
+      ${
+        compared
+          ? chips('new', 'Previous run', [
+              { value: 'new', text: 'New' },
+              { value: 'seen', text: 'Seen before' },
+            ])
+          : ''
+      }
+      <div class="toolbar">
+        <span class="shown muted" aria-live="polite"></span><button type="button" class="expand">Expand all</button
+        ><button type="button" class="collapse">Collapse all</button>
+      </div>
+    </div>
+    <div class="list">
+      ${side.open.map((f) => finding(f, ctx, fresh.has(f.id)))}${side.suppressed.map((x) => finding(x.finding, ctx, fresh.has(x.finding.id), x.suppression))}
+    </div>
+    <p class="empty muted" hidden>No finding matches the filters.</p>
+  </div>`;
+}
+
+function filesTable(column: string, list: SonarFileMeasure[], ctx: HtmlReportContext): Raw {
+  return html`<div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">File</th>
+          <th scope="col" class="num">${column}</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${list.map(
+          (x) =>
+            html`<tr>
+              <td>
+                <a href="${editorHref(ctx.root, x.file)}" title="Open in VS Code"><code>${x.file}</code></a>
+              </td>
+              <td class="num">${x.value.toLocaleString('en-GB')}</td>
+            </tr>`,
+        )}
+      </tbody>
+    </table>
+  </div>`;
+}
+
+/** The measures of each quality check that has them, then the quality board; nothing until a quality check has run. */
+function qualitySection(results: Partial<Record<(typeof CHECKS)[number], CheckResult>>, side: Side, ctx: HtmlReportContext): Raw | '' {
+  const measured = (ctx.checks ?? CHECKS).filter((c) => isQuality({ check: c }) && results[c]?.quality);
+  if (!measured.length && !side.open.length && !side.suppressed.length) return '';
+  return html`<section>
+    <h2>Code quality</h2>
+    <p class="muted">${QUALITY_NOTE}</p>
+    ${measured.map((c) => {
+      const q = results[c]!.quality!;
+      return html`<h3>Measures <span class="muted">${CHECK_LABEL[c]}</span></h3>
+        <div class="table-wrap">
+          <table class="measures">
+            <tbody>
+              ${measureRows(q.measures).map(
+                (r) =>
+                  html`<tr>
+                    <th scope="row">${r.label}</th>
+                    <td>${r.rating ? html`<span class="rating rating-${r.rating}">${r.value}</span>` : r.value}</td>
+                  </tr>`,
+              )}
+            </tbody>
+          </table>
+        </div>
+        <p class="muted note">${MEASURES_NOTE}</p>
+        ${
+          q.mostComplex.length || q.mostDuplicated.length
+            ? html`<div class="files">
+                ${
+                  q.mostComplex.length
+                    ? html`<div>
+                        <h4>Most complex files</h4>
+                        ${filesTable('Cognitive complexity', q.mostComplex, ctx)}
+                      </div>`
+                    : ''
+                }
+                ${
+                  q.mostDuplicated.length
+                    ? html`<div>
+                        <h4>Most duplicated files</h4>
+                        ${filesTable('Duplicated lines', q.mostDuplicated, ctx)}
+                      </div>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }`;
+    })}
+    <h3>Quality findings</h3>
+    ${board('quality', side, results, ctx)}
+  </section>`;
+}
+
 export function renderHtmlReport(
   results: Partial<Record<(typeof CHECKS)[number], CheckResult>>,
   s: SuppressionCheck,
   ctx: HtmlReportContext,
 ): string {
-  const all = [...s.open, ...s.suppressed.map((x) => x.finding)];
+  const { security, quality } = sides(s);
   const running = CHECKS.filter((c) => ctx.running?.[c] !== undefined);
-  const rotate = s.open.filter((f) => f.rotate).length;
-  const checksPresent = CHECKS.filter((c) => all.some((f) => f.check === c));
-  const areasPresent = [...new Set(all.map((f) => f.area))];
-  const fresh = newIds(results);
-  // the "since the previous run" filter, once a check has something to compare with
-  const compared = Object.values(results).some((r) => r.changes);
+  const rotate = security.open.filter((f) => f.rotate).length;
+  const qualityHtml = qualitySection(results, quality, ctx);
   const fixed = fixedSince(results);
   const problems = [
     ...s.unused.map((x) => html`<li><code>${x.id}</code>: matches no current finding (fixed, or the code changed): remove it</li>`),
@@ -249,62 +391,18 @@ export function renderHtmlReport(
     </header>
     ${running.length ? html`<p class="banner running-banner" role="status">Running: ${running.map((c) => CHECK_LABEL[c]).join(', ')}. This page reloads until they finish; until then their rows show the previous result.</p>` : ''}
     ${rotate ? html`<p class="banner rotate-banner"><strong>${rotate} secret(s) to rotate:</strong> the key's owner must revoke and replace it; deleting the copy is not enough.</p>` : ''}
-    <section class="tiles" aria-label="Open findings by severity">
-      ${SEVERITIES.map((sev) => html`<div class="tile sev-${sev}"><span class="n">${s.open.filter((f) => f.severity === sev).length}</span><span>${SEVERITY_LABEL[sev]}</span></div>`)}
+    <section class="tiles" aria-label="Open security findings by severity">
+      ${SEVERITIES.map((sev) => html`<div class="tile sev-${sev}"><span class="n">${security.open.filter((f) => f.severity === sev).length}</span><span>${SEVERITY_LABEL[sev]}</span></div>`)}
     </section>
     <section>
       <h2>Checks</h2>
       ${checksTable(results, s, ctx)}
     </section>
     <section>
-      <h2>Findings</h2>
-      ${
-        all.length
-          ? html`<div class="tabs" role="tablist">
-                <button type="button" role="tab" data-tab="open" aria-selected="true">
-                  Open <span class="count">${s.open.length}</span>
-                </button>
-                <button type="button" role="tab" data-tab="suppressed" aria-selected="false">
-                  Suppressed <span class="count">${s.suppressed.length}</span>
-                </button>
-              </div>
-              <div class="filters">
-                <input type="search" id="q" placeholder="Filter by ID, title, rule, location…" aria-label="Filter findings" />
-                ${chips(
-                  'severity',
-                  'Severity',
-                  SEVERITIES.map((v) => ({ value: v, text: SEVERITY_LABEL[v] })),
-                )}
-                ${chips(
-                  'check',
-                  'Check',
-                  checksPresent.map((v) => ({ value: v, text: CHECK_LABEL[v] })),
-                )}
-                ${chips(
-                  'area',
-                  'Area',
-                  areasPresent.map((v) => ({ value: v, text: v })),
-                )}
-                ${
-                  compared
-                    ? chips('new', 'Previous run', [
-                        { value: 'new', text: 'New' },
-                        { value: 'seen', text: 'Seen before' },
-                      ])
-                    : ''
-                }
-                <div class="toolbar">
-                  <span id="shown" class="muted" aria-live="polite"></span><button type="button" id="expand">Expand all</button
-                  ><button type="button" id="collapse">Collapse all</button>
-                </div>
-              </div>
-              <div id="list">
-                ${s.open.map((f) => finding(f, ctx, fresh.has(f.id)))}${s.suppressed.map((x) => finding(x.finding, ctx, fresh.has(x.finding.id), x.suppression))}
-              </div>
-              <p id="empty" class="muted" hidden>No finding matches the filters.</p>`
-          : html`<p class="muted">None.</p>`
-      }
+      <h2>${qualityHtml ? 'Security findings' : 'Findings'}</h2>
+      ${board('security', security, results, ctx)}
     </section>
+    ${qualityHtml}
     ${
       fixed.length
         ? html`<section>
@@ -452,6 +550,15 @@ dd { margin: 0; overflow-wrap: anywhere; }
 dd.pre { white-space: pre-wrap; }
 .actions { display: flex; gap: 8px; margin-top: 12px; }
 .problems li { margin-bottom: 4px; }
+h3 { margin: 24px 0 10px; font-size: 1rem; }
+h4 { margin: 16px 0 8px; font-size: 0.92rem; color: var(--muted); font-weight: 600; }
+.note { font-size: 0.85rem; margin: 6px 0 0; }
+.measures th { width: 220px; font-weight: 500; }
+.num { text-align: right; white-space: nowrap; }
+.files { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 16px; }
+.rating { display: inline-block; min-width: 1.8em; text-align: center; font-weight: 700; border-radius: 4px; padding: 0 6px; }
+.rating-A, .rating-B { color: var(--ok); background: var(--note-bg); } .rating-C { color: var(--medium); background: var(--medium-bg); }
+.rating-D { color: var(--high); background: var(--high-bg); } .rating-E { color: var(--critical); background: var(--critical-bg); }
 @media (max-width: 640px) {
   .tiles { grid-template-columns: repeat(3, 1fr); }
   dl { grid-template-columns: 1fr; gap: 2px; } dd { margin-bottom: 8px; }
@@ -460,65 +567,77 @@ dd.pre { white-space: pre-wrap; }
 
 const SCRIPT = `
 (() => {
-  const list = document.getElementById('list');
-  if (!list) return reloadWhileRunning();
-  const items = [...list.querySelectorAll('.finding')];
-  const groups = [...document.querySelectorAll('.chips')];
-  const q = document.getElementById('q');
-  const state = { tab: 'open', q: '', off: {} };
+  // one board per list (security, quality), each with its own tab, text and chips; its filters live in the URL's
+  // #fragment under its name (security's unprefixed), so a reload (or a bookmark) keeps them
+  const boards = [...document.querySelectorAll('.board')].map((el) => ({
+    el,
+    key: el.dataset.board === 'security' ? '' : el.dataset.board + '-',
+    items: [...el.querySelectorAll('.finding')],
+    groups: [...el.querySelectorAll('.chips')],
+    q: el.querySelector('.q'),
+    tab: 'open',
+    text: '',
+    off: {},
+  }));
+  if (!boards.length) return reloadWhileRunning();
+  const items = boards.flatMap((b) => b.items);
 
-  // the filters live in the URL's #fragment, so a reload (or a bookmark) keeps them
-  try {
-    const p = new URLSearchParams(location.hash.slice(1));
-    if (p.get('tab') === 'suppressed') state.tab = 'suppressed';
-    state.q = p.get('q') || '';
-    for (const g of groups) state.off[g.dataset.filter] = new Set((p.get(g.dataset.filter + '-off') || '').split(',').filter(Boolean));
-  } catch { for (const g of groups) state.off[g.dataset.filter] = new Set(); }
-  q.value = state.q;
+  let p;
+  try { p = new URLSearchParams(location.hash.slice(1)); } catch { p = new URLSearchParams(); }
+  for (const b of boards) {
+    if (p.get(b.key + 'tab') === 'suppressed') b.tab = 'suppressed';
+    b.text = p.get(b.key + 'q') || '';
+    for (const g of b.groups) b.off[g.dataset.filter] = new Set((p.get(b.key + g.dataset.filter + '-off') || '').split(',').filter(Boolean));
+    b.q.value = b.text;
+  }
 
   function save() {
     const p = new URLSearchParams();
-    if (state.tab !== 'open') p.set('tab', state.tab);
-    if (state.q) p.set('q', state.q);
-    for (const [k, v] of Object.entries(state.off)) if (v.size) p.set(k + '-off', [...v].join(','));
+    for (const b of boards) {
+      if (b.tab !== 'open') p.set(b.key + 'tab', b.tab);
+      if (b.text) p.set(b.key + 'q', b.text);
+      for (const [k, v] of Object.entries(b.off)) if (v.size) p.set(b.key + k + '-off', [...v].join(','));
+    }
     history.replaceState(null, '', p.toString() ? '#' + p.toString() : location.pathname);
   }
 
-  function apply() {
-    const needle = state.q.trim().toLowerCase();
+  function apply(b) {
+    const needle = b.text.trim().toLowerCase();
     let shown = 0, inTab = 0;
-    for (const el of items) {
-      const tabOk = el.dataset.status === state.tab;
+    for (const el of b.items) {
+      const tabOk = el.dataset.status === b.tab;
       if (tabOk) inTab++;
-      const ok = tabOk && groups.every((g) => !state.off[g.dataset.filter].has(el.dataset[g.dataset.filter])) &&
+      const ok = tabOk && b.groups.every((g) => !b.off[g.dataset.filter].has(el.dataset[g.dataset.filter])) &&
         (!needle || el.querySelector('summary').textContent.toLowerCase().includes(needle) || el.querySelector('dl').textContent.toLowerCase().includes(needle));
       el.hidden = !ok;
       if (ok) shown++;
     }
-    for (const t of document.querySelectorAll('[data-tab]')) t.setAttribute('aria-selected', String(t.dataset.tab === state.tab));
-    for (const g of groups)
+    for (const t of b.el.querySelectorAll('[data-tab]')) t.setAttribute('aria-selected', String(t.dataset.tab === b.tab));
+    for (const g of b.groups)
       for (const c of g.querySelectorAll('.chip')) {
-        c.setAttribute('aria-pressed', String(!state.off[g.dataset.filter].has(c.dataset.value)));
-        const n = items.filter((el) => el.dataset.status === state.tab && el.dataset[g.dataset.filter] === c.dataset.value).length;
+        c.setAttribute('aria-pressed', String(!b.off[g.dataset.filter].has(c.dataset.value)));
+        const n = b.items.filter((el) => el.dataset.status === b.tab && el.dataset[g.dataset.filter] === c.dataset.value).length;
         c.querySelector('.count').textContent = String(n);
       }
-    document.getElementById('shown').textContent = shown + ' of ' + inTab + ' shown';
-    document.getElementById('empty').hidden = shown > 0;
+    b.el.querySelector('.shown').textContent = shown + ' of ' + inTab + ' shown';
+    b.el.querySelector('.empty').hidden = shown > 0;
     save();
   }
 
-  for (const t of document.querySelectorAll('[data-tab]')) t.addEventListener('click', () => { state.tab = t.dataset.tab; apply(); });
-  for (const g of groups)
-    g.addEventListener('click', (e) => {
-      const c = e.target.closest('.chip');
-      if (!c) return;
-      const off = state.off[g.dataset.filter];
-      off.has(c.dataset.value) ? off.delete(c.dataset.value) : off.add(c.dataset.value);
-      apply();
-    });
-  q.addEventListener('input', () => { state.q = q.value; apply(); });
-  document.getElementById('expand').addEventListener('click', () => items.forEach((el) => { if (!el.hidden) el.open = true; }));
-  document.getElementById('collapse').addEventListener('click', () => items.forEach((el) => (el.open = false)));
+  for (const b of boards) {
+    for (const t of b.el.querySelectorAll('[data-tab]')) t.addEventListener('click', () => { b.tab = t.dataset.tab; apply(b); });
+    for (const g of b.groups)
+      g.addEventListener('click', (e) => {
+        const c = e.target.closest('.chip');
+        if (!c) return;
+        const off = b.off[g.dataset.filter];
+        off.has(c.dataset.value) ? off.delete(c.dataset.value) : off.add(c.dataset.value);
+        apply(b);
+      });
+    b.q.addEventListener('input', () => { b.text = b.q.value; apply(b); });
+    b.el.querySelector('.expand').addEventListener('click', () => b.items.forEach((el) => { if (!el.hidden) el.open = true; }));
+    b.el.querySelector('.collapse').addEventListener('click', () => b.items.forEach((el) => (el.open = false)));
+  }
 
   async function copy(text, button) {
     try { await navigator.clipboard.writeText(text); }
@@ -530,8 +649,8 @@ const SCRIPT = `
     button.textContent = 'Copied';
     setTimeout(() => (button.textContent = was), 1200);
   }
-  list.addEventListener('click', (e) => {
-    const b = e.target.closest('button');
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('.finding button');
     if (!b) return;
     if (b.dataset.copy) copy(b.dataset.copy, b);
     // an empty reason on purpose: the entry doesn't apply until someone writes why the finding is acceptable
@@ -543,15 +662,18 @@ const SCRIPT = `
     const open = new Set(JSON.parse(sessionStorage.getItem('scanboard-open') || '[]'));
     for (const el of items) if (open.has(el.id)) el.open = true;
   } catch {}
-  if (location.hash.length < 2 || !location.hash.includes('=')) {
-    const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
-    if (target) { target.open = true; state.tab = target.dataset.status; }
+  // a link to one finding (report.html#codeql-1a2b3c4d): opened, on its board's tab
+  if (location.hash.length > 1 && !location.hash.includes('=')) {
+    const target = items.find((el) => el.id === decodeURIComponent(location.hash.slice(1)));
+    const b = target && boards.find((x) => x.items.includes(target));
+    if (b) { target.open = true; b.tab = target.dataset.status; }
   }
-  list.addEventListener('toggle', () => {
+  document.addEventListener('toggle', (e) => {
+    if (!e.target.classList || !e.target.classList.contains('finding')) return;
     try { sessionStorage.setItem('scanboard-open', JSON.stringify(items.filter((el) => el.open).map((el) => el.id))); } catch {}
   }, true);
 
-  apply();
+  for (const b of boards) apply(b);
   reloadWhileRunning();
 
   function reloadWhileRunning() {

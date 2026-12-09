@@ -121,4 +121,53 @@ describe('report.html', () => {
     expect(renderHtmlReport(result([]), none, ctx)).not.toContain('data-running');
     expect(renderHtmlReport(result([]), none, { ...ctx, checks: ['codeql'] })).not.toContain('Docker Scout');
   });
+
+  it('code quality: tiles and the findings board count security only; a section with the measures and a board of its own', () => {
+    const sec = f({ id: 'semgrep-11111111', check: 'semgrep', severity: 'high' });
+    const bug = f({ id: 'sonarqube-22222222', check: 'sonarqube', severity: 'high', title: '<b>sort</b>' });
+    const smell = f({ id: 'sonarqube-33333333', check: 'sonarqube', severity: 'low' });
+    const results: Partial<Record<'semgrep' | 'sonarqube', CheckResult>> = {
+      semgrep: { check: 'semgrep', status: 'findings', target: 's', ranAt: 0, ms: 1, findings: [sec] },
+      sonarqube: {
+        check: 'sonarqube',
+        status: 'findings',
+        target: 'q',
+        ranAt: 0,
+        ms: 1,
+        findings: [bug, smell],
+        quality: {
+          measures: { ncloc: 10, ratings: { maintainability: 'A', reliability: 'E' }, languages: { '<i>ts</i>': 10 } },
+          mostComplex: [{ file: 'src/"><svg onload=alert(1)>.ts', value: 9 }],
+          mostDuplicated: [],
+        },
+      },
+    };
+    const page = renderHtmlReport(
+      results,
+      {
+        ...none,
+        open: [sec, bug],
+        suppressed: [{ finding: smell, suppression: { id: smell.id, reason: 'Kept on purpose, see the ADR.' } }],
+      },
+      ctx,
+    );
+    const markup = page.slice(0, ownBlock(page, 'script').start);
+    expect(markup).not.toMatch(/<(svg|i|b)[\s>]/);
+    expect(markup).toMatch(/<div class="tile sev-high"><span class="n">1<\/span>/); // the semgrep one, not SonarQube's
+    const [security, quality] = markup.split('<h2>Code quality</h2>');
+    expect(security).toContain('<h2>Security findings</h2>');
+    expect(security).toMatch(/data-board="security"[\s\S]*id="semgrep-11111111"/);
+    expect(security).not.toContain('sonarqube-22222222');
+    expect(quality).toContain('<span class="rating rating-E">E</span>');
+    expect(quality).toContain('&lt;i&gt;ts&lt;/i&gt; 10');
+    expect(quality).toContain('Most complex files');
+    expect(quality).not.toContain('Most duplicated files');
+    expect(quality).toMatch(
+      /data-board="quality"[\s\S]*id="sonarqube-22222222"\s+data-status="open"[\s\S]*id="sonarqube-33333333"\s+data-status="suppressed"/,
+    );
+    // no quality check run, no quality findings: no section, and the findings keep their plain heading
+    const plain = renderHtmlReport(result([]), none, ctx);
+    expect(plain).not.toContain('Code quality');
+    expect(plain).toContain('<h2>Findings</h2>');
+  });
 });

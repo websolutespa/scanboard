@@ -9,8 +9,11 @@
  * - **The baseline** (<dataDir>/security/baseline.json), saved only with `--save-baseline`: with `--baseline`, the
  *   exit code counts only open findings missing from it. It moves only when someone accepts the current findings, so a
  *   pre-push hook can't be passed by running again (which "new since the previous run" would allow).
+ *
+ * Quality findings (QUALITY_CHECKS) never count for the exit code, so the baseline doesn't keep them either.
  */
 import {
+  isQuality,
   SEVERITIES,
   type Changes,
   type Check,
@@ -73,7 +76,7 @@ export interface Baseline {
 }
 
 /**
- * The baseline with the current findings of each check that ran to the end; the others keep their entry. A partial
+ * The baseline with the current findings of each security check that ran to the end; the others keep their entry. A partial
  * result adds its findings to the check's entry instead of replacing it (the missing project's stay accepted).
  */
 export function saveBaseline(
@@ -84,7 +87,7 @@ export function saveBaseline(
   const checks = { ...previous?.checks };
   const saved: Check[] = [];
   for (const r of Object.values(results)) {
-    if (!succeeded(r)) continue;
+    if (!succeeded(r) || isQuality(r)) continue;
     const ids = r.findings.map((f) => f.id);
     checks[r.check] = { ranAt: r.ranAt, ids: r.reason ? [...new Set([...(checks[r.check]?.ids ?? []), ...ids])] : ids };
     saved.push(r.check);
@@ -101,10 +104,11 @@ export interface ExitRule {
   baseline?: Baseline;
 }
 
-/** The open findings that make the exit code 1. */
+/** The open findings that make the exit code 1: security ones only, at or above --fail-on, and not in the baseline. */
 export function countedForExit(open: SecurityFinding[], rule: ExitRule): SecurityFinding[] {
   const limit = SEVERITIES.indexOf(rule.failOn);
   return open.filter(
-    (f) => SEVERITIES.indexOf(f.severity) <= limit && (!rule.baseline || !rule.baseline.checks[f.check]?.ids.includes(f.id)),
+    (f) =>
+      !isQuality(f) && SEVERITIES.indexOf(f.severity) <= limit && (!rule.baseline || !rule.baseline.checks[f.check]?.ids.includes(f.id)),
   );
 }

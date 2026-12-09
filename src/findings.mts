@@ -21,13 +21,21 @@ import {
 } from './composer.mjs';
 import type { DotnetVulnerability } from './dotnet.mjs';
 import type { EolHit, EolRelease } from './eol.mjs';
-import type { SonarqubeResults } from './sonarqube-server.mjs';
+import type { SonarFileMeasure, SonarMeasures, SonarqubeResults } from './sonarqube-server.mjs';
 import { trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
 import { directDependents, fixedFromRange, installedVersions, type NpmAuditReport, type PackageLock } from './npm.mjs';
 import { normalizeName, type PipAuditReport } from './python.mjs';
 
 export const CHECKS = ALL_CHECKS;
 export type Check = (typeof CHECKS)[number];
+
+/**
+ * The checks that judge code quality, not security. Their findings get IDs, suppressions, new and fixed like the
+ * others, but stay out of the exit code (`--fail-on`, `--baseline`), the severity tiles and the open findings: the
+ * reports give them a "Code quality" section, findings.json a `quality` list, the SARIF file a run of their own.
+ */
+export const QUALITY_CHECKS: readonly Check[] = ['sonarqube'];
+export const isQuality = (f: { check: Check }) => QUALITY_CHECKS.includes(f.check);
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'note'] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -87,7 +95,11 @@ export interface CheckResult {
   findings: SecurityFinding[];
   /** compared with what this check found before (src/changes.mts); none on its first run or when it failed */
   changes?: Changes;
+  /** what a quality check measured: the measures, the most complex and the most duplicated files */
+  quality?: QualityMeasures;
 }
+
+export type QualityMeasures = Pick<SonarqubeResults, 'measures' | 'mostComplex' | 'mostDuplicated'>;
 
 /** What a finding was, kept to tell later runs what was fixed. */
 export type FindingBrief = Pick<SecurityFinding, 'id' | 'check' | 'severity' | 'area' | 'title' | 'location'>;
@@ -1155,6 +1167,71 @@ export function applySuppressions(
   return result;
 }
 
+/** One side of the board: the security findings, or the quality ones (QUALITY_CHECKS). */
+export type Side = Pick<SuppressionCheck, 'open' | 'suppressed'>;
+
+export function sides(s: SuppressionCheck): { security: Side; quality: Side } {
+  return {
+    security: { open: s.open.filter((f) => !isQuality(f)), suppressed: s.suppressed.filter((x) => !isQuality(x.finding)) },
+    quality: { open: s.open.filter(isQuality), suppressed: s.suppressed.filter((x) => isQuality(x.finding)) },
+  };
+}
+
+// ---------- code quality measures
+
+/** Technical debt in SonarQube's 8-hour days: 45min, 5h 20min, 2d 3h. */
+export function fmtDebt(minutes: number): string {
+  const m = Math.round(minutes);
+  if (m < 60) return `${m}min`;
+  if (m < 480) return `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}min` : ''}`;
+  const h = Math.floor((m % 480) / 60);
+  return `${Math.floor(m / 480)}d${h ? ` ${h}h` : ''}`;
+}
+
+export interface MeasureRow {
+  label: string;
+  value: string;
+  /** A (best) to E, for a rating */
+  rating?: string;
+}
+
+/** The measures both reports show, in their order; one missing from the server's answer is left out. */
+export function measureRows(m: SonarMeasures): MeasureRow[] {
+  const n = (x: number) => x.toLocaleString('en-GB');
+  const rows: MeasureRow[] = [];
+  if (m.ratings.maintainability)
+    rows.push({ label: 'Maintainability rating', value: m.ratings.maintainability, rating: m.ratings.maintainability });
+  if (m.ratings.reliability) rows.push({ label: 'Reliability rating', value: m.ratings.reliability, rating: m.ratings.reliability });
+  if (m.ncloc !== undefined) {
+    const languages = Object.entries(m.languages)
+      .sort((a, b) => b[1] - a[1])
+      .map(([l, x]) => `${l} ${n(x)}`)
+      .join(' · ');
+    rows.push({ label: 'Lines of code', value: `${n(m.ncloc)}${languages ? ` (${languages})` : ''}` });
+  }
+  if (m.functions !== undefined) rows.push({ label: 'Functions', value: n(m.functions) });
+  const perFunction = (x: number) => (m.functions ? ` (${(x / m.functions).toFixed(1)} per function)` : '');
+  if (m.complexity !== undefined) rows.push({ label: 'Cyclomatic complexity', value: `${n(m.complexity)}${perFunction(m.complexity)}` });
+  if (m.cognitiveComplexity !== undefined)
+    rows.push({ label: 'Cognitive complexity', value: `${n(m.cognitiveComplexity)}${perFunction(m.cognitiveComplexity)}` });
+  if (m.duplicatedLinesDensity !== undefined)
+    rows.push({
+      label: 'Duplicated lines',
+      value: `${m.duplicatedLinesDensity}%${m.duplicatedBlocks !== undefined ? ` (${n(m.duplicatedBlocks)} duplicated block(s))` : ''}`,
+    });
+  if (m.technicalDebtMinutes !== undefined)
+    rows.push({
+      label: 'Technical debt',
+      value: `${fmtDebt(m.technicalDebtMinutes)}${m.debtRatio !== undefined ? ` (${m.debtRatio}% of the time to write the code)` : ''}`,
+    });
+  return rows;
+}
+
+/** What the quality section says about itself, in both reports. */
+export const QUALITY_NOTE =
+  'Maintainability and reliability, not security: these findings never decide the exit code (--fail-on and --baseline leave them out).';
+export const MEASURES_NOTE = 'Ratings go from A (best) to E; technical debt is in 8-hour days.';
+
 // ---------- new and fixed since each check's previous run (compared in changes.mts)
 
 /** The IDs new since each check's previous run, across these results. */
@@ -1235,6 +1312,34 @@ function whereMd(f: SecurityFinding, ctx: ReportContext): string {
   if (!f.file) return code(f.location);
   return `[${mdEscape(f.location)}](${encodeURI(`${ctx.rootFromReport}/${f.file}`)}${f.line ? `#L${f.line}` : ''})`;
 }
+const fileMd = (file: string, ctx: ReportContext) => `[${mdEscape(file)}](${encodeURI(`${ctx.rootFromReport}/${file}`)})`;
+
+/** 🟥 1 critical · 🟧 2 high · … */
+const severityLine = (list: SecurityFinding[]) =>
+  SEVERITIES.map((sev) => `${SEVERITY_ICON[sev]} ${list.filter((f) => f.severity === sev).length} ${sev}`).join(' · ');
+
+/** Open findings as a table, then their details under `<h> Details`, one `<h># <id>` each (the table links to them). */
+function findingsMd(list: SecurityFinding[], fresh: Set<string>, ctx: ReportContext, h: string): string[] {
+  const md = ['| ID | Severity | Check | Area | Issue | Where |', '|---|---|---|---|---|---|'];
+  for (const f of list)
+    md.push(
+      `| [${f.id}](#${f.id})${fresh.has(f.id) ? ' 🆕' : ''} | ${SEVERITY_ICON[f.severity]} ${f.severity}${f.score !== undefined ? ` ${f.score.toFixed(1)}` : ''} | ${CHECK_LABEL[f.check]} | ${f.area} | ${mdEscape(f.title)} | ${whereMd(f, ctx)} |`,
+    );
+  md.push('', `${h} Details`);
+  for (const f of list) {
+    md.push('', `${h}# ${f.id}${fresh.has(f.id) ? ' 🆕' : ''}`, '');
+    md.push(`- **${mdEscape(f.title)}** (${code(f.rule)}, ${CHECK_LABEL[f.check]})`);
+    md.push(`- **Where:** ${whereMd(f, ctx)} · area ${f.area}`);
+    if (f.package)
+      md.push(
+        `- **Package:** ${f.package.ecosystem} ${code(`${f.package.name}@${f.package.version}`)}${f.package.fixedIn ? `, fixed in ${code(f.package.fixedIn)}` : ', no fix yet'}`,
+      );
+    if (f.details) md.push(`- **Details:** ${mdEscape(f.details)}`);
+    md.push(`- **Fix:** ${mdEscape(f.fix)}`);
+    if (f.url) md.push(`- **More:** ${f.url}`);
+  }
+  return md;
+}
 
 function checkStatus(r: CheckResult | undefined, open: number): string {
   if (!r) return '— not run yet';
@@ -1278,36 +1383,41 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
   md.push('', 'A ⚠️ next to the commit: that check ran on another state of the code than the current one. Re-run it before relying on it.');
 
   const fresh = newIds(results);
-  const freshOpen = s.open.filter((f) => fresh.has(f.id)).length;
-  md.push('', `## Open findings (${s.open.length}${freshOpen ? `, ${freshOpen} new` : ''})`, '');
+  const { security, quality } = sides(s);
+  const freshOpen = security.open.filter((f) => fresh.has(f.id)).length;
+  md.push('', `## Open findings (${security.open.length}${freshOpen ? `, ${freshOpen} new` : ''})`, '');
   if (freshOpen) md.push("🆕 marks a finding new since its check's previous run.", '');
-  if (!s.open.length) md.push('None.');
+  if (!security.open.length) md.push('None.');
   else {
-    const bySeverity = SEVERITIES.map((sev) => `${SEVERITY_ICON[sev]} ${s.open.filter((f) => f.severity === sev).length} ${sev}`).join(
-      ' · ',
-    );
-    const rotate = s.open.filter((f) => f.rotate).length;
-    md.push(bySeverity, '');
+    const rotate = security.open.filter((f) => f.rotate).length;
+    md.push(severityLine(security.open), '');
     if (rotate)
       md.push(`**🔑 ${rotate} secret(s) to rotate:** the key's owner must revoke and replace it; deleting the copy is not enough.`, '');
-    md.push('| ID | Severity | Check | Area | Issue | Where |', '|---|---|---|---|---|---|');
-    for (const f of s.open)
-      md.push(
-        `| [${f.id}](#${f.id})${fresh.has(f.id) ? ' 🆕' : ''} | ${SEVERITY_ICON[f.severity]} ${f.severity}${f.score !== undefined ? ` ${f.score.toFixed(1)}` : ''} | ${CHECK_LABEL[f.check]} | ${f.area} | ${mdEscape(f.title)} | ${whereMd(f, ctx)} |`,
-      );
-    md.push('', '### Details');
-    for (const f of s.open) {
-      md.push('', `#### ${f.id}${fresh.has(f.id) ? ' 🆕' : ''}`, '');
-      md.push(`- **${mdEscape(f.title)}** (${code(f.rule)}, ${CHECK_LABEL[f.check]})`);
-      md.push(`- **Where:** ${whereMd(f, ctx)} · area ${f.area}`);
-      if (f.package)
-        md.push(
-          `- **Package:** ${f.package.ecosystem} ${code(`${f.package.name}@${f.package.version}`)}${f.package.fixedIn ? `, fixed in ${code(f.package.fixedIn)}` : ', no fix yet'}`,
-        );
-      if (f.details) md.push(`- **Details:** ${mdEscape(f.details)}`);
-      md.push(`- **Fix:** ${mdEscape(f.fix)}`);
-      if (f.url) md.push(`- **More:** ${f.url}`);
+    md.push(...findingsMd(security.open, fresh, ctx, '###'));
+  }
+
+  // code quality: once a quality check has measured something, or has findings (open or suppressed)
+  const measured = (ctx.checks ?? CHECKS).filter((c) => isQuality({ check: c }) && results[c]?.quality);
+  if (measured.length || quality.open.length || quality.suppressed.length) {
+    md.push('', '## Code quality', '', QUALITY_NOTE);
+    for (const c of measured) {
+      const q = results[c]!.quality!;
+      md.push('', `### Measures (${CHECK_LABEL[c]})`, '', '| Measure | Value |', '|---|---|');
+      for (const r of measureRows(q.measures)) md.push(`| ${r.label} | ${mdEscape(r.value)} |`);
+      md.push('', MEASURES_NOTE);
+      const files = (title: string, column: string, list: SonarFileMeasure[]) => {
+        if (!list.length) return;
+        md.push('', `**${title}**`, '', `| File | ${column} |`, '|---|---|');
+        for (const x of list) md.push(`| ${fileMd(x.file, ctx)} | ${x.value.toLocaleString('en-GB')} |`);
+      };
+      files('Most complex files', 'Cognitive complexity', q.mostComplex);
+      files('Most duplicated files', 'Duplicated lines', q.mostDuplicated);
     }
+    const freshQuality = quality.open.filter((f) => fresh.has(f.id)).length;
+    md.push('', `### Open quality findings (${quality.open.length}${freshQuality ? `, ${freshQuality} new` : ''})`, '');
+    if (freshQuality && !freshOpen) md.push("🆕 marks a finding new since its check's previous run.", '');
+    if (!quality.open.length) md.push('None.');
+    else md.push(severityLine(quality.open), '', ...findingsMd(quality.open, fresh, ctx, '####'));
   }
 
   const fixed = fixedSince(results);
