@@ -16,6 +16,8 @@ import {
   fromGitleaks,
   fromScout,
   fromSemgrep,
+  fromSonarqube,
+  sonarRuleUrl,
   parsePurl,
   renderReport,
   type AuditPart,
@@ -26,6 +28,7 @@ import {
   type SecurityFinding,
   type SemgrepResults,
 } from '../src/findings.mjs';
+import type { SonarIssue, SonarqubeResults } from '../src/sonarqube-server.mjs';
 
 const codeqlFinding = (o: Partial<CodeqlFinding> = {}): CodeqlFinding => ({
   ruleId: 'js/regex/missing-regexp-anchor',
@@ -209,6 +212,66 @@ const semgrep: SemgrepResults = {
       line: 57,
       key: '2222cccc3333dddd',
       autofix: true,
+    }),
+  ],
+};
+
+const sonarIssue = (o: Partial<SonarIssue> = {}): SonarIssue => ({
+  rule: 'typescript:S2871',
+  ruleName: '"Array.prototype.sort()" and "Array.prototype.toSorted()" should use a compare function',
+  language: 'ts',
+  file: 'src/config.mts',
+  line: 401,
+  endLine: 401,
+  message: 'Provide a compare function that depends on "String.localeCompare", to reliably sort elements alphabetically.',
+  effort: '10min',
+  impacts: [{ quality: 'RELIABILITY', severity: 'HIGH' }],
+  key: '6666aaaa7777bbbb',
+  ...o,
+});
+
+const sonarqube: SonarqubeResults = {
+  sonarqube: '26.12.0.136340',
+  scanner: '8.5.0.16571',
+  projectKey: 'web-abc123',
+  measures: { ncloc: 8201, ratings: { maintainability: 'A', reliability: 'D' }, languages: { ts: 8116 } },
+  mostComplex: [],
+  mostDuplicated: [],
+  notRead: 0,
+  notAnalyzed: [],
+  issues: [
+    sonarIssue(),
+    // the same code twice in one file (a copy further down): same key
+    sonarIssue({ line: 420, endLine: 420 }),
+    sonarIssue({
+      rule: 'Web:S5254',
+      ruleName: undefined,
+      language: 'web',
+      file: 'docs/index.html',
+      line: 1,
+      message: 'Add "lang" and/or "xml:lang" attributes to this "<html>" element. Screen readers need it.',
+      effort: undefined,
+      impacts: [
+        { quality: 'MAINTAINABILITY', severity: 'LOW' },
+        { quality: 'RELIABILITY', severity: 'BLOCKER' },
+      ],
+      key: '8888cccc9999dddd',
+    }),
+    // a file-level issue on a test file; and one on the project as a whole, of a rule repository with no page
+    sonarIssue({
+      rule: 'typescript:S104',
+      file: 'test/run.test.ts',
+      line: undefined,
+      endLine: undefined,
+      impacts: [],
+      key: 'aaaa0000bbbb1111',
+    }),
+    sonarIssue({
+      rule: 'external_x:Y',
+      file: undefined,
+      line: undefined,
+      impacts: [{ quality: 'MAINTAINABILITY', severity: 'NEW-ONE' }],
+      key: 'cccc2222dddd3333',
     }),
   ],
 };
@@ -438,6 +501,59 @@ describe('converting each tool', () => {
     expect(scratch.fix).toMatch(/never committed/);
   });
 
+  it('SonarQube: the highest impact as severity, the area from the file, the rule page, the effort in the fix', () => {
+    const [sort, , html, file, project] = fromSonarqube(sonarqube);
+    expect(sort).toEqual({
+      id: expect.stringMatching(/^sonarqube-[0-9a-f]{8}$/),
+      check: 'sonarqube',
+      severity: 'high',
+      area: 'app',
+      rule: 'typescript:S2871',
+      title: '"Array.prototype.sort()" and "Array.prototype.toSorted()" should use a compare function',
+      location: 'src/config.mts:401',
+      file: 'src/config.mts',
+      line: 401,
+      fix: 'Change the code as the rule explains (SonarQube estimates 10min). An issue you accept is suppressed with a reason in "suppressions" in scanboard.json, not with a NOSONAR comment.',
+      url: 'https://rules.sonarsource.com/typescript/RSPEC-2871/',
+      details:
+        'Provide a compare function that depends on "String.localeCompare", to reliably sort elements alphabetically. · reliability high',
+    });
+    // two impacts: the higher one; no rule name: the message's first sentence
+    expect(html).toMatchObject({
+      severity: 'critical',
+      area: 'config',
+      title: 'Add "lang" and/or "xml:lang" attributes to this "<html>" element.',
+      url: 'https://rules.sonarsource.com/html/RSPEC-5254/',
+      details: expect.stringMatching(/ · maintainability low, reliability blocker$/),
+    });
+    expect(html.fix).toMatch(/^Change the code as the rule explains\. /);
+    // a whole file: no line; no impact left (security only, dropped): a note
+    expect(file).toMatchObject({ severity: 'note', area: 'tests', location: 'test/run.test.ts', file: 'test/run.test.ts' });
+    expect(file.line).toBeUndefined();
+    // the project as a whole; a severity SonarQube adds later: medium
+    expect(project).toMatchObject({ severity: 'medium', area: 'config', location: 'the project as a whole', url: undefined });
+    expect(project).not.toHaveProperty('file');
+  });
+
+  it('SonarQube IDs come from the code key (stable across runs), and a repeated match still gets its own ID', () => {
+    const ids = fromSonarqube(sonarqube).map((f) => f.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    // the line moved, the code the same: the same ID
+    expect(fromSonarqube({ ...sonarqube, issues: [sonarIssue({ line: 999 })] })[0].id).toBe(ids[0]);
+    // the ID is the check's own: the same key in Semgrep is another finding
+    expect(ids[0]).not.toBe(
+      fromSemgrep({ ...semgrep, results: [semgrepResult({ key: '6666aaaa7777bbbb' })] })[0].id.replace('semgrep', 'sonarqube'),
+    );
+  });
+
+  it('sonarRuleUrl: by rule repository; none for a repository or a key it does not know', () => {
+    expect(sonarRuleUrl('python:S1192')).toBe('https://rules.sonarsource.com/python/RSPEC-1192/');
+    expect(sonarRuleUrl('csharpsquid:S1118')).toBe('https://rules.sonarsource.com/csharp/RSPEC-1118/');
+    expect(sonarRuleUrl('ipython:S2201')).toBe('https://rules.sonarsource.com/python/RSPEC-2201/');
+    expect(sonarRuleUrl('common-ts:DuplicatedBlocks')).toBeUndefined();
+    expect(sonarRuleUrl('nope:S1')).toBeUndefined();
+  });
+
   // finding IDs are a public API (suppressions and commits refer to them): pinned as 0.2.0 computes them
   it('IDs stay as 0.2.0 computed them, for every tool', () => {
     const ids = {
@@ -446,6 +562,7 @@ describe('converting each tool', () => {
       scout: fromScout(scout, 'web:local').map((f) => f.id),
       secrets: fromGitleaks(gitleaks).map((f) => f.id),
       semgrep: fromSemgrep(semgrep).map((f) => f.id),
+      sonarqube: fromSonarqube(sonarqube).map((f) => f.id),
     };
     expect(ids).toMatchInlineSnapshot(`
       {
@@ -471,6 +588,13 @@ describe('converting each tool', () => {
           "semgrep-dad05060",
           "semgrep-a87299d0",
           "semgrep-1543a46b",
+        ],
+        "sonarqube": [
+          "sonarqube-99308eb4",
+          "sonarqube-83d33739",
+          "sonarqube-179425c1",
+          "sonarqube-43af2159",
+          "sonarqube-67b0db7b",
         ],
       }
     `);

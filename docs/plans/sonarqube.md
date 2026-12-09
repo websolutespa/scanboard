@@ -110,6 +110,21 @@ the plan below:
 - Shared on the way: Semgrep's "hash of the matched code" is `src/code-key.mts` (same hashes, IDs unchanged);
   `openInBrowser` moved to `cli-steps.mts`, whose steps can now be async.
 
+## What phase 3 changed (2026-12-09)
+
+`fromSonarqube` in `findings.mts`, as "Findings and IDs" below says, its IDs pinned in the ID snapshot. Run for real
+with `scanboard sonarqube` on scanboard: 43 findings (9 high, 34 medium), 65 s. Where it departs from the plan:
+
+- **The check joined `checks` here, not in phase 4.** A finding's `check` is typed by the list of checks, and every
+  check needs its runner: so `sonarqube` is in `ALL_CHECKS` (not in the defaults: `init` and existing configs don't
+  change), the schema's list, and `run.mts` has its runner (target: the lines of code and languages, and what wasn't
+  read or analyzed). Until phase 4, its findings sit with the security ones in the open findings and the exit code.
+- **Details of the conversion:** an issue with no impact left once security's are dropped is a `note`; a severity
+  SonarQube adds later is `medium`; an issue on the project as a whole has no file, area `config`, location "the
+  project as a whole". The rule's page, from its repository (`Web` is html, `csharpsquid` csharp…); none for a
+  repository rules.sonarsource.com doesn't have.
+- The summary's column of check names is as wide as `sonarqube`.
+
 ## Decisions
 
 1. **Docker for both, a server shared by all repositories.** One container, `scanboard-sonarqube`, started when a scan
@@ -226,7 +241,7 @@ side, is the best way to explore the measures).
 | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
 | 1. ~~To confirm, on the spike's setup~~ done 2026-12-09: see "What phase 1 settled"                                                                  | half a day |
 | 2. ~~`sonarqube.mts`: server lifecycle, token, scan, reading the API, `results.json`; `tool sonarqube`~~ done 2026-12-09: see "What phase 2 changed" | 1–2 days   |
-| 3. Converter, IDs, samples and tests                                                                                                                 | half a day |
+| 3. ~~Converter, IDs, samples and tests~~ done 2026-12-09: see "What phase 3 changed"                                                                 | half a day |
 | 4. `run.mts` runner; Markdown and HTML quality section; exit code; `findings.json` and SARIF                                                         | 1 day      |
 | 5. Config and schema, doctor, README, CHANGELOG, skill recipe                                                                                        | half a day |
 | 6. Later, if .NET projects need it: C#                                                                                                               | 1–2 days   |

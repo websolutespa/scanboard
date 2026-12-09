@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { GitleaksResults, ScoutSarif, SemgrepResults } from '../src/findings.mjs';
+import type { SonarqubeResults } from '../src/sonarqube-server.mjs';
 import { calls, fakeTools, tempDir, tempRepo, tool, type Call, type Handler, type Reply } from './harness.mjs';
 import { argAfter, cachedCatalogue, config, isolate, json, results, sample, scan, security } from './run-helpers.mjs';
 
@@ -201,7 +202,7 @@ describe('the arguments', () => {
 
     const check = await scan(repo, ['audit', 'lint']);
     expect(check.code).toBe(2);
-    expect(check.err).toMatch(/Unknown check "lint": use audit, eol, scout, trivy, secrets, semgrep, codeql\./);
+    expect(check.err).toMatch(/Unknown check "lint": use audit, eol, scout, trivy, secrets, semgrep, codeql, sonarqube\./);
 
     const severity = await scan(repo, ['--fail-on', 'urgent']);
     expect(severity.code).toBe(2);
@@ -581,6 +582,88 @@ describe('semgrep', () => {
     fakeTools(scanner('semgrep', { status: 0 }));
     expect((await scan(repo, [])).code).toBe(2);
     expect(json(security(repo, 'checks', 'semgrep.json')).reason).toBe('Semgrep wrote no results');
+  });
+});
+
+describe('sonarqube', () => {
+  const sonarResults = (o: Partial<SonarqubeResults> = {}): SonarqubeResults => ({
+    sonarqube: '26.12.0.136340',
+    scanner: '8.5.0.16571',
+    projectKey: 'x-abc123',
+    measures: { ncloc: 8201, ratings: { maintainability: 'A', reliability: 'D' }, languages: { web: 66, ts: 8116 } },
+    mostComplex: [],
+    mostDuplicated: [],
+    notRead: 0,
+    notAnalyzed: [],
+    issues: [
+      {
+        rule: 'typescript:S2871',
+        ruleName: 'sort() should use a compare function',
+        file: 'src/app.ts',
+        line: 3,
+        message: 'Provide a compare function.',
+        impacts: [{ quality: 'RELIABILITY', severity: 'HIGH' }],
+        key: 'aaaa0000bbbb1111',
+      },
+    ],
+    ...o,
+  });
+  const sonarWrites = (repo: string, r: SonarqubeResults, status = 1): Handler =>
+    scanner('sonarqube', { status, effect: () => write(data(repo, 'sonarqube', 'results.json'), JSON.stringify(r)) });
+
+  it('not among the default checks; asked for by name: its findings, the lines and languages as target', async () => {
+    const repo = tempRepo({ 'src/app.ts': 'x\n' });
+    fakeTools(sonarWrites(repo, sonarResults()));
+    const r = await scan(repo, ['sonarqube']);
+    expect(r.code).toBe(1);
+    expect(ran(/sonarqube\.m[jt]s/)).toHaveLength(1);
+    expect(json(security(repo, 'checks', 'sonarqube.json'))).toMatchObject({
+      status: 'findings',
+      target: '8201 lines of code (ts, web)',
+      tool: 'SonarQube 26.12.0.136340',
+      report: '.scanboard/sonarqube/results.json',
+    });
+    expect(json(security(repo, 'findings.json')).open).toMatchObject([
+      { check: 'sonarqube', severity: 'high', area: 'app', rule: 'typescript:S2871' },
+    ]);
+    expect(readFileSync(security(repo, 'report.md'), 'utf8')).toMatch(/\| SonarQube \| 8201 lines of code \(ts, web\) \|/);
+    // the summary's column of names, as wide as sonarqube
+    expect(r.out).toMatch(/^ {2}audit {5}not run yet$/m);
+    expect(r.out).toMatch(/^ {2}sonarqube 1 finding\(s\)$/m);
+  });
+
+  it("the notes: issues past the API's limit, C# not analyzed; clean", async () => {
+    const repo = tempRepo({ 'src/app.ts': 'x\n' });
+    fakeTools(
+      sonarWrites(repo, sonarResults({ issues: [], notRead: 0, notAnalyzed: ['C#'], measures: { ratings: {}, languages: {} } }), 0),
+    );
+    expect((await scan(repo, ['sonarqube'])).code).toBe(0);
+    expect(json(security(repo, 'checks', 'sonarqube.json'))).toMatchObject({
+      status: 'clean',
+      target: '0 lines of code; C# not analyzed: SonarQube needs a build for it',
+    });
+    fakeTools(sonarWrites(repo, sonarResults({ notRead: 250 })));
+    await scan(repo, ['sonarqube']);
+    expect(json(security(repo, 'checks', 'sonarqube.json')).target).toBe(
+      "8201 lines of code (ts, web); 250 more issue(s) SonarQube's API doesn't hand out",
+    );
+  });
+
+  it('Docker not running: skipped when configured, an error when asked for; another exit, no results: errors', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['sonarqube'] }) });
+    fakeTools(scanner('sonarqube', { status: 2 }));
+    expect((await scan(repo, [])).code).toBe(0);
+    expect(json(security(repo, 'checks', 'sonarqube.json'))).toMatchObject({ status: 'skipped', reason: 'Docker is not running' });
+    expect((await scan(repo, ['sonarqube'])).code).toBe(2);
+    expect(json(security(repo, 'checks', 'sonarqube.json')).status).toBe('error');
+
+    fakeTools(scanner('sonarqube', { status: 3 }));
+    expect((await scan(repo, [])).code).toBe(2);
+    expect(json(security(repo, 'checks', 'sonarqube.json')).reason).toBe('the SonarQube scan exited with 3');
+
+    fakeTools(scanner('sonarqube', { status: 0 }));
+    expect((await scan(repo, [])).code).toBe(2);
+    expect(json(security(repo, 'checks', 'sonarqube.json')).reason).toBe('SonarQube wrote no results');
   });
 });
 

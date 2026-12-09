@@ -36,10 +36,10 @@
       }
     },
     "checks": {
-      "description": "The checks `scanboard` runs when none is named. `trivy` is the alternative to `scout`: list one of them.",
+      "description": "The checks `scanboard` runs when none is named. `trivy` is the alternative to `scout`: list one of them. `sonarqube` (code quality, not security) is never on by default.",
       "type": "array",
       "items": {
-        "enum": ["audit", "eol", "scout", "trivy", "secrets", "semgrep", "codeql"]
+        "enum": ["audit", "eol", "scout", "trivy", "secrets", "semgrep", "codeql", "sonarqube"]
       },
       "minItems": 1,
       "uniqueItems": true,

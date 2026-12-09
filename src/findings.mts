@@ -21,6 +21,7 @@ import {
 } from './composer.mjs';
 import type { DotnetVulnerability } from './dotnet.mjs';
 import type { EolHit, EolRelease } from './eol.mjs';
+import type { SonarqubeResults } from './sonarqube-server.mjs';
 import { trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
 import { directDependents, fixedFromRange, installedVersions, type NpmAuditReport, type PackageLock } from './npm.mjs';
 import { normalizeName, type PipAuditReport } from './python.mjs';
@@ -255,6 +256,72 @@ export function fromSemgrep(r: SemgrepResults, areas?: Areas): SecurityFinding[]
       ]
         .filter(Boolean)
         .join(' · '),
+    };
+  });
+}
+
+// ---------- SonarQube (the results.json sonarqube.mts writes): code quality, not security
+
+/** SonarQube's impact severities (MQR mode), as scanboard's. */
+const SONAR_SEVERITY: Record<string, Severity> = { BLOCKER: 'critical', HIGH: 'high', MEDIUM: 'medium', LOW: 'low', INFO: 'note' };
+
+/** SonarQube's rule repositories, as rules.sonarsource.com names their languages. */
+const SONAR_RULE_LANGUAGE: Record<string, string> = {
+  typescript: 'typescript',
+  javascript: 'javascript',
+  python: 'python',
+  ipython: 'python',
+  php: 'php',
+  css: 'css',
+  Web: 'html',
+  docker: 'docker',
+  kubernetes: 'kubernetes',
+  terraform: 'terraform',
+  cloudformation: 'cloudformation',
+  azureresourcemanager: 'azureresourcemanager',
+  csharpsquid: 'csharp',
+  vbnet: 'vbnet',
+  java: 'java',
+  kotlin: 'kotlin',
+  go: 'go',
+  xml: 'xml',
+  text: 'text',
+  secrets: 'secrets',
+};
+
+/** The rule's page: typescript:S2871 is https://rules.sonarsource.com/typescript/RSPEC-2871/. */
+export function sonarRuleUrl(rule: string): string | undefined {
+  const m = /^([\w-]+):S(\d+)$/.exec(rule);
+  const language = m && SONAR_RULE_LANGUAGE[m[1]];
+  return language ? `https://rules.sonarsource.com/${language}/RSPEC-${m[2]}/` : undefined;
+}
+
+/**
+ * One finding per maintainability or reliability issue. Severity: the highest of its impacts. ID: from the rule, the
+ * file and the code it points at (code-key.mts), as Semgrep's: stable while that code is, whatever moves around it.
+ */
+export function fromSonarqube(r: SonarqubeResults, areas?: Areas): SecurityFinding[] {
+  const seen = new Map<string, number>();
+  return r.issues.map((x) => {
+    // the same code flagged twice in one file by one rule: told apart by their order
+    const n = (seen.get(x.key) ?? 0) + 1;
+    seen.set(x.key, n);
+    const severity =
+      SEVERITIES.find((s) => x.impacts.some((i) => SONAR_SEVERITY[i.severity] === s)) ?? (x.impacts.length ? 'medium' : 'note');
+    const impacts = x.impacts.map((i) => `${i.quality.toLowerCase()} ${i.severity.toLowerCase()}`).join(', ');
+    return {
+      id: idOf('sonarqube', n > 1 ? `${x.key}\0${n}` : x.key),
+      check: 'sonarqube',
+      severity,
+      area: x.file ? areaOfFile(x.file, areas) : 'config',
+      rule: x.rule,
+      title: x.ruleName ?? firstSentence(x.message),
+      location: x.file ? `${x.file}${x.line ? `:${x.line}` : ''}` : 'the project as a whole',
+      ...(x.file ? { file: x.file } : {}),
+      ...(x.line ? { line: x.line } : {}),
+      fix: `Change the code as the rule explains${x.effort ? ` (SonarQube estimates ${x.effort})` : ''}. An issue you accept is suppressed with a reason in "suppressions" in scanboard.json, not with a NOSONAR comment.`,
+      url: sonarRuleUrl(x.rule),
+      details: [x.message, impacts].filter(Boolean).join(' · '),
     };
   });
 }
@@ -1131,6 +1198,7 @@ export const CHECK_LABEL: Record<Check, string> = {
   secrets: 'gitleaks',
   semgrep: 'Semgrep',
   codeql: 'CodeQL',
+  sonarqube: 'SonarQube',
 };
 const SEVERITY_ICON: Record<Severity, string> = { critical: '🟥', high: '🟧', medium: '🟨', low: '🟦', note: '⬜' };
 

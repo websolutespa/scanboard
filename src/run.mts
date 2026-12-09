@@ -17,6 +17,7 @@
  *   secrets  gitleaks (gitleaks.mts): git history, working tree and image, including own .env values
  *   semgrep  Semgrep registry rulesets on the sources, in Docker (semgrep.mts)
  *   codeql   CodeQL security-extended queries on the sources (codeql.mts; reuses the database when unchanged)
+ *   sonarqube  code quality, not security (opt-in): SonarQube's maintainability and reliability issues and measures (sonarqube.mts)
  *
  * Settings: scanboard.json (src/config.mts). The checks run in parallel (with --build, scout, trivy and secrets wait
  * for the image), each one's output in its own log.
@@ -78,6 +79,7 @@ import {
   fromNpmAudit,
   fromPipAudit,
   fromSemgrep,
+  fromSonarqube,
   newIds,
   renderReport,
   SEVERITIES,
@@ -110,13 +112,14 @@ import {
   type PipAuditReport,
 } from './python.mjs';
 import { renderHtmlReport } from './report-html.mjs';
+import type { SonarqubeResults } from './sonarqube-server.mjs';
 import { toSarif } from './sarif.mjs';
 
-const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep] [codeql] [--build] [--image <name>] [--report-only] [--open]
+const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep] [codeql] [sonarqube] [--build] [--image <name>] [--report-only] [--open]
                  [--fail-on <severity>] [--baseline] [--save-baseline] [--data-dir <folder> | --tmp]
 
-  audit | eol | scout | trivy | secrets | semgrep | codeql
-                   the checks to run (default: "checks" in scanboard.json, or all but trivy)
+  audit | eol | scout | trivy | secrets | semgrep | codeql | sonarqube
+                   the checks to run (default: "checks" in scanboard.json, or all but trivy and sonarqube)
   --build          rebuild the Docker image first (docker build --pull, with image.* from scanboard.json)
   --image <name>   image for scout, trivy and the image secret scan (default: image.name, or <folder>:latest,
                    or <folder>:local when only that exists; --build tags <folder>:latest)
@@ -955,6 +958,33 @@ const runSemgrep: Runner = async (logFile) => {
   });
 };
 
+/** Code quality: SonarQube's maintainability and reliability issues (sonarqube.mts); the measures come with them. */
+const runSonarqube: Runner = async (logFile) => {
+  const resultsPath = join(project.dirs.sonarqube, 'results.json');
+  clearResults(resultsPath);
+  const r = await script('sonarqube', [], logFile);
+  const target = 'the sources, SonarQube quality rules';
+  if (r.status === 2) return unavailable('Docker is not running', target);
+  if (r.status !== 0 && r.status !== 1) return { status: 'error', reason: scriptFailed('SonarQube', r), target, findings: [] };
+  const text = readIfThere(resultsPath);
+  if (text === undefined) return { status: 'error', reason: 'SonarQube wrote no results', target, findings: [] };
+  const results = JSON.parse(text) as SonarqubeResults;
+  const languages = Object.entries(results.measures.languages)
+    .sort((a, b) => b[1] - a[1])
+    .map(([l]) => l)
+    .join(', ');
+  const notes = [
+    results.notRead ? `${results.notRead} more issue(s) SonarQube's API doesn't hand out` : '',
+    results.notAnalyzed.length ? `${results.notAnalyzed.join(', ')} not analyzed: SonarQube needs a build for it` : '',
+  ].filter(Boolean);
+  return withFindings({
+    target: `${results.measures.ncloc ?? 0} lines of code${languages ? ` (${languages})` : ''}${notes.length ? `; ${notes.join('; ')}` : ''}`,
+    tool: `SonarQube ${results.sonarqube}`,
+    report: rel(resultsPath),
+    findings: fromSonarqube(results, areas),
+  });
+};
+
 /** The query pack codeql.mts used for a language, and when it last checked for a newer one. */
 function queryPackNote(language: CodeqlLanguage): string {
   let state: { version?: string; checkedAt?: number };
@@ -1057,6 +1087,7 @@ const RUNNERS: Record<Check, Runner> = {
   secrets: runSecrets,
   semgrep: runSemgrep,
   codeql: runCodeql,
+  sonarqube: runSonarqube,
 };
 /** Scout, Trivy and the image secret scan read the image: with --build they wait for it, the others start at once. */
 const NEEDS_IMAGE: Check[] = ['scout', 'trivy', 'secrets'];
@@ -1326,11 +1357,13 @@ const report = writeReportOrExit();
 // ---------- summary
 
 console.log('\nChecks:');
+// the names in a column: 8 wide, wider when sonarqube is among them
+const nameWidth = Math.max(8, ...report.shown.map((c) => c.length));
 for (const c of report.shown) {
   const r = report.results[c];
   const now = ranNow.some((x) => x.check === c) ? '' : r ? ` (from ${new Date(r.ranAt).toLocaleString('en-GB')})` : '';
   const state = !r ? 'not run yet' : r.status === 'findings' ? `${r.findings.length} finding(s)` : r.status;
-  console.log(`  ${c.padEnd(8)} ${state}${r?.reason ? `: ${r.reason}` : ''}${now}`);
+  console.log(`  ${c.padEnd(nameWidth)} ${state}${r?.reason ? `: ${r.reason}` : ''}${now}`);
 }
 const { s } = report;
 const fresh = newIds(report.results);
