@@ -5,14 +5,17 @@
  * its password never on a command line, the scanner's arguments and token, the results written, what's printed, the
  * server stopped or not at the end, and the exit codes.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { codeKeys } from '../src/code-key.mjs';
 import {
   backoff,
+  buildOutputGlobs,
   CACHE_VOLUME,
   DATA_VOLUME,
+  dotnetBeginArgs,
+  dotnetBuildArgs,
   projectKey,
   ratingLetter,
   readIssues,
@@ -23,6 +26,7 @@ import {
   SERVER,
   SERVER_ENV,
   SonarApi,
+  SONAR_SCANNER_DOTNET_VERSION,
   SONAR_SCANNER_IMAGE,
   SONARQUBE_IMAGE,
   testGlobs,
@@ -236,25 +240,109 @@ function fakeDocker(d: FakeDocker, s: FakeSonar): Handler[] {
   ];
 }
 
+// ---------- a fake .NET SDK and SonarScanner for .NET
+
+interface FakeDotnet {
+  /** dotnet --version answers */
+  sdk: boolean;
+  /** answers instead of installing the tool (which writes its executable and targets file) */
+  install?: Reply;
+  begin?: Reply;
+  end?: Reply;
+  /** the build of a project, by its path's last part; default success */
+  build?: (project: string) => Reply | undefined;
+  /** what the copy held at each build: its files, relative, with forward slashes */
+  copies: string[][];
+}
+
+const listFiles = (dir: string): string[] =>
+  (readdirSync(dir, { recursive: true, withFileTypes: true }) as import('node:fs').Dirent[])
+    .filter((e) => e.isFile())
+    .map((e) =>
+      join(e.parentPath, e.name)
+        .slice(dir.length + 1)
+        .replace(/\\/g, '/'),
+    )
+    .sort();
+
+function fakeDotnet(f: FakeDotnet, s: FakeSonar): Handler[] {
+  const exe = process.platform === 'win32' ? 'dotnet-sonarscanner.exe' : 'dotnet-sonarscanner';
+  const v = SONAR_SCANNER_DOTNET_VERSION;
+  return [
+    tool(
+      'dotnet',
+      () => (f.sdk ? { stdout: '10.0.405\n' } : undefined),
+      (a) => a[0] === '--version',
+    ),
+    tool(
+      'dotnet',
+      (c) =>
+        f.install ?? {
+          effect: () => {
+            const dir = c.args[c.args.indexOf('--tool-path') + 1];
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, exe), '');
+            const targets = join(
+              dir,
+              '.store',
+              'dotnet-sonarscanner',
+              v,
+              'dotnet-sonarscanner',
+              v,
+              'tools',
+              'netcoreapp3.1',
+              'any',
+              'Targets',
+            );
+            mkdirSync(targets, { recursive: true });
+            writeFileSync(join(targets, 'SonarQube.Integration.targets'), '<Project />');
+          },
+        },
+      (a) => a[0] === 'tool' && a[1] === 'install',
+    ),
+    tool(
+      'dotnet',
+      (c) =>
+        f.build?.(c.args[1].split(/[\\/]/).pop()!) ?? {
+          effect: () => f.copies.push(listFiles(join(c.cwd!, '..', 'src'))),
+        },
+      (a) => a[0] === 'build',
+    ),
+    tool(
+      'dotnet-sonarscanner',
+      () => f.begin ?? {},
+      (a) => a[0] === 'begin',
+    ),
+    tool(
+      'dotnet-sonarscanner',
+      () => f.end ?? { effect: () => (s.task = { id: `task-${++s.tasks}`, status: s.nextStatus }) },
+      (a) => a[0] === 'end',
+    ),
+  ];
+}
+
 /** A server as scanboard leaves it: from the pinned image, with its password. */
 const ours = (running: boolean, password = 'pw-from-label-1A!') => ({
   running,
   labels: { 'scanboard.image': SONARQUBE_IMAGE, 'scanboard.password': password },
 });
 
-function setup(o: { docker?: Partial<FakeDocker>; sonar?: Partial<FakeSonar>; files?: Record<string, string> } = {}) {
+function setup(
+  o: { docker?: Partial<FakeDocker>; sonar?: Partial<FakeSonar>; files?: Record<string, string>; dotnet?: Partial<FakeDotnet> } = {},
+) {
   const repo = tempRepo({ '.gitignore': '/.scanboard/\n', 'package.json': '{}', 'src/a.ts': 'export const a = 1;\n', ...o.files });
   const key = projectKey(repo);
   const s = fakeSonar({ issues: issuesFor(key), ...o.sonar });
   const d: FakeDocker = { images: new Set([SONARQUBE_IMAGE, SONAR_SCANNER_IMAGE]), network: true, ...o.docker };
   if (d.container?.labels['scanboard.password'] && !o.sonar?.password) s.password = d.container.labels['scanboard.password'];
   stubFetch(s);
-  fakeTools(...fakeDocker(d, s));
+  const n: FakeDotnet = { sdk: false, copies: [], ...o.dotnet };
+  fakeTools(...fakeDotnet(n, s), ...fakeDocker(d, s));
   const run = (argv: string[] = []) => runScript('sonarqube', { cwd: repo, argv, env: { SCANBOARD_DATA_DIR: undefined } });
   const results = join(repo, '.scanboard', 'sonarqube', 'results.json');
   const dockerCalls = () => calls().filter((c) => c.cmd === 'docker');
   const did = (...prefix: string[]) => dockerCalls().some((c) => prefix.every((p, i) => c.args[i] === p));
-  return { repo, key, s, d, run, results, dockerCalls, did };
+  return { repo, key, s, d, n, run, results, dockerCalls, did };
 }
 
 const scannerCall = () => calls().find((c) => c.cmd === 'docker' && c.args[0] === 'run' && c.args[1] === '--rm')!;
@@ -574,7 +662,7 @@ describe('scanboard tool sonarqube: a scan', () => {
     expect(r.out).toMatch(/10000 issue\(s\) \(and 250 more SonarQube's API doesn't hand out\)/);
   });
 
-  it('settings and projects: exclusions, tests, the data folder; C# said not analyzed', async () => {
+  it('settings and projects: exclusions, tests, the data folder; without the .NET SDK, C# said not analyzed', async () => {
     const t = setup({
       files: {
         'scanboard.json': JSON.stringify({
@@ -602,8 +690,185 @@ describe('scanboard tool sonarqube: a scan', () => {
       '-Dsonar.test.exclusions=**/node_modules/**,test/fixtures/**,public/vendor/**,.scanboard/**',
       '-Dsonar.working.directory=/tmp/scannerwork',
     ]);
-    expect(JSON.parse(readFileSync(t.results, 'utf8')).notAnalyzed).toEqual(['C#']);
-    expect(r.out).toMatch(/Not analyzed: C# \(SonarQube needs a build for it\)/);
+    expect(JSON.parse(readFileSync(t.results, 'utf8'))).toMatchObject({
+      scanner: '8.5.0.16571',
+      notAnalyzed: ["C# and VB.NET: the .NET SDK isn't installed (SonarScanner for .NET builds the projects)"],
+    });
+    expect(r.out).toMatch(/Not analyzed: C# and VB.NET: the \.NET SDK isn't installed/);
+  });
+});
+
+describe('scanboard tool sonarqube: dotnet projects, with SonarScanner for .NET', () => {
+  const files = {
+    '.gitignore': '/.scanboard/\n*.log\n',
+    'scanboard.json': JSON.stringify({
+      projects: [
+        { type: 'node', path: '.' },
+        { type: 'dotnet', path: 'Shop.slnx' },
+        { type: 'dotnet', path: 'tools/Tool.csproj' },
+      ],
+      sonarqube: { exclusions: ['wwwroot/lib/**'] },
+    }),
+    'Shop.slnx': '<Solution />',
+    'Api/Api.csproj': '<Project />',
+    'Api/Program.cs': 'return;\n',
+    'tools/Tool.csproj': '<Project />',
+  };
+  /** the calls since `from` (each run of a test adds its own) */
+  const sonarscanner = (from = 0) =>
+    calls()
+      .slice(from)
+      .filter((c) => c.cmd.split(/[\\/]/).pop()!.startsWith('dotnet-sonarscanner'));
+  const builds = () => calls().filter((c) => c.cmd === 'dotnet' && c.args[0] === 'build');
+
+  it('installed once, begin, a build of each project in a copy of the repository, end; the token by the environment only', async () => {
+    const t = setup({ docker: { container: ours(false) }, files, dotnet: { sdk: true } });
+    writeFileSync(join(t.repo, 'notes.md'), 'untracked, not ignored\n');
+    writeFileSync(join(t.repo, 'build.log'), 'ignored\n');
+    mkdirSync(join(t.repo, '.scanboard'), { recursive: true });
+    writeFileSync(join(t.repo, '.scanboard', 'old.json'), '{}');
+    const r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+
+    const out = join(t.repo, '.scanboard', 'sonarqube');
+    const tools = join(out, `scanner-dotnet-${SONAR_SCANNER_DOTNET_VERSION}`);
+    expect(calls().find((c) => c.cmd === 'dotnet' && c.args[0] === 'tool')!.args).toEqual([
+      'tool',
+      'install',
+      'dotnet-sonarscanner',
+      '--version',
+      SONAR_SCANNER_DOTNET_VERSION,
+      '--tool-path',
+      tools,
+    ]);
+    const [begin, end] = sonarscanner();
+    const copy = join(out, 'dotnet', 'src');
+    const work = join(out, 'dotnet', 'work');
+    expect(begin.args).toEqual([
+      'begin',
+      `/k:${t.key}`,
+      `/n:${t.repo.split(/[\\/]/).pop()}`,
+      '/install:false',
+      `/d:sonar.host.url=${BASE}`,
+      `/d:sonar.projectBaseDir=${copy}`,
+      '/d:sonar.scanner.scanAll=true',
+      '/d:sonar.scm.disabled=true',
+      '/d:sonar.cs.roslyn.ignoreIssues=true',
+      '/d:sonar.vbnet.roslyn.ignoreIssues=true',
+      '/d:sonar.exclusions=**/node_modules/**,wwwroot/lib/**,Api/bin/**,Api/obj/**,tools/bin/**,tools/obj/**',
+    ]);
+    expect(end.args).toEqual(['end']);
+    for (const c of [begin, end]) {
+      expect(c.cwd).toBe(work);
+      expect(JSON.parse(c.env!.SONARQUBE_SCANNER_PARAMS!)).toEqual({ 'sonar.token': 'squ_fake_1' });
+      expect(c.env!.SONAR_USER_HOME).toBe(join(out, 'dotnet', 'home'));
+      expect(c.args.join(' ')).not.toContain('squ_fake');
+    }
+    // each dotnet project built in the copy, its analysis pointed at begin's folder; the token not handed to the build
+    expect(builds().map((c) => c.args)).toEqual(
+      ['Shop.slnx', join('tools', 'Tool.csproj')].map((p) =>
+        dotnetBuildArgs(
+          join(copy, p),
+          join(
+            tools,
+            '.store',
+            'dotnet-sonarscanner',
+            SONAR_SCANNER_DOTNET_VERSION,
+            'dotnet-sonarscanner',
+            SONAR_SCANNER_DOTNET_VERSION,
+            'tools',
+            'netcoreapp3.1',
+            'any',
+            'Targets',
+            'SonarQube.Integration.targets',
+          ),
+          join(work, '.sonarqube'),
+        ),
+      ),
+    );
+    expect(builds()[0].env!.SONARQUBE_SCANNER_PARAMS).toBeUndefined();
+    expect(builds()[0].env!.DOTNET_CLI_TELEMETRY_OPTOUT).toBe('1');
+    // the copy: what git sees, untracked files included; not the ignored ones, nor the data folder
+    expect(t.n.copies[0]).toEqual([
+      '.gitignore',
+      'Api/Api.csproj',
+      'Api/Program.cs',
+      'Shop.slnx',
+      'notes.md',
+      'package.json',
+      'scanboard.json',
+      'src/a.ts',
+      'tools/Tool.csproj',
+    ]);
+    // removed after; no Docker scanner
+    expect(existsSync(copy) || existsSync(work)).toBe(false);
+    expect(t.did('run', '--rm')).toBe(false);
+    expect(t.s.revoked).toEqual(t.s.tokens);
+    expect(JSON.parse(readFileSync(t.results, 'utf8'))).toMatchObject({
+      scanner: `SonarScanner for .NET ${SONAR_SCANNER_DOTNET_VERSION}`,
+      notAnalyzed: [],
+    });
+    expect(r.out).toContain(`SonarScanner for .NET ${SONAR_SCANNER_DOTNET_VERSION} (dotnet projects)`);
+
+    // the next scan: already installed
+    const from = calls().length;
+    await t.run();
+    expect(
+      calls()
+        .slice(from)
+        .some((c) => c.cmd === 'dotnet' && c.args[0] === 'tool'),
+    ).toBe(false);
+  });
+
+  it('a project that fails to build: said, the others analyzed; none builds: the CLI scanner instead', async () => {
+    const t = setup({
+      docker: { container: ours(false) },
+      files,
+      dotnet: { sdk: true, build: (p) => (p === 'Tool.csproj' ? { status: 1 } : undefined) },
+    });
+    let r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(sonarscanner().map((c) => c.args[0])).toEqual(['begin', 'end']);
+    expect(JSON.parse(readFileSync(t.results, 'utf8')).notAnalyzed).toEqual([
+      "C# and VB.NET of dotnet tools/Tool.csproj: it didn't build (the errors are in the log)",
+    ]);
+
+    t.n.build = () => ({ status: 1 });
+    const from = calls().length;
+    r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(sonarscanner(from).map((c) => c.args[0])).toEqual(['begin']);
+    expect(t.did('run', '--rm')).toBe(true);
+    expect(r.out).toContain('no dotnet project built: the other files are analyzed without them');
+    expect(JSON.parse(readFileSync(t.results, 'utf8'))).toMatchObject({ scanner: '8.5.0.16571' });
+    expect(JSON.parse(readFileSync(t.results, 'utf8')).notAnalyzed).toHaveLength(2);
+  });
+
+  it("the scanner can't be installed: the CLI scanner instead, and why; begin or end failing: exit 3, the token revoked", async () => {
+    const t = setup({
+      docker: { container: ours(false) },
+      files,
+      dotnet: { sdk: true, install: { status: 1, stderr: 'error NU1301: Unable to load the service index\nmore' } },
+    });
+    let r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(t.did('run', '--rm')).toBe(true);
+    expect(JSON.parse(readFileSync(t.results, 'utf8')).notAnalyzed).toEqual([
+      "C# and VB.NET: SonarScanner for .NET couldn't be installed (error NU1301: Unable to load the service index)",
+    ]);
+
+    t.n.install = undefined;
+    t.n.begin = { status: 1 };
+    r = await t.run();
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/✖ SonarScanner for \.NET's begin step exited with 1/);
+    expect(t.s.revoked).toEqual(t.s.tokens);
+
+    t.n.begin = undefined;
+    t.n.end = { status: 2 };
+    r = await t.run();
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/✖ SonarScanner for \.NET's end step exited with 2/);
   });
 });
 
@@ -697,6 +962,31 @@ describe('sonarqube-server: the pure parts', () => {
       '-Dsonar.exclusions=**/node_modules/**,**/*.test.*,**/*.spec.*,**/test_*.py,**/*_test.py,**/conftest.py',
     );
     expect(scannerRunArgs({ root: '/', key: 'k', exclusions: [], tests: [] })).toContain('-Dsonar.projectName=k');
+  });
+
+  it('the .NET path: build output left out per project, begin without the token, a full build with the analysis targets', () => {
+    expect(buildOutputGlobs(['Api/Api.csproj', 'Api\\Other.fsproj', 'App.vbproj', 'src/web/web.csproj'])).toEqual([
+      'bin/**',
+      'obj/**',
+      'Api/bin/**',
+      'Api/obj/**',
+      'src/web/bin/**',
+      'src/web/obj/**',
+    ]);
+    const begin = dotnetBeginArgs({ key: 'k', name: 'n', hostUrl: 'http://127.0.0.1:1', copy: '/c', exclusions: [] });
+    expect(begin.slice(0, 4)).toEqual(['begin', '/k:k', '/n:n', '/install:false']);
+    expect(begin).toContain('/d:sonar.exclusions=**/node_modules/**');
+    expect(begin.join(' ')).not.toMatch(/token|login/);
+    expect(dotnetBuildArgs('/c/A.sln', '/t/S.targets', '/w/.sonarqube')).toEqual([
+      'build',
+      '/c/A.sln',
+      '--no-incremental',
+      '-nologo',
+      '-v:q',
+      '-clp:ErrorsOnly;Summary',
+      '-p:CustomBeforeMicrosoftCommonTargets=/t/S.targets',
+      '-p:SonarQubeTempPath=/w/.sonarqube',
+    ]);
   });
 
   it('readMeasures: MQR metrics first, the classic ones as fallback, ratings as letters, languages split', () => {

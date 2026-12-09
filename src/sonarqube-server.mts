@@ -21,7 +21,7 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, posix } from 'node:path';
 
 // ---------- the images: pinned by digest (as Trivy's), moved with a scanboard release
 
@@ -129,6 +129,76 @@ export function scannerRunArgs(t: ScanTarget): string[] {
     prop('exclusions', [...excluded, ...tests]),
     prop('test.exclusions', excluded),
     prop('working.directory', '/tmp/scannerwork'),
+  ];
+}
+
+// ---------- C# and VB.NET: SonarScanner for .NET, on this machine
+
+/**
+ * SonarScanner for .NET, a dotnet tool installed at this version into the data folder: C# and VB.NET need a build, and
+ * the build needs the project's own SDK (global.json) and NuGet feeds, which only this machine has. It runs `begin`,
+ * the build of each dotnet project, then `end`; its Java comes from the SonarQube server (JRE provisioning, nothing
+ * from the internet). With `scanAll` it analyzes the repository's other files too, so a repository with dotnet
+ * projects has one analysis of everything, in place of the SonarScanner CLI's.
+ */
+export const SONAR_SCANNER_DOTNET_VERSION = '12.1.0';
+
+/** The build's own output in the copy: each project's bin/ and obj/, which git ignores in the repository but the copy has no git. */
+export function buildOutputGlobs(projectFiles: string[]): string[] {
+  const dirs = [...new Set(projectFiles.map((f) => posix.dirname(f.replace(/\\/g, '/'))))].sort();
+  return dirs.flatMap((d) => (d === '.' ? ['bin/**', 'obj/**'] : [`${d}/bin/**`, `${d}/obj/**`]));
+}
+
+export interface DotnetScanTarget {
+  key: string;
+  /** the repository's folder name, for the project's name */
+  name: string;
+  /** the server, as this machine reaches it */
+  hostUrl: string;
+  /** the copy of the repository that is built and analyzed */
+  copy: string;
+  /** sonarqube.exclusions, and the build output (buildOutputGlobs) */
+  exclusions: string[];
+}
+
+/**
+ * `dotnet-sonarscanner begin`. The token isn't here: it goes by the environment (SONARQUBE_SCANNER_PARAMS), never a
+ * command line. No targets installed into the user's MSBuild folders (`/install:false`): the build imports them
+ * itself (dotnetBuildArgs). The copy has no git, so blame is off and the copy holds only what git doesn't ignore; the
+ * project's own Roslyn analyzers stay its build's business (their issues aren't imported: they repeat Sonar's rules).
+ */
+export function dotnetBeginArgs(t: DotnetScanTarget): string[] {
+  const d = (k: string, v: string | string[]) => `/d:sonar.${k}=${Array.isArray(v) ? v.join(',') : v}`;
+  return [
+    'begin',
+    `/k:${t.key}`,
+    `/n:${t.name}`,
+    '/install:false',
+    d('host.url', t.hostUrl),
+    d('projectBaseDir', t.copy),
+    d('scanner.scanAll', 'true'),
+    d('scm.disabled', 'true'),
+    d('cs.roslyn.ignoreIssues', 'true'),
+    d('vbnet.roslyn.ignoreIssues', 'true'),
+    d('exclusions', [...ALWAYS_EXCLUDED, ...t.exclusions]),
+  ];
+}
+
+/**
+ * `dotnet build` of one project in the copy, with the analysis: SonarScanner for .NET's targets imported by
+ * CustomBeforeMicrosoftCommonTargets, pointed at begin's working folder. A full build (an incremental one would skip
+ * the compiler, and with it the analysis); only errors printed (each rule's warning would flood the log).
+ */
+export function dotnetBuildArgs(path: string, targets: string, sonarTemp: string): string[] {
+  return [
+    'build',
+    path,
+    '--no-incremental',
+    '-nologo',
+    '-v:q',
+    '-clp:ErrorsOnly;Summary',
+    `-p:CustomBeforeMicrosoftCommonTargets=${targets}`,
+    `-p:SonarQubeTempPath=${sonarTemp}`,
   ];
 }
 
@@ -356,7 +426,7 @@ export interface SonarqubeResults {
   issues: SonarIssue[];
   /** issues SonarQube has but its API doesn't hand out (it stops at 10,000) */
   notRead: number;
-  /** languages in the repository this scan can't analyze: C# and VB.NET need a build (SonarScanner for .NET) */
+  /** what this scan couldn't analyze, and why: C# and VB.NET without the .NET SDK, a dotnet project that didn't build */
   notAnalyzed: string[];
 }
 

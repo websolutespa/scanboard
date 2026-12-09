@@ -21,7 +21,7 @@ suppressions or escalations.
 | `secrets`   | gitleaks                                                                                   | git history, working tree, image                                           | secrets outside `.env*`: committed, in build output or logs, baked into the image                                              |
 | `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles                                                   | insecure patterns and configuration, from the registry rulesets                                                                |
 | `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it) | vulnerable data flows: injection, unsafe file or network use, …                                                                |
-| `sonarqube` | SonarQube Community Build (in Docker), opt-in                                              | the sources (no C#: it needs a build)                                      | code quality, not security: reliability bugs, maintainability issues, complexity, duplication, technical debt                  |
+| `sonarqube` | SonarQube Community Build (in Docker), opt-in                                              | the sources; C# and VB.NET by building the dotnet projects                 | code quality, not security: reliability bugs, maintainability issues, complexity, duplication, technical debt                  |
 
 It's a developer tool, run when you choose (before a push, after a dependency update), not a CI gate. A full run
 takes as long as the slowest check: Semgrep or CodeQL, a few minutes. It finds known kinds of problems: a clean board
@@ -397,13 +397,26 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   stops the server again unless `keepServer` is on: a scan takes a minute or two. Only issues with a reliability or
   maintainability impact are read, their severity from those impacts (blocker `critical` … info `note`); security
   issues and hotspots never are, as Semgrep, CodeQL and gitleaks cover security. The rules are SonarQube's default
-  "Sonar way". C# and VB.NET aren't analyzed (they need a build): the target says so. The admin password is random,
+  "Sonar way". The admin password is random,
   kept as a label of the container; each scan uses a token of its own, revoked at the end. Docker needs about 4 GiB
   for the server and scanner at their peak, next to the other checks (`doctor` warns below 4 GB, notes below 6).
   The first scan pulls the two images (2.4 and 1.4 GB). Its findings are the board's Code quality section: IDs,
   suppressions, new and fixed as any finding, but never in the exit code. Suppress with a reason in `scanboard.json`,
   not with a `// NOSONAR` comment. `scanboard tool sonarqube --open` opens SonarQube's own UI on the project, the
   best way to explore duplications and complexity file by file.
+
+  **C# and VB.NET** need a build, so a repository with dotnet projects is analyzed by
+  [SonarScanner for .NET](https://github.com/SonarSource/sonar-scanner-msbuild) on this machine instead, with the
+  .NET SDK the project uses (its `global.json`) and its NuGet feeds. scanboard installs the scanner at a pinned
+  version into the data folder (from nuget.org, once), copies the files git sees (untracked ones included, as they
+  are now) into the data folder, builds each dotnet project there with the analysis, and lets the scanner analyze the
+  copy's other files too: one analysis of everything, nothing written into the repository (no `bin/`, `obj/` or
+  `.sonarqube/`), the copy removed after. Its Java comes from the SonarQube server. The build runs as `dotnet build`
+  does (restore from the project's feeds, MSBuild targets, source generators); the projects' own Roslyn analyzers'
+  warnings aren't imported. A project that doesn't build is named in the target and the others are analyzed; without
+  the .NET SDK, or when none builds, the rest is scanned as in any repository and the target says C# wasn't analyzed.
+  A repository of about 9,000 lines of C# and 2,000 of JavaScript in 7 projects takes about 35 s, the server
+  running.
 
 ## What scanboard doesn't find
 
@@ -487,21 +500,21 @@ scanboard has no telemetry, and the source code never leaves the machine: the sc
 is package names and versions, advisory IDs, and Scout's package identifiers (Trivy's are none: it downloads its
 database and matches locally).
 
-| Check                        | Sends                                                                                                                                                                               | To                                                      |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `audit`, node                | each dependency's name and version (`pnpm audit`, `npm audit`, `yarn audit` or `yarn npm audit`, `bun audit`); yarn 2+'s telemetry off                                              | the npm registry the package manager uses               |
-| `audit`, python              | package names and versions (uv resolving requirements files or `pyproject.toml`; pip-audit's vulnerability lookup)                                                                  | PyPI, or the index uv is configured with                |
-| `audit`, dotnet              | package names and versions (`dotnet restore`, `dotnet list package --vulnerable`); .NET's telemetry off                                                                             | the NuGet feeds the projects use                        |
-| `audit`, php                 | package names (`composer audit` asks for their advisories and matches the locked versions itself)                                                                                   | Packagist, or the Composer repositories configured      |
-| `audit`, python, dotnet, php | advisory IDs only, never a package list, to fill in severities and fixed versions (cached 7 days)                                                                                   | [OSV](https://osv.dev)                                  |
-| `eol`                        | nothing about the project: the whole catalogue is downloaded                                                                                                                        | endoflife.date                                          |
-| `scout`                      | the image's package identifiers (PURLs) and layer digests, not the image; Docker [doesn't keep them](https://docs.docker.com/scout/deep-dive/data-handling/) after a local analysis | Docker Scout                                            |
-| `trivy`                      | nothing about the image: the vulnerability database is downloaded; telemetry and the version check off                                                                              | mirror.gcr.io or ghcr.io; Docker Hub for its image      |
-| `secrets`                    | nothing: gitleaks reads the git history, the working tree and an export of the image locally                                                                                        |                                                         |
-| `semgrep`                    | the rulesets' names, to download them (and the sign-in, with `SEMGREP_APP_TOKEN`); `semgrep scan` uploads no code and no results, and its metrics are off                           | semgrep.dev; Docker Hub for the `semgrep/semgrep` image |
-| `codeql`                     | nothing about the code: the query packs are downloaded                                                                                                                              | GitHub's container registry (ghcr.io)                   |
-| `sonarqube`                  | nothing: the server and the scanner run locally, with telemetry and the update centre off                                                                                           | Docker Hub for the two images                           |
-| `sbom`                       | nothing: syft runs without network; for dotnet projects, the restore (as for `audit`)                                                                                               | Docker Hub for syft's image; the NuGet feeds            |
+| Check                        | Sends                                                                                                                                                                               | To                                                                                  |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `audit`, node                | each dependency's name and version (`pnpm audit`, `npm audit`, `yarn audit` or `yarn npm audit`, `bun audit`); yarn 2+'s telemetry off                                              | the npm registry the package manager uses                                           |
+| `audit`, python              | package names and versions (uv resolving requirements files or `pyproject.toml`; pip-audit's vulnerability lookup)                                                                  | PyPI, or the index uv is configured with                                            |
+| `audit`, dotnet              | package names and versions (`dotnet restore`, `dotnet list package --vulnerable`); .NET's telemetry off                                                                             | the NuGet feeds the projects use                                                    |
+| `audit`, php                 | package names (`composer audit` asks for their advisories and matches the locked versions itself)                                                                                   | Packagist, or the Composer repositories configured                                  |
+| `audit`, python, dotnet, php | advisory IDs only, never a package list, to fill in severities and fixed versions (cached 7 days)                                                                                   | [OSV](https://osv.dev)                                                              |
+| `eol`                        | nothing about the project: the whole catalogue is downloaded                                                                                                                        | endoflife.date                                                                      |
+| `scout`                      | the image's package identifiers (PURLs) and layer digests, not the image; Docker [doesn't keep them](https://docs.docker.com/scout/deep-dive/data-handling/) after a local analysis | Docker Scout                                                                        |
+| `trivy`                      | nothing about the image: the vulnerability database is downloaded; telemetry and the version check off                                                                              | mirror.gcr.io or ghcr.io; Docker Hub for its image                                  |
+| `secrets`                    | nothing: gitleaks reads the git history, the working tree and an export of the image locally                                                                                        |                                                                                     |
+| `semgrep`                    | the rulesets' names, to download them (and the sign-in, with `SEMGREP_APP_TOKEN`); `semgrep scan` uploads no code and no results, and its metrics are off                           | semgrep.dev; Docker Hub for the `semgrep/semgrep` image                             |
+| `codeql`                     | nothing about the code: the query packs are downloaded                                                                                                                              | GitHub's container registry (ghcr.io)                                               |
+| `sonarqube`                  | nothing: the server and the scanner run locally, with telemetry and the update centre off; with dotnet projects, their build's restore (as for `audit`)                             | Docker Hub for the two images; nuget.org for SonarScanner for .NET; the NuGet feeds |
+| `sbom`                       | nothing: syft runs without network; for dotnet projects, the restore (as for `audit`)                                                                                               | Docker Hub for syft's image; the NuGet feeds                                        |
 
 Also: npx downloads scanboard from npm; `--build` pulls the Dockerfile's base images (`docker build --pull`); without
 the package in `node_modules`, `init` points the files' `$schema` to unpkg, which your editor fetches. The report is
@@ -509,20 +522,20 @@ written locally, and the HTML report loads nothing from the network.
 
 ## Requirements and licences
 
-| Tool                              | Needed for                                                                           | Licence / cost                                                                                            |
-| --------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| Node ≥ 22, git                    | everything                                                                           | free                                                                                                      |
-| pnpm, npm ≥ 7, yarn, bun ≥ 1.2.15 | audit of node projects (whichever the lockfile belongs to; yarn 2+ through corepack) | free                                                                                                      |
-| uv, pip-audit                     | audit of python projects (uv also for the SBOM of one with `uv.lock`)                | free (MIT / Apache-2.0); e.g. `pipx install uv pip-audit`                                                 |
-| syft                              | `sbom` of node, python and php projects (run from its image: nothing to install)     | free (Apache-2.0)                                                                                         |
-| .NET SDK ≥ 8                      | audit of dotnet projects                                                             | free (MIT)                                                                                                |
-| Composer ≥ 2.6                    | audit of php projects (with PHP, which it runs on)                                   | free (MIT)                                                                                                |
-| Docker                            | scout or trivy, semgrep, sonarqube, image scans                                      | Docker Desktop needs a paid subscription for commercial use in larger companies; check yours covers Scout |
-| Trivy                             | trivy (run from its image: nothing to install)                                       | free (Apache-2.0)                                                                                         |
-| gitleaks                          | secrets                                                                              | MIT                                                                                                       |
-| Semgrep                           | semgrep                                                                              | CLI and community registry rules free; Pro rules and engine paid                                          |
-| CodeQL CLI                        | codeql                                                                               | free only for open-source code; **anything else needs GitHub Code Security** (see below)                  |
-| SonarQube Community Build         | sonarqube (run from its images, with the scanner: nothing to install)                | free for any code (LGPL-3.0)                                                                              |
+| Tool                              | Needed for                                                                                                                                     | Licence / cost                                                                                            |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Node ≥ 22, git                    | everything                                                                                                                                     | free                                                                                                      |
+| pnpm, npm ≥ 7, yarn, bun ≥ 1.2.15 | audit of node projects (whichever the lockfile belongs to; yarn 2+ through corepack)                                                           | free                                                                                                      |
+| uv, pip-audit                     | audit of python projects (uv also for the SBOM of one with `uv.lock`)                                                                          | free (MIT / Apache-2.0); e.g. `pipx install uv pip-audit`                                                 |
+| syft                              | `sbom` of node, python and php projects (run from its image: nothing to install)                                                               | free (Apache-2.0)                                                                                         |
+| .NET SDK ≥ 8                      | audit of dotnet projects; sonarqube's C# and VB.NET (it builds them)                                                                           | free (MIT)                                                                                                |
+| Composer ≥ 2.6                    | audit of php projects (with PHP, which it runs on)                                                                                             | free (MIT)                                                                                                |
+| Docker                            | scout or trivy, semgrep, sonarqube, image scans                                                                                                | Docker Desktop needs a paid subscription for commercial use in larger companies; check yours covers Scout |
+| Trivy                             | trivy (run from its image: nothing to install)                                                                                                 | free (Apache-2.0)                                                                                         |
+| gitleaks                          | secrets                                                                                                                                        | MIT                                                                                                       |
+| Semgrep                           | semgrep                                                                                                                                        | CLI and community registry rules free; Pro rules and engine paid                                          |
+| CodeQL CLI                        | codeql                                                                                                                                         | free only for open-source code; **anything else needs GitHub Code Security** (see below)                  |
+| SonarQube Community Build         | sonarqube (run from its images, with the scanner: nothing to install; for C#, SonarScanner for .NET, installed by scanboard, and the .NET SDK) | free for any code (LGPL-3.0)                                                                              |
 
 Without a tool, its check (or that project's audit) is skipped, and `doctor` says what's missing. To install or upgrade
 the CodeQL CLI: [docs/install-codeql.md](docs/install-codeql.md); Docker Scout, without Docker Desktop or newer than

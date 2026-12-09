@@ -348,4 +348,22 @@ describe('scanboard doctor', () => {
     fakeTools(tool('docker', { status: 1 }), ...allTools());
     expect(line((await doctor(repo)).out, 'docker ')).toMatch(/not running or not installed: sonarqube skipped/);
   });
+
+  it('sonarqube with dotnet projects: the SDK needed, and a note that they are built', async () => {
+    const repo = tempRepo({
+      '.gitignore': '/.scanboard/\n',
+      'scanboard.json': config({ checks: ['sonarqube'], projects: [{ type: 'dotnet', path: 'Api.slnx' }] }),
+      'Api.slnx': '<Solution />',
+    });
+    fakeTools(...allTools());
+    let r = await doctor(repo);
+    expect(line(r.out, 'dotnet')).toMatch(/✔ dotnet +SDK 9\.0\.100/);
+    expect(line(r.out, 'sonarqube c#')).toMatch(
+      /^ℹ .*built for it, from a copy in the data folder, by SonarScanner for \.NET \d+\.\d+\.\d+/,
+    );
+
+    fakeTools(tool('dotnet', { status: 1 }), ...allTools());
+    r = await doctor(repo);
+    expect(line(r.out, 'dotnet')).toMatch(/⚠ dotnet +not found: SonarQube doesn't analyze their C# until then/);
+  });
 });

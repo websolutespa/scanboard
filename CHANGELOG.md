@@ -9,8 +9,12 @@
   issues and hotspots never: Semgrep, CodeQL and gitleaks cover those). Not in the default `checks`, and `init`
   doesn't add it: add it to `checks`, or run `scanboard sonarqube` once. The server, `scanboard-sonarqube`, is shared
   by every repository, reachable from this machine only, and stopped after each scan unless `sonarqube.keepServer`
-  is on; `sonarqube.exclusions` leaves tracked files out. Nothing about the code leaves the machine. C# isn't
-  analyzed yet (it needs a build): the target says so.
+  is on; `sonarqube.exclusions` leaves tracked files out. Nothing about the code leaves the machine.
+- **C# and VB.NET, by building the dotnet projects.** In a repository with dotnet projects, SonarScanner for .NET
+  (installed by scanboard at a pinned version into the data folder, from nuget.org) builds each of them in a copy of
+  the files git sees, made in the data folder, and analyzes the other files with them: one analysis, with the
+  project's own SDK and NuGet feeds, and nothing written into the repository. A project that doesn't build, or a
+  machine without the .NET SDK, is said in the target, and the rest is still analyzed.
 - **A Code quality section** in both reports: the ratings, lines of code by language, complexity, duplication and
   technical debt, the most complex and most duplicated files, then the quality findings, filtered in the HTML report
   as the security ones are. They have IDs, suppressions, new and fixed like any finding, but **never decide the exit

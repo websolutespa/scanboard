@@ -171,6 +171,44 @@ package description and keywords. Config and schema were done in phases 2 and 3.
   control, suppress with that reason when it's a short trusted string), complexity and duplication (only clearly
   simpler, a large refactor escalated). Commits start `quality:`.
 
+## What phase 6 changed (2026-12-09): C# and VB.NET
+
+Tried on the `dotnet-sln` fixture and on a real, private .NET repository (7 projects, two pairs with the same name in
+`src/` and `tests/`; about 9,000 lines of C#, 2,000 of JavaScript, Razor and CSS), with SonarScanner for .NET 12.1.0
+against the server of phase 2. What decided the design:
+
+- **On this machine, not in a container.** The build needs the project's SDK (its `global.json`) and its NuGet feeds
+  with their credentials, which only this machine has. SonarScanner for .NET is a dotnet tool: scanboard installs it
+  at a pinned version into the data folder (`dotnet tool install --tool-path`, from nuget.org, once). Its Java comes
+  from the SonarQube server (JRE provisioning, 3 s the first time): no Java to install, nothing from the internet.
+- **The token by the environment only.** `SONAR_TOKEN` alone isn't read by this scanner; `SONARQUBE_SCANNER_PARAMS`
+  (JSON of properties) is, for begin and end; the build doesn't get it.
+- **Nothing installed into the user's MSBuild folders.** `begin` writes `SonarQube.Integration.ImportBefore.targets`
+  into `%LOCALAPPDATA%\Microsoft\MSBuild\*\…\ImportBefore\` (every MSBuild version), where it stays and is evaluated by
+  every build on the machine. `/install:false` skips that; the build imports the scanner's targets itself
+  (`CustomBeforeMicrosoftCommonTargets`, `SonarQubeTempPath` pointing at begin's folder).
+- **A copy, not the repository, is built.** `--artifacts-path` (bin and obj out of the tree) breaks on same-named
+  projects: they share `artifacts/obj/<name>`, and the real repository failed to compile with it, Sonar or not.
+  Building in place would write bin/obj into the tree and collide with a running app's locked files. So the files git
+  sees (tracked and untracked, as they are now; not the data folder) are copied into `<dataDir>/sonarqube/dotnet/src`
+  (0.5 s for 3.6 MB), built there with `--no-incremental` (an incremental build would skip the compiler, and the
+  analysis with it), and removed after. The copy has no git: blame is off (`sonar.scm.disabled`), and each project's
+  `bin/` and `obj/` are excluded (without that, 4 issues came from generated Razor files).
+- **One analysis of everything** (`sonar.scanner.scanAll`): the scanner analyzes the copy's JavaScript, CSS, HTML,
+  Docker and XML files with the C#, so a repository with dotnet projects isn't scanned by the CLI scanner too (two
+  analyses of one project would each replace the other).
+- **The projects' own Roslyn analyzers aren't imported** (`sonar.cs.roslyn.ignoreIssues`, and for VB): `CA1050`
+  came with Sonar's own `S3903` for the same line. Sonar's C# rules run as analyzers in the build.
+- **Fallbacks.** No .NET SDK, the scanner not installable, or no project that builds: the CLI scanner runs as for any
+  repository and `notAnalyzed` says why; a project that doesn't build is named, the others analyzed.
+  `notAnalyzed` now holds phrases (the language and why), the target "not analyzed: …".
+- **Times:** fixture 13.5 s, the real repository 35–38 s (begin 1 s, build 6 s, end 22 s, processing 4 s), the server
+  running. Its IDs stable across two runs (58); the repository untouched (`git status --ignored` the same).
+- **doctor:** the .NET SDK is needed for `sonarqube` too when there are dotnet projects, and a note says they are
+  built (a build runs the project's MSBuild targets and source generators, as `dotnet build` does).
+- **Not done:** test files outside test projects (JavaScript tests in a .NET repository) aren't told apart:
+  SonarScanner for .NET decides tests by MSBuild project, the rest by its path heuristic.
+
 ## Decisions
 
 1. **Docker for both, a server shared by all repositories.** One container, `scanboard-sonarqube`, started when a scan
@@ -207,8 +245,7 @@ package description and keywords. Config and schema were done in phases 2 and 3.
     again takes about 30 s. `"sonarqube": { "keepServer": true }` leaves it running for faster scans and for its web
     UI. If another repository's scan is using the server at that moment, it fails with "server stopped during the scan,
     run again" (rare, and said plainly).
-11. **C# later**, as its own phase (below). Until then the check's target says, as CodeQL's does for PHP: "C# not
-    analyzed: SonarQube needs a build for it".
+11. **C# later**, as its own phase (below), done in phase 6: SonarScanner for .NET on a copy of the repository.
 
 ## How a scan runs (`src/sonarqube.mts`, `scanboard tool sonarqube`)
 
@@ -290,7 +327,7 @@ side, is the best way to explore the measures).
 | 3. ~~Converter, IDs, samples and tests~~ done 2026-12-09: see "What phase 3 changed"                                                                 | half a day |
 | 4. ~~`run.mts` runner; Markdown and HTML quality section; exit code; `findings.json` and SARIF~~ done 2026-12-09: see "What phase 4 changed"         | 1 day      |
 | 5. ~~Config and schema, doctor, README, CHANGELOG, skill recipe~~ done 2026-12-09: see "What phase 5 changed"                                        | half a day |
-| 6. Later, if .NET projects need it: C#                                                                                                               | 1–2 days   |
+| 6. ~~Later, if .NET projects need it: C#~~ done 2026-12-09: see "What phase 6 changed"                                                               | 1–2 days   |
 
 **Phase 6, C#:** the SonarScanner for .NET (`dotnet-sonarscanner`) runs `begin`, then `dotnet build` of each dotnet
 project, then `end`. On the host it needs the .NET SDK (already needed by the dotnet audit) and Java, or it runs in

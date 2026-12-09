@@ -979,7 +979,7 @@ const runSonarqube: Runner = async (logFile) => {
     .join(', ');
   const notes = [
     results.notRead ? `${results.notRead} more issue(s) SonarQube's API doesn't hand out` : '',
-    results.notAnalyzed.length ? `${results.notAnalyzed.join(', ')} not analyzed: SonarQube needs a build for it` : '',
+    results.notAnalyzed.length ? `not analyzed: ${results.notAnalyzed.join('; ')}` : '',
   ].filter(Boolean);
   return withFindings({
     target: `${results.measures.ncloc ?? 0} lines of code${languages ? ` (${languages})` : ''}${notes.length ? `; ${notes.join('; ')}` : ''}`,

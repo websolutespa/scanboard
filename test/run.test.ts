@@ -653,15 +653,24 @@ describe('sonarqube', () => {
     expect(r.out).toMatch(/^ {2}sonarqube 1 finding\(s\)$/m);
   });
 
-  it("the notes: issues past the API's limit, C# not analyzed; clean", async () => {
+  it("the notes: issues past the API's limit, what wasn't analyzed and why; clean", async () => {
     const repo = tempRepo({ 'src/app.ts': 'x\n' });
     fakeTools(
-      sonarWrites(repo, sonarResults({ issues: [], notRead: 0, notAnalyzed: ['C#'], measures: { ratings: {}, languages: {} } }), 0),
+      sonarWrites(
+        repo,
+        sonarResults({
+          issues: [],
+          notRead: 0,
+          notAnalyzed: ["C# and VB.NET: the .NET SDK isn't installed", "C# and VB.NET of dotnet x.sln: it didn't build"],
+          measures: { ratings: {}, languages: {} },
+        }),
+        0,
+      ),
     );
     expect((await scan(repo, ['sonarqube'])).code).toBe(0);
     expect(json(security(repo, 'checks', 'sonarqube.json'))).toMatchObject({
       status: 'clean',
-      target: '0 lines of code; C# not analyzed: SonarQube needs a build for it',
+      target: "0 lines of code; not analyzed: C# and VB.NET: the .NET SDK isn't installed; C# and VB.NET of dotnet x.sln: it didn't build",
     });
     fakeTools(sonarWrites(repo, sonarResults({ notRead: 250 })));
     await scan(repo, ['sonarqube']);

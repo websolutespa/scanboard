@@ -23,7 +23,14 @@ import {
   type Project,
   type ProjectSpec,
 } from './config.mjs';
-import { SERVER, serverState, SONAR_SCANNER_IMAGE, SONARQUBE_IMAGE, SONARQUBE_VERSION } from './sonarqube-server.mjs';
+import {
+  SERVER,
+  serverState,
+  SONAR_SCANNER_DOTNET_VERSION,
+  SONAR_SCANNER_IMAGE,
+  SONARQUBE_IMAGE,
+  SONARQUBE_VERSION,
+} from './sonarqube-server.mjs';
 import { TRIVY_CACHE_VOLUME, TRIVY_VERSION } from './trivy.mjs';
 
 type Check = (typeof ALL_CHECKS)[number];
@@ -173,11 +180,22 @@ if (project?.projects.some((p) => p.type === 'python') && uses('audit')) {
   }
 }
 
-// the .NET SDK restores and lists the dotnet projects' packages (CodeQL's C# extraction uses it too)
-if (project?.projects.some((p) => p.type === 'dotnet') && (uses('audit') || uses('codeql'))) {
+// the .NET SDK restores and lists the dotnet projects' packages (CodeQL's C# extraction uses it too), and builds them
+// for SonarQube's C# analysis
+const hasDotnet = !!project?.projects.some((p) => p.type === 'dotnet');
+if (hasDotnet && (uses('audit') || uses('codeql') || uses('sonarqube'))) {
   const sdk = run('dotnet', ['--version']);
   const major = Number(sdk.out.split('.')[0]);
-  if (!sdk.ok) add('warn', 'dotnet', "not found: the dotnet projects aren't audited until then (https://dotnet.microsoft.com/download)");
+  const without = [
+    uses('audit') ? "the dotnet projects aren't audited" : '',
+    uses('sonarqube') ? "SonarQube doesn't analyze their C#" : '',
+  ].filter(Boolean);
+  if (!sdk.ok)
+    add(
+      'warn',
+      'dotnet',
+      `not found: ${without.length ? `${without.join(', and ')} until then` : 'CodeQL may not resolve their dependencies'} (https://dotnet.microsoft.com/download)`,
+    );
   else if (major < 8) add('warn', 'dotnet', `SDK ${sdk.out}: scanboard needs 8 or later (dotnet list package --format json)`);
   else add('ok', 'dotnet', `SDK ${sdk.out}`);
 }
@@ -287,6 +305,12 @@ if (docker.ok && uses('sonarqube')) {
     'sonarqube',
     `${SONARQUBE_VERSION}, its images pinned by digest; ${state}${missing.length ? `; pulled at the first scan: ${missing.map(([, what]) => what).join(', ')}` : ''}`,
   );
+  if (hasDotnet)
+    add(
+      'note',
+      'sonarqube c#',
+      `the dotnet projects are built for it, from a copy in the data folder, by SonarScanner for .NET ${SONAR_SCANNER_DOTNET_VERSION} (installed there at the first scan, from nuget.org): their build runs as dotnet build does`,
+    );
 }
 if (uses('scout') && uses('trivy'))
   add('note', 'image', `scout and trivy are both in "checks": they report the image's CVEs twice, keep one of them`);

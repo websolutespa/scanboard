@@ -12,24 +12,34 @@
  * Settings: sonarqube.exclusions (tracked files SonarQube leaves out; git-ignored ones are already out) and
  * sonarqube.keepServer in scanboard.json; areas.tests decides what SonarQube reads as tests.
  *
+ * A repository with dotnet projects is analyzed by SonarScanner for .NET instead, on this machine (C# and VB.NET need a
+ * build, with the project's own SDK and NuGet feeds): a copy of the files git sees is built in the data folder, so the
+ * repository gets no bin/, obj/ or .sonarqube/, and the scanner analyzes the copy's other files too. Without the .NET
+ * SDK, or when no dotnet project builds, the SonarScanner CLI runs as for any repository, and the results say what
+ * wasn't analyzed and why.
+ *
  * Nothing leaves the machine: the server and the scanner run locally, telemetry and the update centre off; the two
- * images come from Docker Hub, pinned by digest. The sources are mounted read-only.
+ * images come from Docker Hub, pinned by digest, SonarScanner for .NET from nuget.org (once, at its pinned version), and
+ * its Java from the SonarQube server. The sources are mounted read-only.
  *
  * Output in <dataDir>/sonarqube/: results.json (the issues and the measures, for `scanboard`; a hash of each issue's
  * code, never the code itself). Exit code: 0 clean · 1 issues · 2 usage error or Docker not running · 3 SonarQube
  * failed.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createSteps, fmt, openInBrowser } from './cli-steps.mjs';
 import { codeKeys } from './code-key.mjs';
-import { loadProjectOrExit } from './config.mjs';
+import { loadProjectOrExit, repositoryFiles } from './config.mjs';
 import {
   backoff,
+  buildOutputGlobs,
   createServer,
   docker,
+  dotnetBeginArgs,
+  dotnetBuildArgs,
   METRICS,
   projectKey,
   readIssues,
@@ -43,6 +53,7 @@ import {
   serverStatus,
   sleep,
   SonarApi,
+  SONAR_SCANNER_DOTNET_VERSION,
   SONAR_SCANNER_IMAGE,
   SONAR_SCANNER_VERSION,
   SONARQUBE_IMAGE,
@@ -276,7 +287,7 @@ async function topFiles(api: SonarApi, metric: string): Promise<SonarFileMeasure
     .filter((f) => f.file && f.value > 0);
 }
 
-async function readResults(api: SonarApi, version: string, executedAt?: string): Promise<SonarqubeResults> {
+async function readResults(api: SonarApi, version: string, scanner: string, executedAt?: string): Promise<SonarqubeResults> {
   const issues: RawIssue[] = [];
   const rules: RawRule[] = [];
   let total = 0;
@@ -304,7 +315,7 @@ async function readResults(api: SonarApi, version: string, executedAt?: string):
   });
   return {
     sonarqube: version,
-    scanner: SONAR_SCANNER_VERSION,
+    scanner,
     projectKey: key,
     analyzedAt: executedAt,
     measures: readMeasures(measured.component.measures),
@@ -312,8 +323,139 @@ async function readResults(api: SonarApi, version: string, executedAt?: string):
     mostDuplicated: await topFiles(api, 'duplicated_lines'),
     issues: readIssues(issues, rules, key, codeKeys(root)),
     notRead: Math.max(0, total - issues.length),
-    notAnalyzed: project.projects.some((p) => p.type === 'dotnet') ? ['C#'] : [],
+    notAnalyzed,
   };
+}
+
+// ---------- C# and VB.NET: SonarScanner for .NET on a copy of the repository
+
+const dotnetProjects = project.projects.filter((p) => p.type === 'dotnet');
+/** what this scan couldn't analyze, and why: for the results */
+const notAnalyzed: string[] = [];
+const firstLine = (s: string) => s.trim().split(/\r?\n/)[0] ?? '';
+
+/** A reason the .NET path can't run here: the CLI scanner runs instead, and notAnalyzed says why. */
+class NoDotnet extends Error {}
+
+/** SonarScanner for .NET at its pinned version, installed once into the data folder (from nuget.org); its targets file. */
+function dotnetScanner(): { exe: string; targets: string } {
+  const dir = join(out, `scanner-dotnet-${SONAR_SCANNER_DOTNET_VERSION}`);
+  const exe = join(dir, process.platform === 'win32' ? 'dotnet-sonarscanner.exe' : 'dotnet-sonarscanner');
+  if (!existsSync(exe)) {
+    log(`  installing SonarScanner for .NET ${SONAR_SCANNER_DOTNET_VERSION} (once, from nuget.org)`);
+    rmSync(dir, { recursive: true, force: true });
+    const r = spawnSync(
+      'dotnet',
+      ['tool', 'install', 'dotnet-sonarscanner', '--version', SONAR_SCANNER_DOTNET_VERSION, '--tool-path', dir],
+      {
+        encoding: 'utf8',
+      },
+    );
+    if (r.status !== 0 || !existsSync(exe))
+      throw new NoDotnet(`SonarScanner for .NET couldn't be installed (${firstLine(r.stderr || r.stdout || String(r.error?.message))})`);
+  }
+  const targets = findFile(join(dir, '.store'), 'SonarQube.Integration.targets');
+  if (!targets)
+    throw new NoDotnet(`SonarScanner for .NET in ${dir} has no SonarQube.Integration.targets: delete the folder to install it again`);
+  return { exe, targets };
+}
+
+function findFile(dir: string, name: string): string | undefined {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return undefined;
+  }
+  for (const e of entries) {
+    const path = join(dir, e.name);
+    if (e.isFile() && e.name === name) return path;
+    if (e.isDirectory()) {
+      const found = findFile(path, name);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+/** The files git sees (tracked and untracked, not ignored), as they are now, copied to `dest`; the data folder left out. */
+function copyRepository(files: string[], dest: string): void {
+  rmSync(dest, { recursive: true, force: true });
+  const data = project.dataInProject?.replace(/\/$/, '');
+  for (const f of files) {
+    if (data && (f === data || f.startsWith(`${data}/`))) continue;
+    const from = join(root, f);
+    try {
+      if (!statSync(from).isFile()) continue; // a submodule
+    } catch {
+      continue; // deleted, not yet staged
+    }
+    mkdirSync(dirname(join(dest, f)), { recursive: true });
+    copyFileSync(from, join(dest, f));
+  }
+}
+
+/**
+ * The analysis of everything, C# and VB.NET included: begin, a build of each dotnet project in the copy, end. False when
+ * it can't run (no SDK, the scanner not installable, no project built): the CLI scanner runs instead.
+ */
+function dotnetScan(hostUrl: string, token: string): boolean {
+  const all = 'C# and VB.NET';
+  if (spawnSync('dotnet', ['--version'], { encoding: 'utf8' }).status !== 0) {
+    notAnalyzed.push(`${all}: the .NET SDK isn't installed (SonarScanner for .NET builds the projects)`);
+    return false;
+  }
+  let scanner;
+  try {
+    scanner = dotnetScanner();
+  } catch (e) {
+    if (!(e instanceof NoDotnet)) throw e;
+    notAnalyzed.push(`${all}: ${e.message}`);
+    return false;
+  }
+  const base = join(out, 'dotnet');
+  const copy = join(base, 'src');
+  const work = join(base, 'work');
+  const env = {
+    ...process.env,
+    DOTNET_CLI_TELEMETRY_OPTOUT: process.env.DOTNET_CLI_TELEMETRY_OPTOUT ?? '1',
+    DOTNET_NOLOGO: '1',
+    // its Java, analyzers and engine, kept between scans
+    SONAR_USER_HOME: join(base, 'home'),
+  };
+  // the token by the environment only, as SonarScanner for .NET reads it
+  const scannerEnv = { ...env, SONARQUBE_SCANNER_PARAMS: JSON.stringify({ 'sonar.token': token }) };
+  try {
+    const files = repositoryFiles(root);
+    copyRepository(files, copy);
+    rmSync(work, { recursive: true, force: true });
+    mkdirSync(work, { recursive: true });
+    const exclusions = [...project.config.sonarqube.exclusions, ...buildOutputGlobs(files.filter((f) => /\.(cs|fs|vb)proj$/.test(f)))];
+    const begin = dotnetBeginArgs({ key, name: basename(root) || key, hostUrl, copy, exclusions });
+    log(`$ dotnet-sonarscanner ${begin.join(' ')}`);
+    const b = spawnSync(scanner.exe, begin, { cwd: work, env: scannerEnv, stdio: ['ignore', 'inherit', 'inherit'] });
+    if (b.status !== 0) throw new Failure(`SonarScanner for .NET's begin step exited with ${b.status ?? b.signal ?? b.error?.message}`);
+    let built = 0;
+    for (const p of dotnetProjects) {
+      const args = dotnetBuildArgs(join(copy, p.path), scanner.targets, join(work, '.sonarqube'));
+      log(`$ dotnet ${args.join(' ')}`);
+      const r = spawnSync('dotnet', args, { cwd: work, env, stdio: ['ignore', 'inherit', 'inherit'] });
+      if (r.status === 0) built++;
+      else notAnalyzed.push(`${all} of dotnet ${p.path}: it didn't build (the errors are in the log)`);
+    }
+    if (!built) {
+      log('  no dotnet project built: the other files are analyzed without them');
+      return false;
+    }
+    log('$ dotnet-sonarscanner end');
+    const e = spawnSync(scanner.exe, ['end'], { cwd: work, env: scannerEnv, stdio: ['ignore', 'inherit', 'inherit'] });
+    if (e.status !== 0) throw new Failure(`SonarScanner for .NET's end step exited with ${e.status ?? e.signal ?? e.error?.message}`);
+    return true;
+  } finally {
+    // the copy and its build: rebuilt at each scan (the scanner, its Java and caches stay)
+    rmSync(copy, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 
 // ---------- main
@@ -337,17 +479,24 @@ async function main(): Promise<number> {
   const resultsPath = join(out, 'results.json');
   mkdirSync(out, { recursive: true });
   rmSync(resultsPath, { force: true }); // a failed run must not leave the previous results looking current
-  log(`SonarQube scan · project ${key} · SonarQube ${SONARQUBE_VERSION}, SonarScanner ${SONAR_SCANNER_VERSION}`);
+  log(
+    `SonarQube scan · project ${key} · SonarQube ${SONARQUBE_VERSION}, ${dotnetProjects.length ? `SonarScanner for .NET ${SONAR_SCANNER_DOTNET_VERSION} (dotnet projects)` : `SonarScanner ${SONAR_SCANNER_VERSION}`}`,
+  );
 
   const server = await step('SonarQube server', ensureServer);
 
+  let scanner = SONAR_SCANNER_VERSION;
   const before = await step('Scan', async () => {
-    ensureImage(SONAR_SCANNER_IMAGE);
     const previous = await lastTask(server.api);
     // a token for this scan alone, revoked whatever happens
     const name = `scanboard-${key}-${Date.now()}`;
     const { token } = await server.api.call<{ token: string }>('POST', 'api/user_tokens/generate', { name, type: 'GLOBAL_ANALYSIS_TOKEN' });
     try {
+      if (dotnetProjects.length && dotnetScan(server.base, token)) {
+        scanner = `SonarScanner for .NET ${SONAR_SCANNER_DOTNET_VERSION}`;
+        return previous;
+      }
+      ensureImage(SONAR_SCANNER_IMAGE);
       const dockerArgs = scannerRunArgs({
         root,
         key,
@@ -376,7 +525,7 @@ async function main(): Promise<number> {
 
   const version = (await serverStatus(server.base))?.version ?? SONARQUBE_VERSION;
   const results = await step('Read results', async () => {
-    const r = await readResults(server.api, version, done.executedAt);
+    const r = await readResults(server.api, version, scanner, done.executedAt);
     writeFileSync(resultsPath, JSON.stringify(r, null, 2));
     return r;
   });
@@ -392,7 +541,7 @@ async function main(): Promise<number> {
   console.log(
     `Maintainability ${m.ratings.maintainability ?? '—'} · reliability ${m.ratings.reliability ?? '—'} · duplication ${m.duplicatedLinesDensity ?? 0}% · cognitive complexity ${m.cognitiveComplexity ?? 0} · technical debt ${m.technicalDebtMinutes ?? 0} min`,
   );
-  if (results.notAnalyzed.length) console.log(`Not analyzed: ${results.notAnalyzed.join(', ')} (SonarQube needs a build for it)`);
+  for (const n of results.notAnalyzed) console.log(`Not analyzed: ${n}`);
   const SHOWN = 50;
   for (const i of results.issues.slice(0, SHOWN)) {
     const impact = i.impacts.map((x) => `${x.severity} ${x.quality.toLowerCase()}`).join(', ');
