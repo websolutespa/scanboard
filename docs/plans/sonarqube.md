@@ -154,6 +154,23 @@ it departs from the plan, or adds to it:
 - **Summary:** `Open findings` counts security; a `Code quality findings` line follows, with new, fixed and
   suppressed for quality. `For the exit code: n of m` counts out of the security findings.
 
+## What phase 5 changed (2026-12-09)
+
+doctor, README, CHANGELOG (under "Unreleased": the version is bumped at release, as before), the skill's recipe, the
+package description and keywords. Config and schema were done in phases 2 and 3. Where it departs from the plan:
+
+- **doctor's memory line has two levels:** a warning below 4 GB (the server and the scanner alone peak at about
+  4 GiB: the scan would likely fail), a note below 6 (enough for SonarQube, tight next to the other checks). A warning
+  means "something to look at" and exit 1 in doctor, which 5 GB on a machine that runs fine shouldn't cause. Docker's
+  memory unknown: no line. The server line says its state (not created yet, stopped, running and holding about 2 GiB,
+  created from another SonarQube) and which images the first scan still pulls; checked against this machine's Docker.
+- **The skill handles quality findings only when asked** (`/scanboard-fix quality` or `sonarqube`): its default
+  stays the security findings, since quality fixes are refactoring nobody asked for by running the skill. The recipe
+  covers the rules this repository's run found: `sort()` without a compare function (keep the order the code relied
+  on; `localeCompare` changes it), regular expressions that may backtrack (rewrite when the input is outside
+  control, suppress with that reason when it's a short trusted string), complexity and duplication (only clearly
+  simpler, a large refactor escalated). Commits start `quality:`.
+
 ## Decisions
 
 1. **Docker for both, a server shared by all repositories.** One container, `scanboard-sonarqube`, started when a scan
@@ -272,7 +289,7 @@ side, is the best way to explore the measures).
 | 2. ~~`sonarqube.mts`: server lifecycle, token, scan, reading the API, `results.json`; `tool sonarqube`~~ done 2026-12-09: see "What phase 2 changed" | 1–2 days   |
 | 3. ~~Converter, IDs, samples and tests~~ done 2026-12-09: see "What phase 3 changed"                                                                 | half a day |
 | 4. ~~`run.mts` runner; Markdown and HTML quality section; exit code; `findings.json` and SARIF~~ done 2026-12-09: see "What phase 4 changed"         | 1 day      |
-| 5. Config and schema, doctor, README, CHANGELOG, skill recipe                                                                                        | half a day |
+| 5. ~~Config and schema, doctor, README, CHANGELOG, skill recipe~~ done 2026-12-09: see "What phase 5 changed"                                        | half a day |
 | 6. Later, if .NET projects need it: C#                                                                                                               | 1–2 days   |
 
 **Phase 6, C#:** the SonarScanner for .NET (`dotnet-sonarscanner`) runs `begin`, then `dotnet build` of each dotnet

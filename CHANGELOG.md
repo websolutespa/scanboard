@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`sonarqube`: code quality, opt-in.** A local SonarQube Community Build server and its scanner, both in Docker
+  from images pinned by digest, read the reliability and maintainability issues of the files git sees (security
+  issues and hotspots never: Semgrep, CodeQL and gitleaks cover those). Not in the default `checks`, and `init`
+  doesn't add it: add it to `checks`, or run `scanboard sonarqube` once. The server, `scanboard-sonarqube`, is shared
+  by every repository, reachable from this machine only, and stopped after each scan unless `sonarqube.keepServer`
+  is on; `sonarqube.exclusions` leaves tracked files out. Nothing about the code leaves the machine. C# isn't
+  analyzed yet (it needs a build): the target says so.
+- **A Code quality section** in both reports: the ratings, lines of code by language, complexity, duplication and
+  technical debt, the most complex and most duplicated files, then the quality findings, filtered in the HTML report
+  as the security ones are. They have IDs, suppressions, new and fixed like any finding, but **never decide the exit
+  code**: `--fail-on` and `--baseline` leave them out, the baseline doesn't keep them, the severity tiles and "Open
+  findings" count security only. `findings.json` has them in a `quality` list (`open` stays security), the
+  measures in the check's `checks` entry; `findings.sarif` in a SonarQube run of its own, rules tagged `quality`.
+- **`scanboard tool sonarqube`**: the scan on its own; `--open` opens SonarQube's UI on the project, `--stop` stops the
+  server, `--keep-server` keeps it this once.
+- **`doctor`, with `sonarqube` in `checks`:** the memory Docker can use (a warning below 4 GB, a note below 6), the
+  server's state and whether it runs the pinned SonarQube, and the images still to pull (2.4 and 1.4 GB).
+- **scanboard-fix:** `/scanboard-fix quality` (or `sonarqube`) works through the quality findings, with a recipe for
+  them; without it, the skill stays on the security findings.
+
 ## 0.8.0
 
 ### Changed (breaking)

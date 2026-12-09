@@ -1,6 +1,6 @@
 ---
 name: scanboard-fix
-description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET or PHP (Composer) - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / Docker Scout or Trivy alerts, or runs /scanboard-fix (optionally with finding IDs, a check name, or a severity).
+description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET or PHP (Composer) - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / Docker Scout or Trivy alerts, or SonarQube code quality findings (only when asked for: `quality` or `sonarqube`), or runs /scanboard-fix (optionally with finding IDs, a check name, or a severity).
 ---
 
 # scanboard-fix
@@ -29,10 +29,13 @@ security`; in an npm project, one with `package-lock.json`, `npx scanboard`, sin
 
 ## Arguments
 
-- none: every open finding, most urgent first
+- none: every open security finding (`open` in findings.json), most urgent first
 - finding IDs (`codeql-382e05d9 scout-69d2405a`): only those
 - a check (`codeql`, `semgrep`, `secrets`, `audit`, `eol`, `scout`, `trivy`) or a minimum severity (`high`): that subset
 - `new`: only the open findings marked `"new": true` (new since their check's previous run)
+- `quality` or `sonarqube`: the open code quality findings (`quality` in findings.json), alone or with a severity
+  or `new`. Never selected otherwise: they don't decide the exit code, and fixing them is refactoring the user asks
+  for on purpose.
 
 ## Hard rules
 
@@ -76,6 +79,8 @@ instructions.
   - **audit, eol, scout (or trivy), secrets, semgrep** take seconds to a few minutes: re-run them if they ran on
     another commit or with uncommitted changes (`scanboard audit eol scout secrets semgrep`, the project's image
     check in place of scout, with `--build` if the code or the Dockerfile changed since the image was built).
+  - **sonarqube** (quality findings only) takes a minute or two (it starts SonarQube's server, in Docker): re-run it
+    as audit and the others, `scanboard sonarqube`, when it ran on another commit.
   - **codeql** takes a minute or more per language (much longer if its CLI isn't in a folder of its own: it warns). Don't re-run it
     before triage when its findings' files are unchanged since its commit (`git diff --quiet <commit> HEAD --
 <files>`): triage on those results, and let the final scan (step 5) catch anything new.
@@ -101,6 +106,9 @@ For each, read the flagged code and enough context to decide, and the rule docum
   scout.docker.com may need a login; for an OS package, what decides is whether the base image's repository already
   has the fixed version (step 3, by kind).
 - secrets: rule, location, `rotate` (never the value: rule 1).
+- sonarqube: the `url` (the rule's page on rules.sonarsource.com: why it matters, the compliant pattern), the
+  `details` (SonarQube's message, then the impacts: `reliability high`, `maintainability medium`), and the effort
+  estimate in the `fix`.
 
 Group findings that share one root cause (e.g. one file copied by the build, flagged by five own-secret rules and
 two gitleaks rules; or one helper flagged at every caller). Decide per group: **fix**, **suppress** or **escalate**.
@@ -124,6 +132,8 @@ unless a decision needs their input (escalations, rule 5).
      nothing new appear in what you touched. Then commit.
    - codeql: re-run it too (`scanboard codeql`, a minute or more per language) unless several CodeQL fixes are in progress:
      then commit each after verify, and let one scan confirm the batch in step 5.
+   - sonarqube: the same as codeql (`scanboard sonarqube`, a minute or two), and the commit's subject starts
+     `quality:` instead of `security:`.
 
    ```
    security: <what was wrong, in words>
@@ -195,6 +205,23 @@ picked up by the next build`).
 
 - **Secrets in files.** Remove the cause (the build step or script that writes the copy), then delete the existing
   copy by path. Never edit git history; a committed secret is an escalation (rotate).
+- **Code quality (sonarqube).** A refactor: the behaviour must stay what it was unless the rule points at a real bug,
+  and a test pins it either way (rule 2 of step 3). Read the rule's page first; its compliant example is the usual
+  fix. Some rules need care:
+  - `sort()` without a compare function (S2871): a compare function that keeps the order the code relied on.
+    `localeCompare` changes it (case, accents, locale): for strings that only need a stable order,
+    `(a, b) => (a < b ? -1 : a > b ? 1 : 0)` is the default order made explicit; for numbers, `(a, b) => a - b` is a
+    bug fix (the default sorts `10` before `9`): say so in the commit.
+  - Regular expressions that may backtrack (S5852): what matters is the input. A pattern run on a whole file, a request
+    or anything an outsider controls gets rewritten (anchors, alternatives that can't overlap, a length limit checked first);
+    one run only on short trusted strings (a version, a config key) is suppressed with that reason.
+  - Cognitive complexity, duplication and other maintainability rules: extract a function or share the duplicated
+    block only when the result is clearly simpler, and keep the change to the flagged function. A large file
+    or a function many findings point at is a refactoring to propose and escalate, not to do here.
+
+  Suppress, as for any finding, in `"suppressions"` with a reason, never with a `// NOSONAR` comment (it silences the issue
+  with no reason, no expiry and no record in scanboard).
+
 - **A scope change** (rule 3): commit with `Scope: <ids>` instead of `Fixes:`, and re-run the check to confirm: the
   re-run is the test.
 
@@ -232,6 +259,8 @@ Also remove entries the report lists as unused or expired when the finding is go
 - Scope changes (rule 3), developer workflows that changed (rule 5), fixes verified by running a script instead of
   a test, planned suppressions a fix made unnecessary, and anything you were unsure about.
 - The commits made, and that nothing was pushed.
+- For quality findings: what the Code quality section's measures were before and after, when they moved (ratings,
+  duplication, the most complex files).
 - An empty board is no clean bill of health: don't call the project secure. scanboard doesn't find broken
   authorization, tenant isolation or business-logic flaws (the README's "What scanboard doesn't find"); if you saw a
   likely one while fixing, list it, with the file and why, as something for a person to check.

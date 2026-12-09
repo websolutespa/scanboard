@@ -269,8 +269,9 @@ and points to the right tool.
 ### 9. Code quality: SonarQube
 
 **Status:** planned 2026-12-09, on the `sonarqube` branch: [sonarqube.md](sonarqube.md). Phases 1 (what the spike
-left open), 2 (`scanboard tool sonarqube`), 3 (the findings and their IDs) and 4 (the board: the Code quality
-section, out of the exit code) done the same day; next, doctor, README and the skill's recipe.
+left open), 2 (`scanboard tool sonarqube`), 3 (the findings and their IDs), 4 (the board: the Code quality
+section, out of the exit code) and 5 (doctor, README, CHANGELOG, the skill's recipe) done the same day: ready to merge
+and release. C# (phase 6) when a .NET project needs it.
 
 **Why.** The checks find what's unsafe, not what's in bad shape: reliability bugs, code smells, duplication,
 complexity, technical debt. SonarQube Community Build measures those, free for any code.

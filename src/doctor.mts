@@ -23,6 +23,7 @@ import {
   type Project,
   type ProjectSpec,
 } from './config.mjs';
+import { SERVER, serverState, SONAR_SCANNER_IMAGE, SONARQUBE_IMAGE, SONARQUBE_VERSION } from './sonarqube-server.mjs';
 import { TRIVY_CACHE_VOLUME, TRIVY_VERSION } from './trivy.mjs';
 
 type Check = (typeof ALL_CHECKS)[number];
@@ -224,7 +225,7 @@ const scanners = imageUsers.join(' and ');
 if (uses('secrets') && hasDockerfile) imageUsers.push('secrets');
 
 const docker = run('docker', ['version', '--format', '{{.Server.Version}}']);
-const dockerUsers = [...new Set<Check>([...imageUsers, ...(uses('semgrep') ? ['semgrep' as const] : [])])];
+const dockerUsers = [...new Set<Check>([...imageUsers, ...(['semgrep', 'sonarqube'] as const).filter((c) => uses(c))])];
 if (docker.ok) add('ok', 'docker', `engine ${docker.out}`);
 else if (dockerUsers.length) add('warn', 'docker', `not running or not installed: ${dockerUsers.join(', ')} skipped until then`);
 else add('ok', 'docker', 'not running or not installed: not needed by the configured checks');
@@ -251,6 +252,40 @@ if (docker.ok && uses('trivy')) {
         ? `database in the Docker volume ${TRIVY_CACHE_VOLUME}`
         : `database downloaded at the first run (about 150 MB, nearly 2 GB unpacked, into the Docker volume ${TRIVY_CACHE_VOLUME}; nothing about the image is sent)`
     }`,
+  );
+}
+if (docker.ok && uses('sonarqube')) {
+  // the server and the scanner peak at about 4 GiB together, next to Semgrep and the image checks
+  const bytes = Number(run('docker', ['info', '--format', '{{.MemTotal}}']).out);
+  const gb = bytes / 1024 ** 3;
+  if (bytes > 0) {
+    const raise = 'Docker Desktop: Settings › Resources; WSL 2: memory= in .wslconfig';
+    add(
+      gb < 4 ? 'warn' : gb < 6 ? 'note' : 'ok',
+      'docker memory',
+      gb < 4
+        ? `${gb.toFixed(1)} GB: too little for SonarQube's server and scanner (about 4 GiB at peak), give Docker 6 GB or more (${raise})`
+        : gb < 6
+          ? `${gb.toFixed(1)} GB: enough for SonarQube, tight next to the other checks in parallel; 6 GB or more is better (${raise})`
+          : `${gb.toFixed(1)} GB`,
+    );
+  }
+  const missing = [
+    [SONARQUBE_IMAGE, 'the server, 2.4 GB'],
+    [SONAR_SCANNER_IMAGE, 'the scanner, 1.4 GB'],
+  ].filter(([image]) => !run('docker', ['image', 'inspect', image, '--format', '{{.Id}}']).ok);
+  const server = serverState();
+  const state = !server.exists
+    ? 'its server is created at the first scan (about 30 s more)'
+    : server.image !== SONARQUBE_IMAGE
+      ? `the ${SERVER} container comes from another SonarQube: the next scan recreates it, with its data`
+      : server.running
+        ? `${SERVER} running, holding about 2 GiB (keepServer, or a scan now; scanboard tool sonarqube --stop stops it)`
+        : `${SERVER} stopped: each scan starts it, and stops it after`;
+  add(
+    'ok',
+    'sonarqube',
+    `${SONARQUBE_VERSION}, its images pinned by digest; ${state}${missing.length ? `; pulled at the first scan: ${missing.map(([, what]) => what).join(', ')}` : ''}`,
   );
 }
 if (uses('scout') && uses('trivy'))

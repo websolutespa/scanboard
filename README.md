@@ -8,18 +8,20 @@
 
 On-demand security checks for **Node (pnpm, npm, yarn or bun), Python, .NET and PHP (Composer)** projects, and repositories that mix them, with or
 without Docker: six checks in parallel, **one board** of every open finding, most urgent first, each with its
-fix. A Claude Code skill (`scanboard-fix`) then turns the findings into tested fixes, justified suppressions or
-escalations.
+fix. Opt-in, a seventh judges **code quality** with a local SonarQube: its measures and findings get a section of their
+own, and never fail a run. A Claude Code skill (`scanboard-fix`) then turns the findings into tested fixes, justified
+suppressions or escalations.
 
-| Check     | Tool                                                                                       | Looks at                                                                   | Finds                                                                                                                          |
-| --------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `audit`   | pnpm, npm, yarn or bun's audit · uv + pip-audit · `dotnet list package` · `composer audit` | each project's lockfile or packages                                        | published advisories for the dependencies, production and dev told apart                                                       |
-| `eol`     | endoflife.date                                                                             | runtimes, frameworks, base images                                          | Node, Python, PHP, .NET; Laravel, Drupal, Next.js, Django, Umbraco…; base images past (or within 90 days of) their end of life |
-| `scout`   | Docker Scout                                                                               | the built image                                                            | CVEs in OS packages and every npm, PyPI or NuGet package the image ships                                                       |
-| `trivy`   | Trivy (in Docker)                                                                          | the built image                                                            | the same as `scout`, free and without a Docker account: the alternative a project chooses in `checks`                          |
-| `secrets` | gitleaks                                                                                   | git history, working tree, image                                           | secrets outside `.env*`: committed, in build output or logs, baked into the image                                              |
-| `semgrep` | Semgrep (in Docker)                                                                        | the sources, Dockerfiles                                                   | insecure patterns and configuration, from the registry rulesets                                                                |
-| `codeql`  | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it) | vulnerable data flows: injection, unsafe file or network use, …                                                                |
+| Check       | Tool                                                                                       | Looks at                                                                   | Finds                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `audit`     | pnpm, npm, yarn or bun's audit · uv + pip-audit · `dotnet list package` · `composer audit` | each project's lockfile or packages                                        | published advisories for the dependencies, production and dev told apart                                                       |
+| `eol`       | endoflife.date                                                                             | runtimes, frameworks, base images                                          | Node, Python, PHP, .NET; Laravel, Drupal, Next.js, Django, Umbraco…; base images past (or within 90 days of) their end of life |
+| `scout`     | Docker Scout                                                                               | the built image                                                            | CVEs in OS packages and every npm, PyPI or NuGet package the image ships                                                       |
+| `trivy`     | Trivy (in Docker)                                                                          | the built image                                                            | the same as `scout`, free and without a Docker account: the alternative a project chooses in `checks`                          |
+| `secrets`   | gitleaks                                                                                   | git history, working tree, image                                           | secrets outside `.env*`: committed, in build output or logs, baked into the image                                              |
+| `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles                                                   | insecure patterns and configuration, from the registry rulesets                                                                |
+| `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it) | vulnerable data flows: injection, unsafe file or network use, …                                                                |
+| `sonarqube` | SonarQube Community Build (in Docker), opt-in                                              | the sources (no C#: it needs a build)                                      | code quality, not security: reliability bugs, maintainability issues, complexity, duplication, technical debt                  |
 
 It's a developer tool, run when you choose (before a push, after a dependency update), not a CI gate. A full run
 takes as long as the slowest check: Semgrep or CodeQL, a few minutes. It finds known kinds of problems: a clean board
@@ -96,7 +98,9 @@ scanboard --open              # then open report.html in the browser (with a sca
 scanboard --fail-on high      # exit 1 only for open findings of that severity or above
 scanboard --save-baseline     # accept the current findings (at the end of a scan, or with --report-only)
 scanboard --baseline          # exit 1 only for open findings not in the baseline
-scanboard tool codeql …       # one scanner on its own, with its options (--help): gitleaks, semgrep, codeql
+scanboard sonarqube           # code quality (opt-in: not run by a plain scanboard unless it's in "checks")
+scanboard tool codeql …       # one scanner on its own, with its options (--help): gitleaks, semgrep, codeql, sonarqube
+scanboard tool sonarqube --open   # SonarQube's own UI for this repository (the server left running; --stop stops it)
 scanboard tool codeql --language python   # one CodeQL language: javascript, python, csharp
 scanboard init [--plugin | --skill]
 scanboard doctor
@@ -135,7 +139,8 @@ With `init`'s script, `pnpm security <check> …` is the same as `scanboard <che
 `npm run security --build` would take `--build` as npm's own setting).
 
 **Exit code:** `0` no open findings · `1` open findings (with `--fail-on` and `--baseline`: those they count) · `2` a
-check that was asked for failed or was already running, the build failed, or a usage error. When running everything, a check whose tool is missing (no Docker, no
+check that was asked for failed or was already running, the build failed, or a usage error. Code quality findings
+never count, and the baseline doesn't keep them. When running everything, a check whose tool is missing (no Docker, no
 CodeQL CLI) is skipped; naming it makes that an error. A project that can't be audited (a missing tool, a failed
 restore) doesn't fail `audit`: the others' findings are reported, and the problem shows next to the check's result.
 
@@ -160,10 +165,12 @@ In `<dataDir>/security/` (default `.scanboard/security/`), four views of the sam
   nothing from the network, and a Content-Security-Policy lets only its own style and script run: scanner output is
   always shown as text.
 - **`report.md`**, the same in Markdown: the VS Code preview, a terminal, or a pull request.
-- **`findings.json`**, for scripts and the skill.
+- **`findings.json`**, for scripts and the skill: `open` holds the security findings, `quality` the code quality
+  ones, and the sonarqube entry of `checks` its measures.
 - **`findings.sarif`**, SARIF 2.1.0 for GitHub code scanning or a SARIF viewer: open and suppressed findings (with
   the reason), the finding ID as the fingerprint. Findings with a file have a location; dependency and image findings
-  don't, and GitHub shows only results with one.
+  don't, and GitHub shows only results with one. Code quality findings are a run of their own (tool SonarQube, rules
+  tagged `quality`), so a viewer can leave them out.
 
 All three cover the checks in `checks`, plus any named on the command line or still running (a check taken out
 of `checks` leaves the report; its last result is kept). They have:
@@ -179,6 +186,9 @@ of `checks` leaves the report; its last result is kept). They have:
   filter in the HTML), the checks table says "2 new · 3 fixed since …", and what's gone is listed under "Fixed since
   the previous run". `findings.json` has `"new": true` and a `fixed` list. A run where a project couldn't be audited
   says what's new but calls nothing fixed (that project's findings are missing, not fixed).
+- **Code quality,** once `sonarqube` has run: its measures (maintainability and reliability ratings, lines of code by
+  language, complexity, duplication, technical debt), the ten most complex and most duplicated files, then its open
+  findings, laid out and filtered as the security ones. The severity tiles and "Open findings" count security only.
 - **Each check's own output:** `<dataDir>/security/logs/<check>.log`; the tools' reports are linked from the table
   (CodeQL writes Markdown and HTML reports with data flows; Semgrep a SARIF file).
 
@@ -224,7 +234,7 @@ marked † follow the projects: below, those of a node project at the root.
 | ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `dataDir`              | `.scanboard`                                                               | git-ignored folder for all output (`security/`, `codeql/`, `gitleaks/`, `semgrep/`)                                                                    |
 | `projects`             | detected                                                                   | the projects in the repository: `{ "type": "node" \| "python" \| "dotnet" \| "php", "path" }` (see Projects)                                           |
-| `checks`               | all six (not `trivy`)                                                      | what `scanboard` runs when no check is named; `trivy` in place of `scout` to scan the image with Trivy                                                 |
+| `checks`               | all six (not `trivy` or `sonarqube`)                                       | what `scanboard` runs when no check is named; `trivy` in place of `scout` to scan the image with Trivy                                                 |
 | `image.name`           | `<folder>:latest`                                                          | the image Scout (or Trivy) and the image secret scan read, and `--build` tags; without it, `<folder>:local` (the tag before 0.7) when only that exists |
 | `image.context`        | `.`                                                                        | `docker build` context for `--build`                                                                                                                   |
 | `image.dockerfile`     | —                                                                          | when it isn't `<context>/Dockerfile`                                                                                                                   |
@@ -237,6 +247,8 @@ marked † follow the projects: below, those of a node project at the root.
 | `semgrep.configs` †    | `p/default`, `p/security-audit`, `p/owasp-top-ten`, `p/dockerfile`         | Semgrep registry rulesets                                                                                                                              |
 | `codeql.pathsIgnore` † | `node_modules`, `.next`                                                    | folders CodeQL skips (the data folder always is)                                                                                                       |
 | `codeql.packCheckDays` | `14`                                                                       | how often a scan downloads the latest query packs                                                                                                      |
+| `sonarqube.exclusions` | `[]`                                                                       | globs of tracked files SonarQube doesn't judge (vendored or generated code); git-ignored files and `node_modules` always are                           |
+| `sonarqube.keepServer` | `false`                                                                    | leave SonarQube's server running after a scan (faster next scans, about 2 GiB held)                                                                    |
 
 For other projects, under each project's folder: **node** the same lists; **python** the whole folder as `app`
 (tests matched first), `tests/` and `test/`, `.venv`, `venv` and `__pycache__` skipped by CodeQL, `p/python` added;
@@ -376,6 +388,23 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   about it. [docs/install-codeql.md](docs/install-codeql.md) has install and upgrade scripts for Windows, Linux and
   macOS that do this.
 
+- **sonarqube** (opt-in: add it to `checks`, or run `scanboard sonarqube`): code quality, not security. A local
+  [SonarQube Community Build](https://www.sonarsource.com/open-source-editions/sonarqube-community-edition/) server
+  and its scanner, both from their images pinned by digest. The server is a container of its own,
+  `scanboard-sonarqube`, shared by every repository (a project each), with its data in a Docker volume; its port is
+  published on 127.0.0.1 only. A scan starts it (about 30 s the first time, when it's created), scans the files git
+  sees with the repository mounted read-only, waits for the server to process the analysis, reads the results and
+  stops the server again unless `keepServer` is on: a scan takes a minute or two. Only issues with a reliability or
+  maintainability impact are read, their severity from those impacts (blocker `critical` … info `note`); security
+  issues and hotspots never are, as Semgrep, CodeQL and gitleaks cover security. The rules are SonarQube's default
+  "Sonar way". C# and VB.NET aren't analyzed (they need a build): the target says so. The admin password is random,
+  kept as a label of the container; each scan uses a token of its own, revoked at the end. Docker needs about 4 GiB
+  for the server and scanner at their peak, next to the other checks (`doctor` warns below 4 GB, notes below 6).
+  The first scan pulls the two images (2.4 and 1.4 GB). Its findings are the board's Code quality section: IDs,
+  suppressions, new and fixed as any finding, but never in the exit code. Suppress with a reason in `scanboard.json`,
+  not with a `// NOSONAR` comment. `scanboard tool sonarqube --open` opens SonarQube's own UI on the project, the
+  best way to explore duplications and complexity file by file.
+
 ## What scanboard doesn't find
 
 Its checks look for what can be recognized: published advisories, end-of-life dates, leaked secrets, insecure code
@@ -471,6 +500,7 @@ database and matches locally).
 | `secrets`                    | nothing: gitleaks reads the git history, the working tree and an export of the image locally                                                                                        |                                                         |
 | `semgrep`                    | the rulesets' names, to download them (and the sign-in, with `SEMGREP_APP_TOKEN`); `semgrep scan` uploads no code and no results, and its metrics are off                           | semgrep.dev; Docker Hub for the `semgrep/semgrep` image |
 | `codeql`                     | nothing about the code: the query packs are downloaded                                                                                                                              | GitHub's container registry (ghcr.io)                   |
+| `sonarqube`                  | nothing: the server and the scanner run locally, with telemetry and the update centre off                                                                                           | Docker Hub for the two images                           |
 | `sbom`                       | nothing: syft runs without network; for dotnet projects, the restore (as for `audit`)                                                                                               | Docker Hub for syft's image; the NuGet feeds            |
 
 Also: npx downloads scanboard from npm; `--build` pulls the Dockerfile's base images (`docker build --pull`); without
@@ -487,11 +517,12 @@ written locally, and the HTML report loads nothing from the network.
 | syft                              | `sbom` of node, python and php projects (run from its image: nothing to install)     | free (Apache-2.0)                                                                                         |
 | .NET SDK ≥ 8                      | audit of dotnet projects                                                             | free (MIT)                                                                                                |
 | Composer ≥ 2.6                    | audit of php projects (with PHP, which it runs on)                                   | free (MIT)                                                                                                |
-| Docker                            | scout or trivy, semgrep, image scans                                                 | Docker Desktop needs a paid subscription for commercial use in larger companies; check yours covers Scout |
+| Docker                            | scout or trivy, semgrep, sonarqube, image scans                                      | Docker Desktop needs a paid subscription for commercial use in larger companies; check yours covers Scout |
 | Trivy                             | trivy (run from its image: nothing to install)                                       | free (Apache-2.0)                                                                                         |
 | gitleaks                          | secrets                                                                              | MIT                                                                                                       |
 | Semgrep                           | semgrep                                                                              | CLI and community registry rules free; Pro rules and engine paid                                          |
 | CodeQL CLI                        | codeql                                                                               | free only for open-source code; **anything else needs GitHub Code Security** (see below)                  |
+| SonarQube Community Build         | sonarqube (run from its images, with the scanner: nothing to install)                | free for any code (LGPL-3.0)                                                                              |
 
 Without a tool, its check (or that project's audit) is skipped, and `doctor` says what's missing. To install or upgrade
 the CodeQL CLI: [docs/install-codeql.md](docs/install-codeql.md); Docker Scout, without Docker Desktop or newer than

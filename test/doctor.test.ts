@@ -5,6 +5,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { SONAR_SCANNER_IMAGE, SONARQUBE_IMAGE } from '../src/sonarqube-server.mjs';
 import { fakeTools, runScript, tempDir, tempRepo, tool, type Handler } from './harness.mjs';
 
 vi.mock('node:child_process', async (real) => (await import('./harness.mjs')).childProcessMock(await real()));
@@ -289,5 +290,62 @@ describe('scanboard doctor', () => {
     writeFileSync(join(repo, 'scanboard.json'), config({}));
     fakeTools(...allTools());
     expect(line((await doctor(repo)).out, 'eol')).toMatch(/endoflife\.date catalogue of 2026-12-01/);
+  });
+
+  it('sonarqube: only when in "checks"; Docker memory, the images, the server state', async () => {
+    const repo = tempRepo({ '.gitignore': '/.scanboard/\n', 'scanboard.json': config({ checks: ['sonarqube'] }) });
+    const gib = (n: number) => String(n * 1024 ** 3);
+    const container = (running: boolean, image: string) =>
+      tool(
+        'docker',
+        { stdout: `${running} ${JSON.stringify({ 'scanboard.image': image, 'scanboard.password': 'p' })}` },
+        (a) => a[0] === 'container',
+      );
+    const has = (image: string) => tool('docker', { stdout: 'sha256:1' }, (a) => a[0] === 'image' && a[2] === image);
+
+    // first time: nothing pulled, no server; plenty of memory
+    fakeTools(
+      tool('docker', { stdout: gib(16) }, (a) => a[0] === 'info'),
+      ...allTools(),
+    );
+    let r = await doctor(repo);
+    expect(line(r.out, 'docker memory')).toMatch(/^✔ docker memory +16\.0 GB$/);
+    expect(line(r.out, 'sonarqube')).toMatch(
+      /created at the first scan .*pulled at the first scan: the server, 2\.4 GB, the scanner, 1\.4 GB/,
+    );
+    expect(problems(r.out)).toEqual([]);
+
+    // pulled, stopped; 5 GB: a note
+    fakeTools(
+      tool('docker', { stdout: gib(5) }, (a) => a[0] === 'info'),
+      has(SONARQUBE_IMAGE),
+      has(SONAR_SCANNER_IMAGE),
+      container(false, SONARQUBE_IMAGE),
+      ...allTools(),
+    );
+    r = await doctor(repo);
+    expect(line(r.out, 'docker memory')).toMatch(/^ℹ .*5\.0 GB: enough for SonarQube, tight/);
+    expect(line(r.out, 'sonarqube')).toMatch(/scanboard-sonarqube stopped: each scan starts it, and stops it after$/);
+
+    // running; 3 GB: a warning
+    fakeTools(
+      tool('docker', { stdout: gib(3) }, (a) => a[0] === 'info'),
+      container(true, SONARQUBE_IMAGE),
+      ...allTools(),
+    );
+    r = await doctor(repo);
+    expect(line(r.out, 'docker memory')).toMatch(/^⚠ .*3\.0 GB: too little/);
+    expect(line(r.out, 'sonarqube')).toMatch(/running, holding about 2 GiB .*--stop stops it/);
+    expect(r.code).toBe(1);
+
+    // from another SonarQube; Docker's memory unknown: no line
+    fakeTools(container(false, 'sonarqube:older'), ...allTools());
+    r = await doctor(repo);
+    expect(line(r.out, 'sonarqube')).toMatch(/comes from another SonarQube: the next scan recreates it/);
+    expect(line(r.out, 'docker memory')).toBe('');
+
+    // Docker down: sonarqube among what it skips
+    fakeTools(tool('docker', { status: 1 }), ...allTools());
+    expect(line((await doctor(repo)).out, 'docker ')).toMatch(/not running or not installed: sonarqube skipped/);
   });
 });
