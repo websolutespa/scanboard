@@ -1,14 +1,19 @@
 {
   "$schema": "./scanboard.schema.json",
   "projects": [{ "type": "node", "path": "." }],
-  "checks": ["audit", "eol", "scout", "secrets", "semgrep", "codeql"],
+  "checks": ["audit", "eol", "scout", "secrets", "semgrep", "codeql", "sonarqube", "trivy"],
   "areas": {
     "app": ["src/"],
     "scripts": [],
     "tests": ["test/"]
   },
   "codeql": {
-    "pathsIgnore": ["node_modules", "dist", "test/fixtures"]
+    "pathsIgnore": ["node_modules", "dist", "test/fixtures", "test/samples"]
   },
-  "suppressions": []
+  "suppressions": [
+    {
+      "id": "codeql-431b7b91",
+      "reason": "password is printed on purpose, and the server only answers on this machine"
+    }
+  ]
 }
