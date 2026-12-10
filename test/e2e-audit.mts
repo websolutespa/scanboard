@@ -75,7 +75,8 @@ const CASES: Case[] = [
     tools: [/^Composer 2\.\d+/],
     expect: {
       'audit-b067a158': { area: 'prod-dependency', ecosystem: 'packagist', name: 'guzzlehttp/guzzle' }, // GHSA, direct
-      'audit-74ca8dd8': { area: 'dev-dependency', ecosystem: 'packagist', name: 'twig/twig' }, // FriendsOfPHP's: a CVE
+      // FriendsOfPHP's, then GitHub's too: one finding, by its GHSA (an advisory with a CVE only: composer.test.ts)
+      'audit-f5e55a43': { area: 'dev-dependency', ecosystem: 'packagist', name: 'twig/twig' },
       'audit-2ace8ac4': { area: 'prod-dependency', ecosystem: 'packagist', name: 'swiftmailer/swiftmailer' }, // abandoned
     },
   },
