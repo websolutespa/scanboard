@@ -165,9 +165,7 @@ describe('scanboard.json', () => {
       /pinned to 0\.6\.0 on unpkg, but scanboard is installed here: .*node_modules.*follows every update/,
     );
     // not installed: an older pin, or node_modules where there's no package
-    expect(schemaAdvice(unpkg('0.6.0'), pinned)).toMatch(
-      new RegExp(`pinned to 0\\.6\\.0, this scanboard is ${SCANBOARD_VERSION.replace(/\./g, '\\.')}`),
-    );
+    expect(schemaAdvice(unpkg('0.6.0'), pinned)).toContain(`pinned to 0.6.0, this scanboard is ${SCANBOARD_VERSION}`);
     expect(schemaAdvice(local, pinned)).toMatch(/isn't installed here: "\$schema": "https:\/\/unpkg/);
     // none at all
     expect(schemaAdvice(undefined, local)).toMatch(/no "\$schema".*add "\$schema": ".\/node_modules/);
