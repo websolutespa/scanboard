@@ -21,7 +21,7 @@ import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, posix } from 'node:path';
+import { basename, join, posix, win32 } from 'node:path';
 import { byCodeUnit } from './text.mjs';
 
 // ---------- the images: pinned by digest (as Trivy's), moved with a scanboard release
@@ -59,7 +59,8 @@ export const SERVER_ENV: Record<string, string> = {
 
 /**
  * The repository's SonarQube project: its folder name and 6 hex digits of its full path (as --tmp's folder), so two
- * clones of `web` don't share a project. On Windows the path counts without its case, as the file system does.
+ * clones of `web` don't share a project. On Windows the path counts without its case, as the file system does, and
+ * splits at either slash.
  */
 export function projectKey(root: string, platform: NodeJS.Platform = process.platform): string {
   const hash = createHash('sha256')
@@ -67,7 +68,8 @@ export function projectKey(root: string, platform: NodeJS.Platform = process.pla
     .digest('hex')
     .slice(0, 6);
   const name =
-    basename(root)
+    (platform === 'win32' ? win32 : posix)
+      .basename(root)
       .replace(/[^\w.-]+/g, '-')
       .replace(/^[.-]+/, '') || 'project';
   return `${name}-${hash}`;
