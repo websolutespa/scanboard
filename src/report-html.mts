@@ -222,6 +222,71 @@ function finding(f: SecurityFinding, ctx: HtmlReportContext, isNew: boolean, sup
   </details>`;
 }
 
+/**
+ * Findings in groups of one check's rule, in the order of their most urgent finding (the list is sorted by priority):
+ * a rule that matched many places is one entry, the places inside it. A finding alone with its rule is a group of one.
+ */
+export function byRule<T>(list: T[], of: (x: T) => SecurityFinding): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const x of list) {
+    const k = `${of(x).check}\0${of(x).rule}`;
+    const g = groups.get(k);
+    if (g) g.push(x);
+    else groups.set(k, [x]);
+  }
+  return [...groups.values()];
+}
+
+/** "9 findings in 7 files": how many, and where (files or packages, when they all have one). */
+function groupCount(fs: SecurityFinding[]): string {
+  let unit: 'file' | 'package' | undefined;
+  if (fs.every((f) => f.file)) unit = 'file';
+  else if (fs.every((f) => f.package)) unit = 'package';
+  const places = unit && new Set(fs.map((f) => (unit === 'file' ? f.file : f.package?.name))).size;
+  return `${fs.length} findings${places ? ` in ${places} ${unit}${places === 1 ? '' : 's'}` : ''}`;
+}
+
+interface Card {
+  f: SecurityFinding;
+  card: Raw;
+}
+
+/**
+ * A rule's findings, two or more, under one heading: the highest severity (the first's), the rule, how many and where;
+ * their cards inside, as anywhere else. With the board's "Group by rule" off, the script shows them as a flat list.
+ */
+function ruleGroup(cards: Card[], status: 'open' | 'suppressed', fresh: Set<string>): Raw {
+  const fs = cards.map((c) => c.f);
+  const first = fs[0];
+  const news = fs.filter((f) => fresh.has(f.id)).length;
+  const suppressible = fs.filter((f) => !f.rotate);
+  // entries to paste into "suppressions", each reason empty on purpose (as a single finding's)
+  const entries = suppressible.map((f) => JSON.stringify({ id: f.id, reason: '' }, null, 2)).join(',\n');
+  return html`<details class="group" data-status="${status}" data-key="${status}:${first.check}:${first.rule}">
+    <summary>
+      <span class="sev sev-${first.severity}">${SEVERITY_LABEL[first.severity]}</span>
+      <span class="title"
+        >${first.title}
+        <span class="times">×${fs.length}</span
+        >${news ? html` <span class="new" title="New since their check's previous run">${news} new</span>` : ''}${fs.some((f) => f.rotate) ? html` <span class="rotate">rotate</span>` : ''}</span
+      >
+      <span class="meta">${CHECK_LABEL[first.check]} · <code>${first.rule}</code> · ${groupCount(fs)}</span>
+    </summary>
+    <div class="members">
+      <div class="actions group-actions">
+        <button type="button" data-copy="${fs.map((f) => f.id).join('\n')}">Copy the ${fs.length} IDs</button>
+        ${status === 'open' && suppressible.length ? html`<button type="button" data-copy="${entries}" title='Entries for "suppressions" in scanboard.json: write each reason before saving'>Copy ${suppressible.length} suppression entries</button>` : ''}
+      </div>
+      ${cards.map((c) => c.card)}
+    </div>
+  </details>`;
+}
+
+/** A list's cards, the findings of a rule with several as one ruleGroup. */
+function grouped(cards: Card[], status: 'open' | 'suppressed', fresh: Set<string>): Raw[] {
+  return byRule(cards, (c) => c.f).map((g) => (g.length > 1 ? ruleGroup(g, status, fresh) : g[0].card));
+}
+
 function chips(name: string, label: string, values: { value: string; text: string }[]): Raw {
   return html`<div class="chips" role="group" aria-label="${label}" data-filter="${name}">
     <span class="chips-label">${label}</span>
@@ -246,7 +311,19 @@ function board(
   const areasPresent = [...new Set(all.map((f) => f.area))];
   // the "since the previous run" filter, once a check of this side has something to compare with
   const compared = Object.values(results).some((r) => r.changes && (name === 'security' || isQuality(r)));
-  return html`<div class="board" data-board="${name}">
+  const open = grouped(
+    side.open.map((f) => ({ f, card: finding(f, ctx, fresh.has(f.id)) })),
+    'open',
+    fresh,
+  );
+  const suppressed = grouped(
+    side.suppressed.map((x) => ({ f: x.finding, card: finding(x.finding, ctx, fresh.has(x.finding.id), x.suppression) })),
+    'suppressed',
+    fresh,
+  );
+  // the toggle only where it changes something
+  const hasGroups = [side.open, side.suppressed.map((x) => x.finding)].some((l) => byRule(l, (f) => f).some((g) => g.length > 1));
+  return html`<div class="board grouped" data-board="${name}">
     <div class="tabs" role="tablist">
       <button type="button" role="tab" data-tab="open" aria-selected="true">Open <span class="count">${side.open.length}</span></button>
       <button type="button" role="tab" data-tab="suppressed" aria-selected="false">
@@ -279,13 +356,16 @@ function board(
           : ''
       }
       <div class="toolbar">
-        <span class="shown muted" aria-live="polite"></span><button type="button" class="expand">Expand all</button
-        ><button type="button" class="collapse">Collapse all</button>
+        <span class="shown muted" aria-live="polite"></span>${
+          hasGroups
+            ? html`<label class="grouping" title="A rule's findings under one heading"
+                ><input type="checkbox" role="switch" checked /> Group by rule</label
+              >`
+            : ''
+        }<button type="button" class="expand">Expand all</button><button type="button" class="collapse">Collapse all</button>
       </div>
     </div>
-    <div class="list">
-      ${side.open.map((f) => finding(f, ctx, fresh.has(f.id)))}${side.suppressed.map((x) => finding(x.finding, ctx, fresh.has(x.finding.id), x.suppression))}
-    </div>
+    <div class="list">${open}${suppressed}</div>
     <p class="empty muted" hidden>No finding matches the filters.</p>
   </div>`;
 }
@@ -529,7 +609,27 @@ input[type="search"] { width: 100%; padding: 8px 12px; border: 1px solid var(--b
 .chip[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
 .chip .count { color: var(--muted); }
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.toolbar #shown { margin-right: auto; }
+.toolbar .shown { margin-right: auto; }
+.grouping { display: inline-flex; gap: 8px; align-items: center; font-size: 0.85rem; color: var(--muted); cursor: pointer; user-select: none; }
+.grouping:has(input:checked) { color: var(--text); }
+.grouping input { appearance: none; flex: none; position: relative; width: 32px; height: 18px; margin: 0; border-radius: 999px; background: var(--border); cursor: pointer; transition: background 0.15s; }
+.grouping input::before { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / 0.35); transition: transform 0.15s; }
+.grouping input:checked { background: var(--accent); }
+.grouping input:checked::before { transform: translateX(14px); }
+.grouping input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .grouping input, .grouping input::before { transition: none; } }
+.group { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; }
+.group > summary { list-style: none; cursor: pointer; padding: 10px 12px; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: baseline; }
+.group > summary::-webkit-details-marker { display: none; }
+.group[open] > summary { border-bottom: 1px solid var(--border); }
+.group > summary .title { font-weight: 600; overflow-wrap: anywhere; }
+.group > summary .meta { grid-column: 2; color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+.times { color: var(--muted); }
+.members { padding: 8px 8px 2px; }
+.group-actions { margin: 0 4px 8px; }
+.board:not(.grouped) .group { background: none; border: 0; margin: 0; }
+.board:not(.grouped) .group > summary, .board:not(.grouped) .group-actions { display: none; }
+.board:not(.grouped) .members { padding: 0; }
 button { font: inherit; }
 .toolbar button, .actions button { font-size: 0.85rem; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
 .toolbar button:hover, .actions button:hover, .chip:hover { border-color: var(--accent); }
@@ -575,6 +675,9 @@ const SCRIPT = `
     key: el.dataset.board === 'security' ? '' : el.dataset.board + '-',
     items: [...el.querySelectorAll('.finding')],
     groups: [...el.querySelectorAll('.chips')],
+    rules: [...el.querySelectorAll('.group')],
+    toggle: el.querySelector('.grouping input'),
+    grouped: true,
     q: el.querySelector('.q'),
     tab: 'open',
     text: '',
@@ -588,6 +691,8 @@ const SCRIPT = `
   for (const b of boards) {
     if (p.get(b.key + 'tab') === 'suppressed') b.tab = 'suppressed';
     b.text = p.get(b.key + 'q') || '';
+    b.grouped = p.get(b.key + 'grouped') !== '0';
+    if (b.toggle) b.toggle.checked = b.grouped;
     for (const g of b.groups) b.off[g.dataset.filter] = new Set((p.get(b.key + g.dataset.filter + '-off') || '').split(',').filter(Boolean));
     b.q.value = b.text;
   }
@@ -597,6 +702,7 @@ const SCRIPT = `
     for (const b of boards) {
       if (b.tab !== 'open') p.set(b.key + 'tab', b.tab);
       if (b.text) p.set(b.key + 'q', b.text);
+      if (!b.grouped) p.set(b.key + 'grouped', '0');
       for (const [k, v] of Object.entries(b.off)) if (v.size) p.set(b.key + k + '-off', [...v].join(','));
     }
     history.replaceState(null, '', p.toString() ? '#' + p.toString() : location.pathname);
@@ -620,6 +726,16 @@ const SCRIPT = `
         const n = b.items.filter((el) => el.dataset.status === b.tab && el.dataset[g.dataset.filter] === c.dataset.value).length;
         c.querySelector('.count').textContent = String(n);
       }
+    // a rule's group: hidden when none of its findings is shown, opened by a search that matches inside it; with
+    // "Group by rule" off, open and headless, its findings a flat list
+    b.el.classList.toggle('grouped', b.grouped);
+    for (const g of b.rules) {
+      const members = [...g.querySelectorAll('.finding')];
+      const visible = members.filter((el) => !el.hidden).length;
+      g.hidden = visible === 0;
+      g.querySelector('.times').textContent = '×' + (visible === members.length ? members.length : visible + ' of ' + members.length);
+      if (!b.grouped || (needle && visible)) g.open = true;
+    }
     b.el.querySelector('.shown').textContent = shown + ' of ' + inTab + ' shown';
     b.el.querySelector('.empty').hidden = shown > 0;
     save();
@@ -636,8 +752,21 @@ const SCRIPT = `
         apply(b);
       });
     b.q.addEventListener('input', () => { b.text = b.q.value; apply(b); });
-    b.el.querySelector('.expand').addEventListener('click', () => b.items.forEach((el) => { if (!el.hidden) el.open = true; }));
-    b.el.querySelector('.collapse').addEventListener('click', () => b.items.forEach((el) => (el.open = false)));
+    if (b.toggle)
+      b.toggle.addEventListener('change', () => {
+        // the groups' own state kept while they're flattened, given back when they return
+        for (const g of b.rules) {
+          if (b.grouped) g.dataset.was = g.open ? 'open' : '';
+          else g.open = g.dataset.was === 'open';
+        }
+        b.grouped = b.toggle.checked;
+        apply(b);
+      });
+    b.el.querySelector('.expand').addEventListener('click', () => [...b.rules, ...b.items].forEach((el) => { if (!el.hidden) el.open = true; }));
+    b.el.querySelector('.collapse').addEventListener('click', () => {
+      b.items.forEach((el) => (el.open = false));
+      if (b.grouped) b.rules.forEach((g) => (g.open = false));
+    });
   }
 
   async function copy(text, button) {
@@ -651,27 +780,42 @@ const SCRIPT = `
     setTimeout(() => (button.textContent = was), 1200);
   }
   document.addEventListener('click', (e) => {
-    const b = e.target.closest('.finding button');
+    const b = e.target.closest('.finding button, .group-actions button');
     if (!b) return;
     if (b.dataset.copy) copy(b.dataset.copy, b);
     // an empty reason on purpose: the entry doesn't apply until someone writes why the finding is acceptable
     if (b.dataset.suppress) copy(JSON.stringify({ id: b.dataset.suppress, reason: '' }, null, 2), b);
   });
 
-  // open findings stay open across the reloads of a running scan
+  // open findings, and groups, stay open across the reloads of a running scan
+  const rules = boards.flatMap((b) => b.rules);
   try {
     const open = new Set(JSON.parse(sessionStorage.getItem('scanboard-open') || '[]'));
     for (const el of items) if (open.has(el.id)) el.open = true;
+    const openRules = new Set(JSON.parse(sessionStorage.getItem('scanboard-open-groups') || '[]'));
+    for (const g of rules) if (openRules.has(g.dataset.key)) g.open = true;
   } catch {}
   // a link to one finding (report.html#codeql-1a2b3c4d): opened, on its board's tab
   if (location.hash.length > 1 && !location.hash.includes('=')) {
     const target = items.find((el) => el.id === decodeURIComponent(location.hash.slice(1)));
     const b = target && boards.find((x) => x.items.includes(target));
-    if (b) { target.open = true; b.tab = target.dataset.status; }
+    if (b) {
+      target.open = true;
+      b.tab = target.dataset.status;
+      const g = target.closest('.group');
+      if (g) g.open = true;
+    }
   }
   document.addEventListener('toggle', (e) => {
-    if (!e.target.classList || !e.target.classList.contains('finding')) return;
-    try { sessionStorage.setItem('scanboard-open', JSON.stringify(items.filter((el) => el.open).map((el) => el.id))); } catch {}
+    const c = e.target.classList;
+    try {
+      if (c && c.contains('finding')) sessionStorage.setItem('scanboard-open', JSON.stringify(items.filter((el) => el.open).map((el) => el.id)));
+      // a flattened board opens its groups itself: that isn't the reader's choice to keep
+      if (c && c.contains('group') && boards.find((b) => b.rules.includes(e.target))?.grouped) {
+        const open = boards.filter((b) => b.grouped).flatMap((b) => b.rules).filter((g) => g.open);
+        sessionStorage.setItem('scanboard-open-groups', JSON.stringify(open.map((g) => g.dataset.key)));
+      }
+    } catch {}
   }, true);
 
   for (const b of boards) apply(b);

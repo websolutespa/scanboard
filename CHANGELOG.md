@@ -34,6 +34,12 @@
 - **scanboard-fix:** `/scanboard-fix quality` (or `sonarqube`) works through the quality findings, with a recipe for
   them; without it, the skill stays on the security findings.
 
+- **The HTML report groups findings by rule.** The findings of one check's rule (83 `generic-api-key` leaks, 9 of
+  SonarQube's S6444) are one entry, with the highest severity, how many and in how many files; the findings inside it
+  as before, filtered the same way. One button copies all their IDs, another their suppression entries. A "Group by
+  rule" checkbox, on by default and kept in the URL, shows the flat list. A finding alone with its rule stays as it
+  was; the Markdown report and findings.json are unchanged.
+
 ### Changed
 
 - **CodeQL reads the files git sees.** What git ignores (build output, `coverage/`, logs) is added to CodeQL's

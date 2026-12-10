@@ -161,7 +161,8 @@ In `<dataDir>/security/` (default `.scanboard/security/`), four views of the sam
 
 - **`report.html`**, to read in a browser (`--open`): filters by severity, check, area and text, kept in the URL; each
   finding's details folded under it; file links that open VS Code at the line; a button that copies a suppression
-  entry (with an empty reason, to write). While a check runs, the page reloads itself. It is a single file that loads
+  entry (with an empty reason, to write). A check's rule that matched several places is one entry, its findings
+  inside, with buttons that copy all their IDs or suppression entries; "Group by rule" (on by default) turns that off. While a check runs, the page reloads itself. It is a single file that loads
   nothing from the network, and a Content-Security-Policy lets only its own style and script run: scanner output is
   always shown as text.
 - **`report.md`**, the same in Markdown: the VS Code preview, a terminal, or a pull request.

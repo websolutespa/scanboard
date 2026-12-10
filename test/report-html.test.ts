@@ -174,3 +174,69 @@ describe('report.html', () => {
     expect(plain).toContain('<h2>Findings</h2>');
   });
 });
+
+describe('report.html: findings grouped by rule', () => {
+  const xss = (id: string, file: string, o: Partial<SecurityFinding> = {}) =>
+    f({ id, rule: 'js/xss', title: 'XSS', file, location: `${file}:1`, severity: 'high', ...o });
+
+  it("a check's rule with several findings is one group, in the place of its most urgent; a lone finding stays a card", () => {
+    const open = [
+      xss('codeql-00000001', 'src/a.ts'),
+      f({ id: 'codeql-00000002', rule: 'js/other', severity: 'medium' }),
+      xss('codeql-00000003', 'src/a.ts', { severity: 'low' }),
+      xss('codeql-00000004', 'src/b.ts', { severity: 'low' }),
+      // the same rule from another check: a group of its own (here, of one)
+      f({ id: 'semgrep-00000005', check: 'semgrep', rule: 'js/xss', severity: 'low' }),
+    ];
+    const suppressed = [
+      { finding: xss('codeql-00000006', 'src/c.ts'), suppression: { id: 'codeql-00000006', reason: 'Escaped by the template.' } },
+    ];
+    const page = renderHtmlReport(
+      { ...result(open), semgrep: { check: 'semgrep', status: 'findings', target: 's', ranAt: 0, ms: 1, findings: [open[4]] } },
+      { ...none, open, suppressed },
+      ctx,
+    );
+    const markup = page.slice(0, ownBlock(page, 'script').start);
+    expect(markup).toContain('<div class="board grouped" data-board="security">');
+    expect(markup).toContain('<input type="checkbox" role="switch" checked /> Group by rule');
+    const groups = [...markup.matchAll(/<details class="group" data-status="(\w+)" data-key="([^"]+)">/g)].map((m) => m[2]);
+    expect(groups).toEqual(['open:codeql:js/xss']);
+    // the group first (its most urgent finding is), its findings in it, then the others in order
+    const order = [...markup.matchAll(/class="(group|finding)"\s+(?:data-status="\w+" data-key="[^"]+"|id="([\w-]+)")/g)].map(
+      (m) => m[2] ?? m[1],
+    );
+    expect(order).toEqual([
+      'group',
+      'codeql-00000001',
+      'codeql-00000003',
+      'codeql-00000004',
+      'codeql-00000002',
+      'semgrep-00000005',
+      'codeql-00000006',
+    ]);
+    const group = markup.slice(markup.indexOf('<details class="group"'), markup.indexOf('id="codeql-00000001"'));
+    expect(group).toMatch(/<span class="times">×3<\/span\s*>/);
+    expect(group).toContain('CodeQL · <code>js/xss</code> · 3 findings in 2 files');
+    expect(group).toContain('data-copy="codeql-00000001\ncodeql-00000003\ncodeql-00000004">Copy the 3 IDs');
+    expect(group).toContain('Copy 3 suppression entries');
+    expect(group).toContain('{\n  &quot;id&quot;: &quot;codeql-00000001&quot;,\n  &quot;reason&quot;: &quot;&quot;\n},\n{');
+    // the page's script still parses
+    expect(() => new Function(ownBlock(page, 'script').inner)).not.toThrow();
+  });
+
+  it('a group: a secret to rotate is never offered for suppression, packages are counted; no repeated rule: no toggle', () => {
+    const leak = (id: string, rotate: boolean) => f({ id, check: 'secrets', rule: 'generic-api-key', file: `.env.${id}`, rotate });
+    const page = renderHtmlReport(result([]), { ...none, open: [leak('secrets-1', true), leak('secrets-2', false)] }, ctx);
+    expect(page).toContain('Copy 1 suppression entries');
+    expect(page).toContain(' <span class="rotate">rotate</span>');
+    const pkg = (id: string, name: string) =>
+      f({ id, check: 'audit', rule: 'GHSA-x', package: { name, version: '1.0.0', ecosystem: 'npm' } });
+    expect(renderHtmlReport(result([]), { ...none, open: [pkg('audit-1', 'a'), pkg('audit-2', 'b')] }, ctx)).toContain(
+      '2 findings in 2 packages',
+    );
+    const flat = renderHtmlReport(result([]), { ...none, open: [f({ id: 'codeql-1', rule: 'a' }), f({ id: 'codeql-2', rule: 'b' })] }, ctx);
+    const flatMarkup = flat.slice(0, ownBlock(flat, 'script').start);
+    expect(flatMarkup).not.toContain('Group by rule');
+    expect(flatMarkup).not.toContain('class="group"');
+  });
+});
