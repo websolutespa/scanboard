@@ -17,7 +17,7 @@
  *   secrets  gitleaks (gitleaks.mts): git history, working tree and image, including own .env values
  *   semgrep  Semgrep registry rulesets on the sources, in Docker (semgrep.mts)
  *   codeql   CodeQL security-extended queries on the sources (codeql.mts; reuses the database when unchanged)
- *   sonarqube  code quality, not security (opt-in): SonarQube's maintainability and reliability issues and measures (sonarqube.mts)
+ *   sonarqube  code quality (opt-in): SonarQube's issues and measures (sonarqube.mts); its security issues are security findings
  *
  * Settings: scanboard.json (src/config.mts). The checks run in parallel (with --build, scout, trivy and secrets wait
  * for the image), each one's output in its own log.
@@ -963,7 +963,7 @@ const runSemgrep: Runner = async (logFile) => {
   });
 };
 
-/** Code quality: SonarQube's maintainability and reliability issues (sonarqube.mts); the measures come with them. */
+/** Code quality: SonarQube's issues (sonarqube.mts), the security ones as security findings; the measures come with them. */
 const runSonarqube: Runner = async (logFile) => {
   const resultsPath = join(project.dirs.sonarqube, 'results.json');
   clearResults(resultsPath);
@@ -1386,8 +1386,8 @@ const fresh = newIds(report.results);
 /** "3 · new: 1 · fixed: 2 · suppressed: 1" for one side of the board */
 const counts = (side: typeof security, ofQuality: boolean) => {
   const fixed = Object.values(report.results)
-    .filter((r) => isQuality(r) === ofQuality)
-    .reduce((n, r) => n + (r.changes?.fixed?.length ?? 0), 0);
+    .flatMap((r) => r.changes?.fixed ?? [])
+    .filter((f) => isQuality(f) === ofQuality).length;
   const freshOpen = side.open.filter((f) => fresh.has(f.id)).length;
   return `${side.open.length}${freshOpen ? ` · new: ${freshOpen}` : ''}${fixed ? ` · fixed: ${fixed}` : ''}${side.suppressed.length ? ` · suppressed: ${side.suppressed.length}` : ''}`;
 };

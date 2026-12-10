@@ -5,8 +5,9 @@
 ### Added
 
 - **`sonarqube`: code quality, opt-in.** A local SonarQube Community Build server and its scanner, both in Docker
-  from images pinned by digest, read the reliability and maintainability issues of the files git sees (security
-  issues and hotspots never: Semgrep, CodeQL and gitleaks cover those). Not in the default `checks`, and `init`
+  from images pinned by digest, read every issue of the files git sees: reliability, maintainability and security.
+  Security issues are security findings, like Semgrep's and CodeQL's: SonarQube finds many that they don't. Security
+  hotspots aren't read, because they're code to review, not issues. Not in the default `checks`, and `init`
   doesn't add it: add it to `checks`, or run `scanboard sonarqube` once. The server, `scanboard-sonarqube`, is shared
   by every repository, reachable from this machine only, and stopped after each scan unless `sonarqube.keepServer`
   is on; `sonarqube.exclusions` leaves tracked files out. Nothing about the code leaves the machine.
@@ -15,10 +16,10 @@
   the files git sees, made in the data folder, and analyzes the other files with them: one analysis, with the
   project's own SDK and NuGet feeds, and nothing written into the repository. A project that doesn't build, or a
   machine without the .NET SDK, is said in the target, and the rest is still analyzed.
-- **A Code quality section** in both reports: the ratings, lines of code by language, complexity, duplication and
+- **A Code quality section** in both reports: the ratings (maintainability, reliability, security), lines of code by language, complexity, duplication and
   technical debt, the most complex and most duplicated files, then the quality findings, filtered in the HTML report
   as the security ones are. They have IDs, suppressions, new and fixed like any finding, but **never decide the exit
-  code**: `--fail-on` and `--baseline` leave them out, the baseline doesn't keep them, the severity tiles and "Open
+  code** (SonarQube's security issues do, with the security findings): `--fail-on` and `--baseline` leave them out, the baseline doesn't keep them, the severity tiles and "Open
   findings" count security only. `findings.json` has them in a `quality` list (`open` stays security), the
   measures in the check's `checks` entry; `findings.sarif` in a SonarQube run of its own, rules tagged `quality`.
 - **Coverage, from the tests' own report.** `sonarqube.coverage` (default: each project's `coverage/lcov.info`)

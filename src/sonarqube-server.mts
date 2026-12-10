@@ -569,8 +569,8 @@ export interface SonarIssue {
   message: string;
   /** SonarQube's estimate of the time to fix it: "5min", "1h" */
   effort?: string;
-  /** its maintainability and reliability impacts (the security ones are left out: other checks own security) */
-  impacts: { quality: 'MAINTAINABILITY' | 'RELIABILITY'; severity: string }[];
+  /** its impacts: on maintainability, reliability, security */
+  impacts: { quality: 'MAINTAINABILITY' | 'RELIABILITY' | 'SECURITY'; severity: string }[];
   /** what identifies it across runs: the rule, the file and its code, hashed (code-key.mts); never the code itself */
   key: string;
 }
@@ -589,7 +589,7 @@ export interface SonarMeasures {
   /** technical debt over the time to write the code, % */
   debtRatio?: number;
   /** A (best) to E */
-  ratings: { maintainability?: string; reliability?: string };
+  ratings: { maintainability?: string; reliability?: string; security?: string };
   /** lines of code per SonarQube language key: { ts: 7393, css: 40 } */
   languages: Record<string, number>;
   /** % of the lines and conditions to cover that the tests ran: only from an imported report (else SonarQube says 0) */
@@ -636,6 +636,7 @@ export const METRICS = [
   'sqale_debt_ratio',
   'software_quality_maintainability_rating',
   'software_quality_reliability_rating',
+  'software_quality_security_rating',
   'ncloc_language_distribution',
   'coverage',
   'lines_to_cover',
@@ -670,6 +671,7 @@ export function readMeasures(measures: { metric: string; value?: string }[]): So
     ratings: {
       maintainability: ratingLetter(m.get('software_quality_maintainability_rating')),
       reliability: ratingLetter(m.get('software_quality_reliability_rating')),
+      security: ratingLetter(m.get('software_quality_security_rating')),
     },
     languages,
     coverage: num('coverage'),
@@ -717,7 +719,7 @@ export interface RawRule {
   lang?: string;
 }
 
-const QUALITIES = ['MAINTAINABILITY', 'RELIABILITY'] as const;
+const QUALITIES = ['MAINTAINABILITY', 'RELIABILITY', 'SECURITY'] as const;
 
 /** api/issues/search's issues, read: paths relative to the repository, the code hashed (keyOf, code-key.mts). */
 export function readIssues(

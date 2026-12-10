@@ -1,14 +1,15 @@
 /**
- * Code quality from SonarQube Community Build, in Docker (no local install): the maintainability and reliability
- * issues of the files git sees, and SonarQube's measures of the code.
+ * Code quality from SonarQube Community Build, in Docker (no local install): the issues of the files git sees
+ * (maintainability, reliability and security), and SonarQube's measures of the code.
  *
  *   scanboard tool sonarqube                  # scan, read the results, stop the server if this scan started it
  *   scanboard tool sonarqube --keep-server    # the same, the server left running (as "sonarqube.keepServer": true)
  *   scanboard tool sonarqube --open           # start the server, open this repository's project in the browser
  *   scanboard tool sonarqube --stop           # stop the server
  *
- * The server, shared by every repository on the machine, and the scanner: sonarqube-server.mts. Security issues and
- * hotspots are never read: Semgrep, CodeQL and gitleaks own security, and Community Build has no taint analysis.
+ * The server, shared by every repository on the machine, and the scanner: sonarqube-server.mts. Security issues are
+ * read too: SonarQube finds some that Semgrep and CodeQL don't, and `scanboard` reports them as security findings.
+ * Security hotspots aren't: they're code to review, not issues (Community Build has no taint analysis either).
  * Settings: sonarqube.exclusions (tracked files SonarQube leaves out; git-ignored ones are already out) and
  * sonarqube.keepServer in scanboard.json; areas.tests decides what SonarQube reads as tests.
  *
@@ -316,7 +317,7 @@ async function readResults(
       'api/issues/search',
       {
         components: key,
-        impactSoftwareQualities: 'MAINTAINABILITY,RELIABILITY',
+        impactSoftwareQualities: 'MAINTAINABILITY,RELIABILITY,SECURITY',
         issueStatuses: 'OPEN,CONFIRMED',
         additionalFields: 'rules',
         ps: PAGE,
@@ -641,7 +642,7 @@ async function main(): Promise<number> {
     `\n${results.issues.length} issue(s)${results.notRead ? ` (and ${results.notRead} more SonarQube's API doesn't hand out)` : ''} in ${m.ncloc ?? 0} lines of code${langs ? ` (${langs})` : ''}`,
   );
   console.log(
-    `Maintainability ${m.ratings.maintainability ?? '—'} · reliability ${m.ratings.reliability ?? '—'} · duplication ${m.duplicatedLinesDensity ?? 0}% · cognitive complexity ${m.cognitiveComplexity ?? 0} · technical debt ${m.technicalDebtMinutes ?? 0} min`,
+    `Maintainability ${m.ratings.maintainability ?? '—'} · reliability ${m.ratings.reliability ?? '—'} · security ${m.ratings.security ?? '—'} · duplication ${m.duplicatedLinesDensity ?? 0}% · cognitive complexity ${m.cognitiveComplexity ?? 0} · technical debt ${m.technicalDebtMinutes ?? 0} min`,
   );
   const covered = coverageText(m, results.coverageReports);
   if (covered) console.log(`Coverage: ${covered}`);

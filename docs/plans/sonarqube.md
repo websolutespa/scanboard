@@ -239,6 +239,19 @@ already write doesn't:
 - **No report, no 0%:** the coverage measures are left out of the results, and the Coverage row says "not imported"
   and why (not found, neither LCOV nor Cobertura, none of its files in the repository).
 
+## What phase 8 changed (2026-12-10): SonarQube's security issues reported
+
+Decision 6 left SECURITY-impact issues out, on the idea that Semgrep and CodeQL cover them. On real repositories most
+of them weren't found by CodeQL, so they're read now:
+
+- **Every issue is read** (`impactSoftwareQualities` MAINTAINABILITY, RELIABILITY and SECURITY).
+- **One with a security impact is a security finding** (`security: true`): on the security board, in the severity
+  tiles, in scanboard's SARIF run, counted by `--fail-on` and kept by `--baseline`, its severity from its security
+  impacts. The rest stay quality findings. `isQuality` is decided per finding: a quality check's finding is
+  quality unless it's about security. The baseline keeps a quality check's security IDs only.
+- **The security rating** joins the maintainability and reliability ones.
+- **Hotspots stay out:** code to review, not issues.
+
 ## Decisions
 
 1. **Docker for both, a server shared by all repositories.** One container, `scanboard-sonarqube`, started when a scan
@@ -260,9 +273,9 @@ already write doesn't:
 5. **Credentials never in a file.** On creation scanboard sets a random admin password and keeps it as a label of the
    container (anyone who can read it can already `docker exec` into the container). Each scan creates an analysis
    token, passes it to the scanner by name only (`-e SONAR_TOKEN`, as Semgrep's token), and revokes it at the end.
-6. **Quality only.** scanboard reads issues that have a MAINTAINABILITY or RELIABILITY impact; their severity comes
-   from those impacts only. Issues whose only impact is SECURITY, and security hotspots, are never read: Semgrep,
-   CodeQL and gitleaks own security. The default "Sonar way" profiles stay as they are: no profile for scanboard to
+6. **~~Quality only~~, changed by phase 8.** scanboard read only issues with a MAINTAINABILITY or RELIABILITY
+   impact, leaving security to Semgrep, CodeQL and gitleaks. Since phase 8 the SECURITY ones are read too, as
+   security findings; security hotspots still aren't. The default "Sonar way" profiles stay as they are: no profile for scanboard to
    maintain on the server.
 7. **The check is `sonarqube`** (named by its tool, as `semgrep` and `codeql` are), **opt-in**: not in the default
    `checks`, and `init` doesn't add it. Existing configs stay as they are. `scanboard sonarqube` runs it once without
@@ -359,6 +372,7 @@ side, is the best way to explore the measures).
 | 5. ~~Config and schema, doctor, README, CHANGELOG, skill recipe~~ done 2026-12-09: see "What phase 5 changed"                                        | half a day |
 | 6. ~~Later, if .NET projects need it: C#~~ done 2026-12-09: see "What phase 6 changed"                                                               | 1–2 days   |
 | 7. ~~Coverage from the tests' own report (LCOV, Cobertura)~~ done 2026-12-10: see "What phase 7 changed"                                             | half a day |
+| 8. ~~SonarQube's security issues, as security findings~~ done 2026-12-10: see "What phase 8 changed"                                                 | 2 hours    |
 
 **Phase 6, C#:** the SonarScanner for .NET (`dotnet-sonarscanner`) runs `begin`, then `dotnet build` of each dotnet
 project, then `end`. On the host it needs the .NET SDK (already needed by the dotnet audit) and Java, or it runs in
@@ -374,7 +388,7 @@ measures and the quality findings in both reports, with stable IDs across two ru
 | Idea                                              | Why not                                                                                                                         |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | The SonarQube CLI, or SonarQube Cloud             | The Cloud receives the source code; against a local server the CLI adds nothing to the web API.                                 |
-| SonarQube's security rules and hotspots           | Without taint analysis (paid editions) they're patterns Semgrep and CodeQL cover; on scanboard they were 25 lines of noise.     |
+| SonarQube's security hotspots                     | Code to review, not issues: they'd flood the security board. Its security issues are read since phase 8.                        |
 | Architecture rules (layers, allowed dependencies) | Not in Community Build. A separate, deterministic tool (dependency-cruiser for JS/TS) could do it: its own milestone if needed. |
 | A quality gate deciding the exit code             | Quality debt isn't a reason to block a push the way an open vulnerability is. An opt-in `--fail-on-quality` if anyone asks.     |
 | Branch and pull request analysis                  | Paid editions only, and scanboard compares runs itself.                                                                         |

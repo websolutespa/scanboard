@@ -18,6 +18,7 @@ import {
   fromSemgrep,
   fromSonarqube,
   fmtDebt,
+  isQuality,
   measureRows,
   sides,
   sonarRuleUrl,
@@ -530,12 +531,33 @@ describe('converting each tool', () => {
       details: expect.stringMatching(/ · maintainability low, reliability blocker$/),
     });
     expect(html.fix).toMatch(/^Change the code as the rule explains\. /);
-    // a whole file: no line; no impact left (security only, dropped): a note
+    // a whole file: no line; no impact: a note
     expect(file).toMatchObject({ severity: 'note', area: 'tests', location: 'test/run.test.ts', file: 'test/run.test.ts' });
     expect(file.line).toBeUndefined();
     // the project as a whole; a severity SonarQube adds later: medium
     expect(project).toMatchObject({ severity: 'medium', area: 'config', location: 'the project as a whole', url: undefined });
     expect(project).not.toHaveProperty('file');
+  });
+
+  it('SonarQube: an issue with a security impact is a security finding, its severity from its security impacts', () => {
+    const impacts = [
+      { quality: 'MAINTAINABILITY', severity: 'BLOCKER' },
+      { quality: 'SECURITY', severity: 'MEDIUM' },
+    ] as const;
+    const [vuln] = fromSonarqube({ ...sonarqube, issues: [sonarIssue({ rule: 'typescript:S5332', impacts: [...impacts] })] });
+    expect(vuln).toMatchObject({
+      check: 'sonarqube',
+      severity: 'medium',
+      security: true,
+      details: expect.stringMatching(/ · maintainability blocker, security medium$/),
+    });
+    expect(isQuality(vuln)).toBe(false);
+    const [bug] = fromSonarqube(sonarqube);
+    expect(bug).not.toHaveProperty('security');
+    expect(isQuality(bug)).toBe(true);
+    const s = sides({ open: [vuln, bug], suppressed: [], unused: [], expired: [], invalid: [] });
+    expect(s.security.open).toEqual([vuln]);
+    expect(s.quality.open).toEqual([bug]);
   });
 
   it('SonarQube IDs come from the code key (stable across runs), and a repeated match still gets its own ID', () => {
@@ -768,7 +790,7 @@ describe('code quality', () => {
           duplicatedBlocks: 7,
           technicalDebtMinutes: 1100,
           debtRatio: 0.4,
-          ratings: { maintainability: 'A', reliability: 'D' },
+          ratings: { maintainability: 'A', reliability: 'D', security: 'B' },
           languages: { web: 66, ts: 8116 },
           coverage: 62.5,
           linesToCover: 4000,
@@ -797,6 +819,7 @@ describe('code quality', () => {
     expect(measureRows(q.measures, q.coverageReports)).toEqual([
       { label: 'Maintainability rating', value: 'A', rating: 'A' },
       { label: 'Reliability rating', value: 'D', rating: 'D' },
+      { label: 'Security rating', value: 'B', rating: 'B' },
       { label: 'Lines of code', value: '8,201 (ts 8,116 · web 66)' },
       { label: 'Functions', value: '400' },
       { label: 'Cyclomatic complexity', value: '1,200 (3.0 per function)' },

@@ -36,7 +36,7 @@
       }
     },
     "checks": {
-      "description": "The checks `scanboard` runs when none is named. `trivy` is the alternative to `scout`: list one of them. `sonarqube` (code quality, not security) is never on by default.",
+      "description": "The checks `scanboard` runs when none is named. `trivy` is the alternative to `scout`: list one of them. `sonarqube` (code quality, and the security issues SonarQube finds) is never on by default.",
       "type": "array",
       "items": {
         "enum": ["audit", "eol", "scout", "trivy", "secrets", "semgrep", "codeql", "sonarqube"]
@@ -198,7 +198,7 @@
       }
     },
     "sonarqube": {
-      "description": "The sonarqube check: code quality (maintainability and reliability) from a local SonarQube Community Build, in Docker.",
+      "description": "The sonarqube check: code quality (maintainability and reliability) and security issues from a local SonarQube Community Build, in Docker.",
       "type": "object",
       "additionalProperties": false,
       "properties": {

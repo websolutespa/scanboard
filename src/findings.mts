@@ -37,12 +37,13 @@ export const CHECKS = ALL_CHECKS;
 export type Check = (typeof CHECKS)[number];
 
 /**
- * The checks that judge code quality, not security. Their findings get IDs, suppressions, new and fixed like the
- * others, but stay out of the exit code (`--fail-on`, `--baseline`), the severity tiles and the open findings: the
- * reports give them a "Code quality" section, findings.json a `quality` list, the SARIF file a run of their own.
+ * The checks that judge code quality. Their findings get IDs, suppressions, new and fixed like the others, but stay
+ * out of the exit code (`--fail-on`, `--baseline`), the severity tiles and the open findings: the reports give them a
+ * "Code quality" section, findings.json a `quality` list, the SARIF file a run of their own. A finding of theirs about
+ * security (`security`: a SonarQube issue with a security impact) is a security finding like any other.
  */
 export const QUALITY_CHECKS: readonly Check[] = ['sonarqube'];
-export const isQuality = (f: { check: Check }) => QUALITY_CHECKS.includes(f.check);
+export const isQuality = (f: { check: Check; security?: boolean }) => QUALITY_CHECKS.includes(f.check) && !f.security;
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'note'] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -82,6 +83,8 @@ export interface SecurityFinding {
   rotate?: boolean;
   url?: string;
   details?: string;
+  /** a quality check's finding about security (QUALITY_CHECKS): on the security side, counted for the exit code */
+  security?: boolean;
 }
 
 /** One check's outcome, stored per check so a later run of another check doesn't erase it. */
@@ -109,7 +112,7 @@ export interface CheckResult {
 export type QualityMeasures = Pick<SonarqubeResults, 'measures' | 'mostComplex' | 'mostDuplicated' | 'coverageReports'>;
 
 /** What a finding was, kept to tell later runs what was fixed. */
-export type FindingBrief = Pick<SecurityFinding, 'id' | 'check' | 'severity' | 'area' | 'title' | 'location'>;
+export type FindingBrief = Pick<SecurityFinding, 'id' | 'check' | 'severity' | 'area' | 'title' | 'location' | 'security'>;
 
 /** A check's findings at a run: the previous one, compared with the next (checks/<check>.known.json). */
 export interface KnownFindings {
@@ -279,7 +282,7 @@ export function fromSemgrep(r: SemgrepResults, areas?: Areas): SecurityFinding[]
   });
 }
 
-// ---------- SonarQube (the results.json sonarqube.mts writes): code quality, not security
+// ---------- SonarQube (the results.json sonarqube.mts writes): code quality, and the security issues it finds
 
 /** SonarQube's impact severities (MQR mode), as scanboard's. */
 const SONAR_SEVERITY: Record<string, Severity> = { BLOCKER: 'critical', HIGH: 'high', MEDIUM: 'medium', LOW: 'low', INFO: 'note' };
@@ -316,7 +319,9 @@ export function sonarRuleUrl(rule: string): string | undefined {
 }
 
 /**
- * One finding per maintainability or reliability issue. Severity: the highest of its impacts. ID: from the rule, the
+ * One finding per issue. One with a security impact is a security finding (`security`), its severity the highest of
+ * its security impacts: SonarQube finds some that CodeQL and Semgrep don't. The others are quality findings, their
+ * severity the highest of their impacts. ID: from the rule, the
  * file and the code it points at (code-key.mts), as Semgrep's: stable while that code is, whatever moves around it.
  */
 export function fromSonarqube(r: SonarqubeResults, areas?: Areas): SecurityFinding[] {
@@ -325,8 +330,9 @@ export function fromSonarqube(r: SonarqubeResults, areas?: Areas): SecurityFindi
     // the same code flagged twice in one file by one rule: told apart by their order
     const n = (seen.get(x.key) ?? 0) + 1;
     seen.set(x.key, n);
-    const severity =
-      SEVERITIES.find((s) => x.impacts.some((i) => SONAR_SEVERITY[i.severity] === s)) ?? (x.impacts.length ? 'medium' : 'note');
+    const security = x.impacts.filter((i) => i.quality === 'SECURITY');
+    const judged = security.length ? security : x.impacts;
+    const severity = SEVERITIES.find((s) => judged.some((i) => SONAR_SEVERITY[i.severity] === s)) ?? (judged.length ? 'medium' : 'note');
     const impacts = x.impacts.map((i) => `${i.quality.toLowerCase()} ${i.severity.toLowerCase()}`).join(', ');
     return {
       id: idOf('sonarqube', n > 1 ? `${x.key}\0${n}` : x.key),
@@ -341,6 +347,7 @@ export function fromSonarqube(r: SonarqubeResults, areas?: Areas): SecurityFindi
       fix: `Change the code as the rule explains${x.effort ? ` (SonarQube estimates ${x.effort})` : ''}. An issue you accept is suppressed with a reason in "suppressions" in scanboard.json, not with a NOSONAR comment.`,
       url: sonarRuleUrl(x.rule),
       details: [x.message, impacts].filter(Boolean).join(' · '),
+      ...(security.length ? { security: true } : {}),
     };
   });
 }
@@ -1218,6 +1225,7 @@ export function measureRows(m: SonarMeasures, coverageReports?: CoverageReport[]
   if (m.ratings.maintainability)
     rows.push({ label: 'Maintainability rating', value: m.ratings.maintainability, rating: m.ratings.maintainability });
   if (m.ratings.reliability) rows.push({ label: 'Reliability rating', value: m.ratings.reliability, rating: m.ratings.reliability });
+  if (m.ratings.security) rows.push({ label: 'Security rating', value: m.ratings.security, rating: m.ratings.security });
   if (m.ncloc !== undefined) {
     const languages = Object.entries(m.languages)
       .sort((a, b) => b[1] - a[1])
@@ -1247,7 +1255,7 @@ export function measureRows(m: SonarMeasures, coverageReports?: CoverageReport[]
 
 /** What the quality section says about itself, in both reports. */
 export const QUALITY_NOTE =
-  'Maintainability and reliability, not security: these findings never decide the exit code (--fail-on and --baseline leave them out).';
+  "Maintainability and reliability: these findings never decide the exit code (--fail-on and --baseline leave them out). SonarQube's security issues are with the security findings.";
 export const MEASURES_NOTE = 'Ratings go from A (best) to E; technical debt is in 8-hour days.';
 
 // ---------- new and fixed since each check's previous run (compared in changes.mts)

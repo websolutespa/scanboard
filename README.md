@@ -21,7 +21,7 @@ suppressions or escalations.
 | `secrets`   | gitleaks                                                                                   | git history, working tree, image                                           | secrets outside `.env*`: committed, in build output or logs, baked into the image                                              |
 | `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles                                                   | insecure patterns and configuration, from the registry rulesets                                                                |
 | `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it) | vulnerable data flows: injection, unsafe file or network use, …                                                                |
-| `sonarqube` | SonarQube Community Build (in Docker), opt-in                                              | the sources; C# and VB.NET by building the dotnet projects                 | code quality, not security: reliability bugs, maintainability issues, complexity, duplication, technical debt                  |
+| `sonarqube` | SonarQube Community Build (in Docker), opt-in                                              | the sources; C# and VB.NET by building the dotnet projects                 | code quality and security issues: reliability bugs, maintainability issues, vulnerabilities, complexity, duplication, debt     |
 
 It's a developer tool, run when you choose (before a push, after a dependency update), not a CI gate. A full run
 takes as long as the slowest check: Semgrep or CodeQL, a few minutes. It finds known kinds of problems: a clean board
@@ -186,9 +186,10 @@ of `checks` leaves the report; its last result is kept). They have:
   filter in the HTML), the checks table says "2 new · 3 fixed since …", and what's gone is listed under "Fixed since
   the previous run". `findings.json` has `"new": true` and a `fixed` list. A run where a project couldn't be audited
   says what's new but calls nothing fixed (that project's findings are missing, not fixed).
-- **Code quality,** once `sonarqube` has run: its measures (maintainability and reliability ratings, lines of code by
+- **Code quality,** once `sonarqube` has run: its measures (maintainability, reliability and security ratings, lines of code by
   language, complexity, duplication, technical debt, test coverage from the tests' own report), the ten most complex and most duplicated files, then its open
   findings, laid out and filtered as the security ones. The severity tiles and "Open findings" count security only.
+  SonarQube's security issues are security findings: they're on the security board and count for the exit code.
 - **Each check's own output:** `<dataDir>/security/logs/<check>.log`; the tools' reports are linked from the table
   (CodeQL writes Markdown and HTML reports with data flows; Semgrep a SARIF file).
 

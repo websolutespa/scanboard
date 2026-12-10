@@ -245,7 +245,7 @@ function board(
   const checksPresent = CHECKS.filter((c) => all.some((f) => f.check === c));
   const areasPresent = [...new Set(all.map((f) => f.area))];
   // the "since the previous run" filter, once a check of this side has something to compare with
-  const compared = Object.values(results).some((r) => r.changes && isQuality(r) === (name === 'quality'));
+  const compared = Object.values(results).some((r) => r.changes && (name === 'security' || isQuality(r)));
   return html`<div class="board" data-board="${name}">
     <div class="tabs" role="tablist">
       <button type="button" role="tab" data-tab="open" aria-selected="true">Open <span class="count">${side.open.length}</span></button>

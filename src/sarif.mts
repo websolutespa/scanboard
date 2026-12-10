@@ -85,7 +85,7 @@ export function toSarif(s: SuppressionCheck, version: string, tools: Partial<Rec
     ),
   ];
   for (const c of QUALITY_CHECKS) {
-    const mine = all.filter((e) => e.f.check === c);
+    const mine = all.filter((e) => e.f.check === c && isQuality(e.f));
     const label = CHECK_LABEL[c];
     const tool = tools[c];
     if (mine.length)

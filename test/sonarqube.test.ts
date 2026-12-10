@@ -141,7 +141,7 @@ function stubFetch(s: FakeSonar) {
       case 'api/components/show':
         return s.projectExists ? json({ component: { key: params.get('component') } }) : json({ errors: [{ msg: 'not found' }] }, 404);
       case 'api/issues/search': {
-        expect(params.get('impactSoftwareQualities')).toBe('MAINTAINABILITY,RELIABILITY');
+        expect(params.get('impactSoftwareQualities')).toBe('MAINTAINABILITY,RELIABILITY,SECURITY');
         expect(params.get('issueStatuses')).toBe('OPEN,CONFIRMED');
         const ps = Number(params.get('ps'));
         const p = Number(params.get('p'));
@@ -460,7 +460,9 @@ describe('scanboard tool sonarqube: a scan', () => {
     });
 
     expect(r.out).toMatch(/4 issue\(s\) in 8201 lines of code \(ts 8116, web 66, docker 19\)/);
-    expect(r.out).toMatch(/Maintainability A · reliability D · duplication 0% · cognitive complexity 3035 · technical debt 2 min/);
+    expect(r.out).toMatch(
+      /Maintainability A · reliability D · security — · duplication 0% · cognitive complexity 3035 · technical debt 2 min/,
+    );
     expect(r.out).toMatch(/\[HIGH reliability\] typescript:S2871\n {4}src\/config\.mts:401 {2}Provide a compare function/);
     expect(r.out).toMatch(/created the server \(SonarQube 26\.12\.0\.136340\)/);
     expect(r.out).toMatch(
@@ -1204,7 +1206,7 @@ describe('sonarqube-server: the pure parts', () => {
     expect(ratingLetter(undefined)).toBeUndefined();
   });
 
-  it('readIssues: security impacts dropped, an issue on the project has no file, a line without a range', () => {
+  it('readIssues: every impact kept (an unknown one aside), an issue on the project has no file, a line without a range', () => {
     const repo = tempRepo({ 'a.py': 'x = 1\n  y = 2  \n' });
     const keyOf = codeKeys(repo);
     const read = readIssues(
@@ -1217,6 +1219,7 @@ describe('sonarqube-server: the pure parts', () => {
           impacts: [
             { softwareQuality: 'SECURITY', severity: 'HIGH' },
             { softwareQuality: 'MAINTAINABILITY', severity: 'LOW' },
+            { softwareQuality: 'PORTABILITY', severity: 'LOW' },
           ],
         },
         { rule: 'python:S2', component: 'k', message: 'project-wide' },
@@ -1234,7 +1237,10 @@ describe('sonarqube-server: the pure parts', () => {
       endLine: 2,
       message: 'm',
       effort: undefined,
-      impacts: [{ quality: 'MAINTAINABILITY', severity: 'LOW' }],
+      impacts: [
+        { quality: 'SECURITY', severity: 'HIGH' },
+        { quality: 'MAINTAINABILITY', severity: 'LOW' },
+      ],
       key: keyOf('python:S1', 'a.py', 2, 2),
     });
     // the code, not the line number: the same issue moved down a line has the same key
