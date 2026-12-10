@@ -17,6 +17,8 @@ interface Language {
   pack: string;
   /** the security-extended suite in that pack */
   suite: string;
+  /** its code-quality suite (codeql.quality): maintainability and reliability, no query in common with the other */
+  qualitySuite: string;
   /** the files whose change means a rebuild; undefined: every file git sees */
   sources?: RegExp;
 }
@@ -28,6 +30,7 @@ export const CODEQL_LANGUAGES: Record<CodeqlLanguage, Language> = {
     createArgs: [],
     pack: 'codeql/javascript-queries',
     suite: 'codeql/javascript-queries:codeql-suites/javascript-security-extended.qls',
+    qualitySuite: 'codeql/javascript-queries:codeql-suites/javascript-code-quality.qls',
     // it extracts HTML, JSON, YAML and more besides scripts: any file may matter, as in 0.2.0
   },
   python: {
@@ -36,6 +39,7 @@ export const CODEQL_LANGUAGES: Record<CodeqlLanguage, Language> = {
     createArgs: [],
     pack: 'codeql/python-queries',
     suite: 'codeql/python-queries:codeql-suites/python-security-extended.qls',
+    qualitySuite: 'codeql/python-queries:codeql-suites/python-code-quality.qls',
     sources: /\.pyi?$|(^|\/)(pyproject\.toml|setup\.(py|cfg)|requirements[^/]*\.txt)$/,
   },
   csharp: {
@@ -45,6 +49,7 @@ export const CODEQL_LANGUAGES: Record<CodeqlLanguage, Language> = {
     createArgs: ['--build-mode=none'],
     pack: 'codeql/csharp-queries',
     suite: 'codeql/csharp-queries:codeql-suites/csharp-security-extended.qls',
+    qualitySuite: 'codeql/csharp-queries:codeql-suites/csharp-code-quality.qls',
     sources: /\.(cs|cshtml|razor)$|\.(cs|fs|vb)proj$|\.slnx?$|(^|\/)(Directory\.[\w.]+|global\.json|nuget\.config)$/i,
   },
 };

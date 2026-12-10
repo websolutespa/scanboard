@@ -298,6 +298,16 @@ describe('converting each tool', () => {
     expect(f.details).toContain('CWE-20');
   });
 
+  it("CodeQL: a code-quality rule's finding is a quality finding, with a refactor's advice; a security one isn't", () => {
+    const [unused] = fromCodeql([codeqlFinding({ ruleId: 'js/unused-local-variable', quality: true, score: undefined })]);
+    expect(unused.quality).toBe(true);
+    expect(isQuality(unused)).toBe(true);
+    expect(unused.fix).toMatch(/^Change the code as the rule's help explains\. /);
+    const [anchor] = fromCodeql([codeqlFinding()]);
+    expect(anchor).not.toHaveProperty('quality');
+    expect(isQuality(anchor)).toBe(false);
+  });
+
   it('CodeQL IDs survive the code moving (same line content), and change for another rule or file', () => {
     const id = (o: Partial<CodeqlFinding>) => fromCodeql([codeqlFinding(o)])[0].id;
     const base = id({});
@@ -521,6 +531,7 @@ describe('converting each tool', () => {
       url: 'https://rules.sonarsource.com/typescript/RSPEC-2871/',
       details:
         'Provide a compare function that depends on "String.localeCompare", to reliably sort elements alphabetically. · reliability high',
+      quality: true,
     });
     // two impacts: the higher one; no rule name: the message's first sentence
     expect(html).toMatchObject({
@@ -548,12 +559,12 @@ describe('converting each tool', () => {
     expect(vuln).toMatchObject({
       check: 'sonarqube',
       severity: 'medium',
-      security: true,
       details: expect.stringMatching(/ · maintainability blocker, security medium$/),
     });
     expect(isQuality(vuln)).toBe(false);
     const [bug] = fromSonarqube(sonarqube);
-    expect(bug).not.toHaveProperty('security');
+    expect(vuln).not.toHaveProperty('quality');
+    expect(bug.quality).toBe(true);
     expect(isQuality(bug)).toBe(true);
     const s = sides({ open: [vuln, bug], suppressed: [], unused: [], expired: [], invalid: [] });
     expect(s.security.open).toEqual([vuln]);

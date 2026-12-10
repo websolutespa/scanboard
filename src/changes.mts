@@ -10,8 +10,7 @@
  *   exit code counts only open findings missing from it. It moves only when someone accepts the current findings, so a
  *   pre-push hook can't be passed by running again (which "new since the previous run" would allow).
  *
- * Quality findings (QUALITY_CHECKS) never count for the exit code, so the baseline doesn't keep them either; a quality
- * check's security findings count, and are kept.
+ * Quality findings (isQuality) never count for the exit code, so the baseline doesn't keep them either.
  */
 import {
   isQuality,
@@ -32,7 +31,7 @@ const brief = (f: SecurityFinding): FindingBrief => ({
   area: f.area,
   title: f.title,
   location: f.location,
-  ...(f.security ? { security: true } : {}),
+  ...(f.quality ? { quality: true } : {}),
 });
 
 /** A check that ran to the end: clean or with findings (a partial result included: it carries a reason). */

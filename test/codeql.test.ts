@@ -239,6 +239,7 @@ describe('scanboard tool codeql: a scan', () => {
         'analyze',
         db,
         `${PACKS[lang]}:codeql-suites/${lang}-security-extended.qls`,
+        `${PACKS[lang]}:codeql-suites/${lang}-code-quality.qls`,
         '--format=sarif-latest',
         `--output=${join(data, lang, 'results.sarif')}`,
         '--sarif-add-snippets',
@@ -319,6 +320,16 @@ describe('scanboard tool codeql: a scan', () => {
         .filter((c) => c.args[1] === 'create')
         .map((c) => c.args[3]),
     ).toEqual(['--language=javascript-typescript']);
+  });
+
+  it('"codeql.quality": false: the security-extended suite alone', async () => {
+    const { run, codeqlCalls } = setup({ 'package.json': '{}', 'scanboard.json': config({ codeql: { quality: false } }) });
+    fakeTools(fakeCodeql({ installed: ['javascript'] }));
+    const r = await run();
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('JavaScript/TypeScript: security-extended queries');
+    const analyze = codeqlCalls().find((c) => c.args[1] === 'analyze')!.args;
+    expect(analyze.filter((a) => a.endsWith('.qls'))).toEqual(['codeql/javascript-queries:codeql-suites/javascript-security-extended.qls']);
   });
 
   it('--language: only the languages asked for, in their usual order', async () => {

@@ -40,6 +40,13 @@
   rule" checkbox, on by default and kept in the URL, shows the flat list. A finding alone with its rule stays as it
   was; the Markdown report and findings.json are unchanged.
 
+- **CodeQL's code quality.** Each language also runs its `code-quality` suite (maintainability and reliability
+  queries, none in common with `security-extended`): its findings are quality findings, in the Code quality section
+  and a SARIF run of CodeQL's own, never counted for the exit code. On by default, since `sonarqube` is opt-in;
+  `"codeql": { "quality": false }` turns it off. A finding's side is now its own (`quality` in findings.json),
+  not its check's: results saved before this show SonarQube's quality findings as security ones until `sonarqube`
+  runs again.
+
 ### Changed
 
 - **CodeQL reads the files git sees.** What git ignores (build output, `coverage/`, logs) is added to CodeQL's

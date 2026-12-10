@@ -1,6 +1,6 @@
 ---
 name: scanboard-fix
-description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET or PHP (Composer) - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / Docker Scout or Trivy alerts, or SonarQube code quality findings (only when asked for: `quality` or `sonarqube`), or runs /scanboard-fix (optionally with finding IDs, a check name, or a severity).
+description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET or PHP (Composer) - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / Docker Scout or Trivy alerts, or code quality findings from SonarQube or CodeQL (only when asked for: `quality` or `sonarqube`), or runs /scanboard-fix (optionally with finding IDs, a check name, or a severity).
 ---
 
 # scanboard-fix
@@ -33,7 +33,8 @@ security`; in an npm project, one with `package-lock.json`, `npx scanboard`, sin
 - finding IDs (`codeql-382e05d9 scout-69d2405a`): only those
 - a check (`codeql`, `semgrep`, `secrets`, `audit`, `eol`, `scout`, `trivy`) or a minimum severity (`high`): that subset
 - `new`: only the open findings marked `"new": true` (new since their check's previous run)
-- `quality` or `sonarqube`: the open code quality findings (`quality` in findings.json), alone or with a severity
+- `quality`: the open code quality findings (`quality` in findings.json: SonarQube's, and CodeQL's code-quality
+  rules); `sonarqube` or `codeql quality` narrows them to one check. Alone or with a severity
   or `new`. Never selected otherwise: they don't decide the exit code, and fixing them is refactoring the user asks
   for on purpose.
 
@@ -133,7 +134,7 @@ unless a decision needs their input (escalations, rule 5).
    - codeql: re-run it too (`scanboard codeql`, a minute or more per language) unless several CodeQL fixes are in progress:
      then commit each after verify, and let one scan confirm the batch in step 5.
    - sonarqube: the same as codeql (`scanboard sonarqube`, a minute or two), and the commit's subject starts
-     `quality:` instead of `security:`.
+     `quality:` instead of `security:`, as for any quality finding (CodeQL's code-quality rules too).
 
    ```
    security: <what was wrong, in words>
@@ -205,7 +206,7 @@ picked up by the next build`).
 
 - **Secrets in files.** Remove the cause (the build step or script that writes the copy), then delete the existing
   copy by path. Never edit git history; a committed secret is an escalation (rotate).
-- **Code quality (sonarqube).** A refactor: the behaviour must stay what it was unless the rule points at a real bug,
+- **Code quality (sonarqube, CodeQL's code-quality rules).** A refactor: the behaviour must stay what it was unless the rule points at a real bug,
   and a test pins it either way (rule 2 of step 3). Read the rule's page first; its compliant example is the usual
   fix. Some rules need care:
   - `sort()` without a compare function (S2871): a compare function that keeps the order the code relied on.

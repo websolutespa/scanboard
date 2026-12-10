@@ -40,6 +40,8 @@ export interface Finding {
   /** GitHub's security-severity score (0–10), when the rule has one */
   score?: number;
   precision?: string;
+  /** a code-quality rule's (tagged quality, not security): maintainability or reliability */
+  quality?: boolean;
   cwes: string[];
   message: MessagePart[];
   loc?: Loc;
@@ -101,6 +103,9 @@ function toLoc(p?: SarifPhysical): Loc | undefined {
   if (!file) return undefined;
   return { file, line: p.region?.startLine, column: p.region?.startColumn, endLine: p.region?.endLine };
 }
+
+/** A code-quality suite's rule: tagged quality (with maintainability or reliability), and not security. */
+export const isQualityRule = (tags: string[] = []) => tags.includes('quality') && !tags.includes('security');
 
 /** GitHub's buckets for security-severity; rules without a score fall back to their SARIF level. */
 function severityOf(score: number | undefined, level: string | undefined): Severity {
@@ -219,6 +224,7 @@ export function loadFindings(sarifPath: string, root: string): { findings: Findi
         severity: severityOf(score, r.level ?? rule?.defaultConfiguration?.level ?? props['problem.severity']),
         score,
         precision: props.precision,
+        ...(isQualityRule(props.tags) ? { quality: true } : {}),
         cwes: (props.tags ?? [])
           .map((t) => /^external\/cwe\/cwe-(\d+)$/i.exec(t)?.[1])
           .filter((x): x is string => !!x)

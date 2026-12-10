@@ -63,7 +63,7 @@ import { collectPins, evaluatePins, loadCatalogue } from './eol.mjs';
 import {
   applySuppressions,
   isQuality,
-  QUALITY_CHECKS,
+  isQualityCheck,
   sides,
   byPriority,
   CHECKS,
@@ -1220,7 +1220,7 @@ function writeReport(): Report {
           return { ...rest, ranAt: new Date(r.ranAt).toISOString(), ms: Math.round(r.ms), findings: findings.length, runningSince };
         }),
         open: security.open.map((f) => (fresh.has(f.id) ? { ...f, new: true } : f)),
-        // code quality (QUALITY_CHECKS): never counted for the exit code; the measures are in its checks[] entry
+        // code quality (isQuality): never counted for the exit code; a quality check's measures are in its checks[] entry
         quality: quality.open.map((f) => (fresh.has(f.id) ? { ...f, new: true } : f)),
         suppressed: s.suppressed.map(({ finding, suppression }) => ({ ...finding, suppression })),
         fixed: Object.values(results).flatMap((r) =>
@@ -1239,7 +1239,7 @@ function writeReport(): Report {
       2,
     ),
   );
-  const tools = Object.fromEntries(QUALITY_CHECKS.map((c) => [c, results[c]?.tool]));
+  const tools = Object.fromEntries(CHECKS.map((c) => [c, results[c]?.tool]));
   writeFileSync(sarifPath, JSON.stringify(toSarif(s, version, tools), null, 2));
   return { reportPath, htmlPath, jsonPath, sarifPath, s, results, shown };
 }
@@ -1395,7 +1395,7 @@ console.log(`\nOpen findings: ${counts(security, false)}`);
 for (const f of security.open.slice(0, 15))
   console.log(`  ${f.id}  ${f.severity.padEnd(8)} ${f.area.padEnd(15)} ${f.title} · ${f.location}${fresh.has(f.id) ? '  (new)' : ''}`);
 if (security.open.length > 15) console.log(`  … and ${security.open.length - 15} more in the report`);
-if (quality.open.length || quality.suppressed.length || report.shown.some((c) => isQuality({ check: c }) && report.results[c]))
+if (quality.open.length || quality.suppressed.length || report.shown.some((c) => isQualityCheck(c) && report.results[c]))
   console.log(`\nCode quality findings: ${counts(quality, true)} (in the report's Code quality section; not counted for the exit code)`);
 if (security.open.some((f) => f.rotate))
   console.log('\n🔑 Secrets to rotate: see the report. Removing a committed or shipped key does not undo the exposure.');

@@ -1,6 +1,7 @@
 /**
- * Local CodeQL scan (security-extended queries) of each language the repository's projects call for
- * (codeql-languages.mts): JavaScript/TypeScript for node projects.
+ * Local CodeQL scan of each language the repository's projects call for (codeql-languages.mts): JavaScript/TypeScript
+ * for node projects. Its security-extended queries, and with codeql.quality (on by default) its code-quality ones too:
+ * their findings are maintainability and reliability, which `scanboard` reports as quality findings.
  *
  *   scanboard tool codeql                      # build each database (only if its sources changed), analyze, list the findings
  *   scanboard tool codeql --language python    # only that language (repeat for several): javascript, python, csharp
@@ -135,6 +136,9 @@ const dirOf = (l: CodeqlLanguage) => {
 
 /** how often to look for a newer query pack: new ones come out every couple of weeks */
 const PACK_CHECK_DAYS = project.config.codeql.packCheckDays;
+/** codeql.quality: the code-quality suite too */
+const quality = project.config.codeql.quality;
+const suitesOf = (lang: (typeof CODEQL_LANGUAGES)[CodeqlLanguage]) => (quality ? [lang.suite, lang.qualitySuite] : [lang.suite]);
 interface PackState {
   version?: string;
   /** when a download of the latest pack last succeeded (ms) */
@@ -387,12 +391,13 @@ if (reportOnly) {
       return `rebuilt (${why})`;
     });
 
-    step(`${lang.label}: security-extended queries`, () => {
+    step(`${lang.label}: ${quality ? 'security-extended and code-quality' : 'security-extended'} queries`, () => {
       codeql(cli, [
         'database',
         'analyze',
         paths.db,
-        lang.suite, // never --download: the "query pack" step made sure it's installed, without a registry check every run
+        // never --download: the "query pack" step made sure it's installed, without a registry check every run
+        ...suitesOf(lang),
         '--format=sarif-latest',
         `--output=${paths.sarif}`,
         '--sarif-add-snippets', // the code around each location, for the reports
@@ -420,7 +425,7 @@ const findings = results.flatMap((r) => r.findings);
 meta.unshift(['Scan finished', new Date(Math.max(...results.map((r) => r.info.scanTime))).toLocaleString('en-GB')]);
 for (const r of results) {
   const lang = CODEQL_LANGUAGES[r.language];
-  meta.push([`${lang.label} query suite`, lang.suite]);
+  meta.push([`${lang.label} query suite`, suitesOf(lang).join(', ')]);
   meta.push([`${lang.label} rules run`, String(r.info.rulesRun)]);
   if (r.info.filesExtracted !== undefined) meta.push([`${lang.label} files scanned`, String(r.info.filesExtracted)]);
   meta.push([`${lang.label} SARIF`, dirOf(r.language).sarif]);

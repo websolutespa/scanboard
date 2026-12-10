@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  isQualityRule,
   REPORT_FORMATS,
   insideRoot,
   loadFindings,
@@ -406,5 +407,15 @@ describe('writeReports', () => {
     const html = readFileSync(written.get('html')!, 'utf8');
     expect(html).toContain('<p class="clean">No findings ✅</p>');
     expect(html).not.toContain('<h2>Findings</h2>');
+  });
+});
+
+describe("isQualityRule: a code-quality suite's rule, by its tags", () => {
+  it('tagged quality and not security; no tags: not', () => {
+    expect(isQualityRule(['quality', 'maintainability', 'useless-code'])).toBe(true);
+    expect(isQualityRule(['quality', 'reliability', 'correctness', 'external/cwe/cwe-570'])).toBe(true);
+    expect(isQualityRule(['security', 'external/cwe/cwe-079'])).toBe(false);
+    expect(isQualityRule(['quality', 'security'])).toBe(false);
+    expect(isQualityRule()).toBe(false);
   });
 });

@@ -98,8 +98,8 @@ describe('the baseline and the exit code', () => {
   });
 
   it("quality findings never count, whatever --fail-on, and the baseline keeps none; a quality check's security ones do", () => {
-    const quality = finding('sonarqube-1', { check: 'sonarqube', severity: 'critical', area: 'app' });
-    const security = finding('sonarqube-2', { check: 'sonarqube', severity: 'high', area: 'app', security: true });
+    const quality = finding('sonarqube-1', { check: 'sonarqube', severity: 'critical', area: 'app', quality: true });
+    const security = finding('sonarqube-2', { check: 'sonarqube', severity: 'high', area: 'app' });
     expect(countedForExit([quality], { failOn: 'note' })).toEqual([]);
     expect(countedForExit([quality, security, ...open], { failOn: 'critical' }).map((f) => f.id)).toEqual(['a']);
     expect(countedForExit([quality, security], { failOn: 'high' }).map((f) => f.id)).toEqual(['sonarqube-2']);
@@ -231,9 +231,12 @@ describe('SARIF: quality findings in a run of their own', () => {
     area: 'app',
     file: 'src/a.ts',
     line: 3,
+    quality: true,
   });
-  const smell = finding('sonarqube-2', { check: 'sonarqube', rule: 'typescript:S1854', severity: 'low', area: 'app' });
-  const vuln = finding('sonarqube-3', { check: 'sonarqube', rule: 'typescript:S5332', severity: 'medium', area: 'app', security: true });
+  const smell = finding('sonarqube-2', { check: 'sonarqube', rule: 'typescript:S1854', severity: 'low', area: 'app', quality: true });
+  const vuln = finding('sonarqube-3', { check: 'sonarqube', rule: 'typescript:S5332', severity: 'medium', area: 'app' });
+  // CodeQL's code-quality rules: a run of CodeQL's own
+  const unused = finding('codeql-4', { check: 'codeql', rule: 'js/unused-local-variable', severity: 'note', area: 'app', quality: true });
   const s: SuppressionCheck = {
     open: [bug, sec, vuln],
     suppressed: [{ finding: smell, suppression: { id: 'sonarqube-2', reason: 'Kept for readability of the parser.' } }],
@@ -256,6 +259,18 @@ describe('SARIF: quality findings in a run of their own', () => {
       [0, 'sonarqube-1', false],
       [1, 'sonarqube-2', true],
     ]);
+  });
+
+  it("CodeQL's quality findings: a run of CodeQL's own, before SonarQube's (the checks' order)", () => {
+    const log = toSarif({ ...s, open: [...s.open, unused] }, '0.9.0', { codeql: 'CodeQL 2.23.0', sonarqube: 'SonarQube 26.12.0.136340' });
+    expect(log.runs.map((r) => [r.tool.driver.name, r.tool.driver.version])).toEqual([
+      ['scanboard', '0.9.0'],
+      ['CodeQL', '2.23.0'],
+      ['SonarQube', '26.12.0.136340'],
+    ]);
+    expect(log.runs[1].tool.driver).toMatchObject({ informationUri: 'https://codeql.github.com/' });
+    expect(log.runs[1].tool.driver.rules[0].properties).toEqual({ 'problem.severity': 'recommendation', tags: ['quality', 'codeql'] });
+    expect(log.runs[0].results.map((r) => r.ruleId)).not.toContain('js/unused-local-variable');
   });
 
   it('no quality findings: no quality run; an unknown tool string: no version', () => {

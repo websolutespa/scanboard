@@ -194,6 +194,11 @@
           "type": "integer",
           "minimum": 1,
           "default": 14
+        },
+        "quality": {
+          "description": "Also run each language's code-quality suite (maintainability and reliability queries, none in common with security-extended): its findings are quality findings, which never decide the exit code.",
+          "type": "boolean",
+          "default": true
         }
       }
     },

@@ -51,7 +51,7 @@ describe('scanboard.json', () => {
       envFiles: ['.env', '.env.docker'],
       gitleaks: { allowlists: [{ description: 'downloaded datasets', paths: ['^\\.data[\\\\/]datasets[\\\\/]'] }] },
       semgrep: { configs: ['p/javascript'] },
-      codeql: { pathsIgnore: ['node_modules'], packCheckDays: 7 },
+      codeql: { pathsIgnore: ['node_modules'], packCheckDays: 7, quality: false },
       sonarqube: { exclusions: [' test\\fixtures/** ', 'vendor/**'], keepServer: true, coverage: ['web\\coverage\\lcov.info'] },
     });
     expect(c.dataDir).toBe('.data');
@@ -65,7 +65,8 @@ describe('scanboard.json', () => {
     expect(c.areas).toEqual({ app: ['src/'], scripts: DEFAULTS.areas.scripts, tests: ['spec/'] });
     expect(c.gitleaks.allowlists).toHaveLength(1);
     expect(c.semgrep.configs).toEqual(['p/javascript']);
-    expect(c.codeql).toEqual({ pathsIgnore: ['node_modules'], packCheckDays: 7 });
+    expect(c.codeql).toEqual({ pathsIgnore: ['node_modules'], packCheckDays: 7, quality: false });
+    expect(parseConfig({}).codeql.quality).toBe(true);
     expect(c.sonarqube).toEqual({ exclusions: ['test/fixtures/**', 'vendor/**'], keepServer: true, coverage: ['web/coverage/lcov.info'] });
     expect(parseConfig({}).sonarqube).toEqual({ exclusions: [], keepServer: false, coverage: ['coverage/lcov.info'] });
   });
@@ -78,12 +79,12 @@ describe('scanboard.json', () => {
         checks: ['audit', 'grype'],
         image: { tag: 'x' },
         semgrep: { configs: ['--config=/etc/passwd'] },
-        codeql: { packCheckDays: 0 },
+        codeql: { packCheckDays: 0, quality: 'yes' },
         sonarqube: { exclusions: ['a/**,b/**'], keepServer: 'yes', server: 'x', coverage: ['../lcov.info'] },
         gitleaks: { allowlists: [{ description: 'bad', paths: ['('] }] },
       }),
     ).toThrow(
-      /unknown setting "dataDirr".*"dataDir" must be a folder inside the project.*"checks" must list.*unknown setting "image.tag".*not a regular expression: \(.*"semgrep.configs" must list registry rulesets.*"codeql.packCheckDays".*unknown setting "sonarqube.server".*"sonarqube.exclusions" must be a list of globs \(no commas\).*"sonarqube.keepServer" must be true or false.*"sonarqube.coverage" must be a list of paths in the project/,
+      /unknown setting "dataDirr".*"dataDir" must be a folder inside the project.*"checks" must list.*unknown setting "image.tag".*not a regular expression: \(.*"semgrep.configs" must list registry rulesets.*"codeql.packCheckDays".*"codeql.quality" must be true or false.*unknown setting "sonarqube.server".*"sonarqube.exclusions" must be a list of globs \(no commas\).*"sonarqube.keepServer" must be true or false.*"sonarqube.coverage" must be a list of paths in the project/,
     );
     expect(() => parseConfig([])).toThrow(/must be a JSON object/);
     expect(() => parseConfig({ sonarqube: [] })).toThrow(/^scanboard\.json: "sonarqube" must be an object$/);

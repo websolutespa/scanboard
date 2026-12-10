@@ -22,6 +22,7 @@ import {
   fixedSince,
   fmtMs,
   isQuality,
+  isQualityCheck,
   MEASURES_NOTE,
   measureRows,
   newIds,
@@ -310,7 +311,9 @@ function board(
   const checksPresent = CHECKS.filter((c) => all.some((f) => f.check === c));
   const areasPresent = [...new Set(all.map((f) => f.area))];
   // the "since the previous run" filter, once a check of this side has something to compare with
-  const compared = Object.values(results).some((r) => r.changes && (name === 'security' || isQuality(r)));
+  const compared = Object.values(results).some(
+    (r) => r.changes && (name === 'security' || r.findings.some(isQuality) || isQualityCheck(r.check)),
+  );
   const open = grouped(
     side.open.map((f) => ({ f, card: finding(f, ctx, fresh.has(f.id)) })),
     'open',
@@ -396,7 +399,7 @@ function filesTable(column: string, list: SonarFileMeasure[], ctx: HtmlReportCon
 
 /** The measures of each quality check that has them, then the quality board; nothing until a quality check has run. */
 function qualitySection(results: Partial<Record<(typeof CHECKS)[number], CheckResult>>, side: Side, ctx: HtmlReportContext): Raw | '' {
-  const measured = (ctx.checks ?? CHECKS).filter((c) => isQuality({ check: c }) && results[c]?.quality);
+  const measured = (ctx.checks ?? CHECKS).filter((c) => isQualityCheck(c) && results[c]?.quality);
   if (!measured.length && !side.open.length && !side.suppressed.length) return '';
   return html`<section>
     <h2>Code quality</h2>

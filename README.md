@@ -20,7 +20,7 @@ suppressions or escalations.
 | `trivy`     | Trivy (in Docker)                                                                          | the built image                                                            | the same as `scout`, free and without a Docker account: the alternative a project chooses in `checks`                          |
 | `secrets`   | gitleaks                                                                                   | git history, working tree, image                                           | secrets outside `.env*`: committed, in build output or logs, baked into the image                                              |
 | `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles                                                   | insecure patterns and configuration, from the registry rulesets                                                                |
-| `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it) | vulnerable data flows: injection, unsafe file or network use, …                                                                |
+| `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it) | vulnerable data flows: injection, unsafe file or network use, …; code quality (dead code, likely bugs) as quality findings     |
 | `sonarqube` | SonarQube Community Build (in Docker), opt-in                                              | the sources; C# and VB.NET by building the dotnet projects                 | code quality and security issues: reliability bugs, maintainability issues, vulnerabilities, complexity, duplication, debt     |
 
 It's a developer tool, run when you choose (before a push, after a dependency update), not a CI gate. A full run
@@ -187,9 +187,9 @@ of `checks` leaves the report; its last result is kept). They have:
   filter in the HTML), the checks table says "2 new · 3 fixed since …", and what's gone is listed under "Fixed since
   the previous run". `findings.json` has `"new": true` and a `fixed` list. A run where a project couldn't be audited
   says what's new but calls nothing fixed (that project's findings are missing, not fixed).
-- **Code quality,** once `sonarqube` has run: its measures (maintainability, reliability and security ratings, lines of code by
-  language, complexity, duplication, technical debt, test coverage from the tests' own report), the ten most complex and most duplicated files, then its open
-  findings, laid out and filtered as the security ones. The severity tiles and "Open findings" count security only.
+- **Code quality:** CodeQL's code-quality findings (`codeql.quality`) and, once `sonarqube` has run, its measures (maintainability, reliability and security ratings, lines of code by
+  language, complexity, duplication, technical debt, test coverage from the tests' own report), the ten most complex and most duplicated files, then the open
+  quality findings, laid out and filtered as the security ones. The severity tiles and "Open findings" count security only.
   SonarQube's security issues are security findings: they're on the security board and count for the exit code.
 - **Each check's own output:** `<dataDir>/security/logs/<check>.log`; the tools' reports are linked from the table
   (CodeQL writes Markdown and HTML reports with data flows; Semgrep a SARIF file).
@@ -249,6 +249,7 @@ marked † follow the projects: below, those of a node project at the root.
 | `semgrep.configs` †    | `p/default`, `p/security-audit`, `p/owasp-top-ten`, `p/dockerfile`         | Semgrep registry rulesets                                                                                                                              |
 | `codeql.pathsIgnore` † | `node_modules`, `.next`                                                    | folders CodeQL skips (the data folder always is)                                                                                                       |
 | `codeql.packCheckDays` | `14`                                                                       | how often a scan downloads the latest query packs                                                                                                      |
+| `codeql.quality`       | `true`                                                                     | also run each language's code-quality suite; its findings are quality findings, never counted for the exit code                                        |
 | `sonarqube.exclusions` | `[]`                                                                       | globs of tracked files SonarQube doesn't judge (vendored or generated code); git-ignored files and `node_modules` always are                           |
 | `sonarqube.keepServer` | `false`                                                                    | leave SonarQube's server running after a scan (faster next scans, about 2 GiB held)                                                                    |
 | `sonarqube.coverage` † | `coverage/lcov.info`                                                       | Coverage reports the tests wrote (LCOV or Cobertura XML), imported as SonarQube's coverage of any language; `[]` imports none                          |

@@ -37,13 +37,16 @@ export const CHECKS = ALL_CHECKS;
 export type Check = (typeof CHECKS)[number];
 
 /**
- * The checks that judge code quality. Their findings get IDs, suppressions, new and fixed like the others, but stay
- * out of the exit code (`--fail-on`, `--baseline`), the severity tiles and the open findings: the reports give them a
- * "Code quality" section, findings.json a `quality` list, the SARIF file a run of their own. A finding of theirs about
- * security (`security`: a SonarQube issue with a security impact) is a security finding like any other.
+ * A quality finding (`quality`, set by its converter: SonarQube's maintainability and reliability issues, CodeQL's
+ * code-quality rules) gets an ID, suppressions, new and fixed like the others, but stays out of the exit code
+ * (`--fail-on`, `--baseline`), the severity tiles and the open findings: the reports give the quality findings a "Code
+ * quality" section, findings.json a `quality` list, the SARIF file a run per check.
  */
+export const isQuality = (f: { quality?: boolean }) => f.quality === true;
+
+/** The checks that measure code quality besides finding issues: their measures head the Code quality section. */
 export const QUALITY_CHECKS: readonly Check[] = ['sonarqube'];
-export const isQuality = (f: { check: Check; security?: boolean }) => QUALITY_CHECKS.includes(f.check) && !f.security;
+export const isQualityCheck = (c: Check) => QUALITY_CHECKS.includes(c);
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'note'] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -83,8 +86,8 @@ export interface SecurityFinding {
   rotate?: boolean;
   url?: string;
   details?: string;
-  /** a quality check's finding about security (QUALITY_CHECKS): on the security side, counted for the exit code */
-  security?: boolean;
+  /** about code quality (maintainability, reliability), not security: on the quality side, never counted for the exit code */
+  quality?: boolean;
 }
 
 /** One check's outcome, stored per check so a later run of another check doesn't erase it. */
@@ -112,7 +115,7 @@ export interface CheckResult {
 export type QualityMeasures = Pick<SonarqubeResults, 'measures' | 'mostComplex' | 'mostDuplicated' | 'coverageReports'>;
 
 /** What a finding was, kept to tell later runs what was fixed. */
-export type FindingBrief = Pick<SecurityFinding, 'id' | 'check' | 'severity' | 'area' | 'title' | 'location' | 'security'>;
+export type FindingBrief = Pick<SecurityFinding, 'id' | 'check' | 'severity' | 'area' | 'title' | 'location' | 'quality'>;
 
 /** A check's findings at a run: the previous one, compared with the next (checks/<check>.known.json). */
 export interface KnownFindings {
@@ -195,8 +198,11 @@ export function fromCodeql(findings: CodeqlFinding[], areas?: Areas): SecurityFi
       location: file ? `${file}${f.loc?.line ? `:${f.loc.line}` : ''}` : '(no location)',
       file,
       line: f.loc?.line,
-      fix: `Fix the code (see the rule's help for the safe pattern). A false positive is suppressed with a reason, never by weakening the check.`,
+      fix: f.quality
+        ? `Change the code as the rule's help explains. A finding you accept is suppressed with a reason in "suppressions" in scanboard.json.`
+        : `Fix the code (see the rule's help for the safe pattern). A false positive is suppressed with a reason, never by weakening the check.`,
       url: codeqlHelp(f.ruleId),
+      ...(f.quality ? { quality: true } : {}),
       details: [message, f.cwes.length ? f.cwes.join(', ') : '', f.flow.length ? `data flow: ${f.flow.length} steps` : '']
         .filter(Boolean)
         .join(' · '),
@@ -347,7 +353,7 @@ export function fromSonarqube(r: SonarqubeResults, areas?: Areas): SecurityFindi
       fix: `Change the code as the rule explains${x.effort ? ` (SonarQube estimates ${x.effort})` : ''}. An issue you accept is suppressed with a reason in "suppressions" in scanboard.json, not with a NOSONAR comment.`,
       url: sonarRuleUrl(x.rule),
       details: [x.message, impacts].filter(Boolean).join(' · '),
-      ...(security.length ? { security: true } : {}),
+      ...(security.length ? {} : { quality: true }),
     };
   });
 }
@@ -1190,7 +1196,7 @@ export function applySuppressions(
   return result;
 }
 
-/** One side of the board: the security findings, or the quality ones (QUALITY_CHECKS). */
+/** One side of the board: the security findings, or the quality ones (isQuality). */
 export type Side = Pick<SuppressionCheck, 'open' | 'suppressed'>;
 
 export function sides(s: SuppressionCheck): { security: Side; quality: Side } {
@@ -1255,7 +1261,7 @@ export function measureRows(m: SonarMeasures, coverageReports?: CoverageReport[]
 
 /** What the quality section says about itself, in both reports. */
 export const QUALITY_NOTE =
-  "Maintainability and reliability: these findings never decide the exit code (--fail-on and --baseline leave them out). SonarQube's security issues are with the security findings.";
+  "Maintainability and reliability, from SonarQube and CodeQL's code-quality queries: these findings never decide the exit code (--fail-on and --baseline leave them out). SonarQube's security issues are with the security findings.";
 export const MEASURES_NOTE = 'Ratings go from A (best) to E; technical debt is in 8-hour days.';
 
 // ---------- new and fixed since each check's previous run (compared in changes.mts)
@@ -1423,7 +1429,7 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
   }
 
   // code quality: once a quality check has measured something, or has findings (open or suppressed)
-  const measured = (ctx.checks ?? CHECKS).filter((c) => isQuality({ check: c }) && results[c]?.quality);
+  const measured = (ctx.checks ?? CHECKS).filter((c) => isQualityCheck(c) && results[c]?.quality);
   if (measured.length || quality.open.length || quality.suppressed.length) {
     md.push('', '## Code quality', '', QUALITY_NOTE);
     for (const c of measured) {

@@ -103,7 +103,12 @@ export interface ScanboardConfig {
   envFiles?: string[];
   gitleaks: { allowlists: Allowlist[] };
   semgrep: { configs: string[] };
-  codeql: { pathsIgnore: string[]; packCheckDays: number };
+  codeql: {
+    pathsIgnore: string[];
+    packCheckDays: number;
+    /** also run each language's code-quality suite: its findings are quality findings; default: on */
+    quality: boolean;
+  };
   sonarqube: {
     /** globs (SonarQube's: `**` across folders) of tracked files SonarQube leaves out; git-ignored ones are already out */
     exclusions: string[];
@@ -127,7 +132,7 @@ export const DEFAULTS: ScanboardConfig = {
   },
   gitleaks: { allowlists: [] },
   semgrep: { configs: ['p/default', 'p/security-audit', 'p/owasp-top-ten', 'p/dockerfile'] },
-  codeql: { pathsIgnore: ['node_modules', '.next'], packCheckDays: 14 },
+  codeql: { pathsIgnore: ['node_modules', '.next'], packCheckDays: 14, quality: true },
   sonarqube: { exclusions: [], keepServer: false, coverage: ['coverage/lcov.info'] },
   suppressions: [],
 };
@@ -268,7 +273,7 @@ export function parseConfig(raw: unknown): ScanboardConfig {
   if (raw.codeql !== undefined) {
     if (!isObject(raw.codeql)) problems.push('"codeql" must be an object');
     else {
-      known(raw.codeql, ['pathsIgnore', 'packCheckDays'], 'codeql.');
+      known(raw.codeql, ['pathsIgnore', 'packCheckDays', 'quality'], 'codeql.');
       if (raw.codeql.pathsIgnore !== undefined) {
         if (!isStrings(raw.codeql.pathsIgnore)) problems.push('"codeql.pathsIgnore" must be a list of paths');
         else c.codeql.pathsIgnore = raw.codeql.pathsIgnore;
@@ -278,6 +283,10 @@ export function parseConfig(raw: unknown): ScanboardConfig {
         if (typeof d !== 'number' || !Number.isInteger(d) || d < 1)
           problems.push('"codeql.packCheckDays" must be a whole number of days, 1 or more');
         else c.codeql.packCheckDays = d;
+      }
+      if (raw.codeql.quality !== undefined) {
+        if (typeof raw.codeql.quality !== 'boolean') problems.push('"codeql.quality" must be true or false');
+        else c.codeql.quality = raw.codeql.quality;
       }
     }
   }

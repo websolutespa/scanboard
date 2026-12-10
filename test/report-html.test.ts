@@ -124,8 +124,8 @@ describe('report.html', () => {
 
   it('code quality: tiles and the findings board count security only; a section with the measures and a board of its own', () => {
     const sec = f({ id: 'semgrep-11111111', check: 'semgrep', severity: 'high' });
-    const bug = f({ id: 'sonarqube-22222222', check: 'sonarqube', severity: 'high', title: '<b>sort</b>' });
-    const smell = f({ id: 'sonarqube-33333333', check: 'sonarqube', severity: 'low' });
+    const bug = f({ id: 'sonarqube-22222222', check: 'sonarqube', severity: 'high', title: '<b>sort</b>', quality: true });
+    const smell = f({ id: 'sonarqube-33333333', check: 'sonarqube', severity: 'low', quality: true });
     const results: Partial<Record<'semgrep' | 'sonarqube', CheckResult>> = {
       semgrep: { check: 'semgrep', status: 'findings', target: 's', ranAt: 0, ms: 1, findings: [sec] },
       sonarqube: {
