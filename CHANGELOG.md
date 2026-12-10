@@ -40,6 +40,10 @@
   rule" checkbox, on by default and kept in the URL, shows the flat list. A finding alone with its rule stays as it
   was; the Markdown report and findings.json are unchanged.
 
+- **The HTML report prints.** Light colors whatever the screen's theme; the filters, buttons and other tabs left
+  out; every group open, its findings one line each under its heading; no table cut at the page's edge. The filters
+  still apply: a page filtered to high severity prints high only.
+
 - **CodeQL's code quality.** Each language also runs its `code-quality` suite (maintainability and reliability
   queries, none in common with `security-extended`): its findings are quality findings, in the Code quality section
   and a SARIF run of CodeQL's own, never counted for the exit code. On by default, since `sonarqube` is opt-in;

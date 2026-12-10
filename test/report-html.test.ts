@@ -202,7 +202,7 @@ describe('report.html: findings grouped by rule', () => {
     const groups = [...markup.matchAll(/<details class="group" data-status="(\w+)" data-key="([^"]+)">/g)].map((m) => m[2]);
     expect(groups).toEqual(['open:codeql:js/xss']);
     // the group first (its most urgent finding is), its findings in it, then the others in order
-    const order = [...markup.matchAll(/class="(group|finding)"\s+(?:data-status="\w+" data-key="[^"]+"|id="([\w-]+)")/g)].map(
+    const order = [...markup.matchAll(/class="(group|finding)(?: as-group)?"\s+(?:data-status="\w+" data-key="[^"]+"|id="([\w-]+)")/g)].map(
       (m) => m[2] ?? m[1],
     );
     expect(order).toEqual([
@@ -219,6 +219,12 @@ describe('report.html: findings grouped by rule', () => {
     expect(group).toContain('CodeQL · <code>js/xss</code> · 3 findings in 2 files');
     expect(group).toContain('data-copy="codeql-00000001\ncodeql-00000003\ncodeql-00000004">Copy the 3 IDs');
     expect(group).toContain('Copy 3 suppression entries');
+    // printed, a member with the group's title is one line under it: marked so; a lone card or another title isn't
+    expect(markup).toMatch(/class="finding as-group"\s+id="codeql-00000001"/);
+    expect(markup).toMatch(/class="finding"\s+id="codeql-00000002"/);
+    expect(markup).toMatch(/class="finding"\s+id="codeql-00000006"/);
+    expect(ownBlock(page, 'style').inner).toContain('@media print');
+    expect(ownBlock(page, 'script').inner).toContain("addEventListener('beforeprint'");
     expect(group).toContain('{\n  &quot;id&quot;: &quot;codeql-00000001&quot;,\n  &quot;reason&quot;: &quot;&quot;\n},\n{');
     // the page's script still parses
     expect(() => new Function(ownBlock(page, 'script').inner)).not.toThrow();

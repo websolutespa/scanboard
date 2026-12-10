@@ -148,11 +148,15 @@ function checksTable(results: Partial<Record<(typeof CHECKS)[number], CheckResul
   </div>`;
 }
 
-function finding(f: SecurityFinding, ctx: HtmlReportContext, isNew: boolean, suppression?: Suppression): Raw {
+/**
+ * A finding's card. In a rule's group whose title it shares (`groupTitle`), it's marked `as-group`: the printed page
+ * doesn't repeat that title on each of the group's findings.
+ */
+function finding(f: SecurityFinding, ctx: HtmlReportContext, isNew: boolean, suppression?: Suppression, groupTitle?: string): Raw {
   const status = suppression ? 'suppressed' : 'open';
   const pkg = f.package;
   return html`<details
-    class="finding"
+    class="finding${f.title === groupTitle ? ' as-group' : ''}"
     id="${f.id}"
     data-status="${status}"
     data-severity="${f.severity}"
@@ -249,7 +253,8 @@ function groupCount(fs: SecurityFinding[]): string {
 
 interface Card {
   f: SecurityFinding;
-  card: Raw;
+  /** its card, in a group of that title or alone */
+  card: (groupTitle?: string) => Raw;
 }
 
 /**
@@ -278,14 +283,14 @@ function ruleGroup(cards: Card[], status: 'open' | 'suppressed', fresh: Set<stri
         <button type="button" data-copy="${fs.map((f) => f.id).join('\n')}">Copy the ${fs.length} IDs</button>
         ${status === 'open' && suppressible.length ? html`<button type="button" data-copy="${entries}" title='Entries for "suppressions" in scanboard.json: write each reason before saving'>Copy ${suppressible.length} suppression entries</button>` : ''}
       </div>
-      ${cards.map((c) => c.card)}
+      ${cards.map((c) => c.card(first.title))}
     </div>
   </details>`;
 }
 
 /** A list's cards, the findings of a rule with several as one ruleGroup. */
 function grouped(cards: Card[], status: 'open' | 'suppressed', fresh: Set<string>): Raw[] {
-  return byRule(cards, (c) => c.f).map((g) => (g.length > 1 ? ruleGroup(g, status, fresh) : g[0].card));
+  return byRule(cards, (c) => c.f).map((g) => (g.length > 1 ? ruleGroup(g, status, fresh) : g[0].card()));
 }
 
 function chips(name: string, label: string, values: { value: string; text: string }[]): Raw {
@@ -315,12 +320,15 @@ function board(
     (r) => r.changes && (name === 'security' || r.findings.some(isQuality) || isQualityCheck(r.check)),
   );
   const open = grouped(
-    side.open.map((f) => ({ f, card: finding(f, ctx, fresh.has(f.id)) })),
+    side.open.map((f) => ({ f, card: (title?: string) => finding(f, ctx, fresh.has(f.id), undefined, title) })),
     'open',
     fresh,
   );
   const suppressed = grouped(
-    side.suppressed.map((x) => ({ f: x.finding, card: finding(x.finding, ctx, fresh.has(x.finding.id), x.suppression) })),
+    side.suppressed.map((x) => ({
+      f: x.finding,
+      card: (title?: string) => finding(x.finding, ctx, fresh.has(x.finding.id), x.suppression, title),
+    })),
     'suppressed',
     fresh,
   );
@@ -507,7 +515,7 @@ export function renderHtmlReport(
                   ${fixed.map(
                     ({ finding: f, since }) =>
                       html`<tr>
-                        <td><code>${f.id}</code></td>
+                        <td class="id"><code>${f.id}</code></td>
                         <td><span class="sev sev-${f.severity}">${SEVERITY_LABEL[f.severity]}</span></td>
                         <td>${CHECK_LABEL[f.check]}</td>
                         <td>${f.title}</td>
@@ -580,6 +588,7 @@ h1 { margin: 0 0 4px; font-size: 1.6rem; }
 h2 { margin: 32px 0 12px; font-size: 1.15rem; }
 a { color: var(--accent); }
 code { font: 0.86em/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; overflow-wrap: anywhere; }
+td.id code { white-space: nowrap; overflow-wrap: normal; }
 .muted { color: var(--muted); }
 .banner { margin: 16px 0 0; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border); }
 .running-banner { background: var(--warn-bg); }
@@ -666,6 +675,49 @@ h4 { margin: 16px 0 8px; font-size: 0.92rem; color: var(--muted); font-weight: 6
 @media (max-width: 640px) {
   .tiles { grid-template-columns: repeat(3, 1fr); }
   dl { grid-template-columns: 1fr; gap: 2px; } dd { margin-bottom: 8px; }
+}
+/* on paper: the light palette whatever the screen's (a dark one prints light text on white), no controls, what the
+   boards show (the script opens the rule groups), compact, no card split across two pages */
+@media print {
+  :root {
+    color-scheme: light;
+    --bg: #ffffff; --surface: #ffffff; --text: #111114; --muted: #55555e; --border: #c8c8d0; --accent: #1f4fc0;
+    --critical: #b3261e; --high: #b04f00; --medium: #7d5c00; --low: #1f5fbf; --note: #55555e;
+    --critical-bg: #fde8e8; --high-bg: #fdeedd; --medium-bg: #fbf3d5; --low-bg: #e4eefc; --note-bg: #ececef;
+    --ok: #1f7a3d; --warn-bg: #fff6d6; --danger-bg: #fde8e8;
+  }
+  @page { margin: 14mm 12mm; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { background: #fff; font-size: 10pt; line-height: 1.4; }
+  main { max-width: none; padding: 0; }
+  h1 { font-size: 16pt; } h2 { font-size: 13pt; margin: 18px 0 8px; } h3 { font-size: 11pt; margin: 14px 0 6px; }
+  h2, h3, h4 { break-after: avoid; }
+  a { color: inherit; text-decoration: none; }
+  .tabs button[aria-selected="false"], .filters input, .filters .chips, .toolbar button, .grouping, .actions, .empty { display: none !important; }
+  .tabs { border: 0; margin: 0; }
+  .tabs button { padding: 0; border: 0; color: var(--text); }
+  .filters { margin-bottom: 6px; }
+  .tiles { gap: 6px; margin-top: 12px; }
+  .tile { padding: 6px 10px; }
+  .tile .n { font-size: 14pt; }
+  .table-wrap { overflow: visible; border-radius: 4px; }
+  table { font-size: 8.5pt; }
+  th, td { padding: 4px 6px; }
+  tr { break-inside: avoid; }
+  .finding, .group { border-radius: 4px; margin-bottom: 4px; }
+  .finding { break-inside: avoid; }
+  .finding > summary, .group > summary { padding: 5px 8px; }
+  .group > summary { break-after: avoid; }
+  .body { padding: 6px 8px 8px; }
+  /* a group's findings as rows under its heading; one with the group's title shows the rest of its line only, its
+     new and rotate marks at the end */
+  .members { padding: 0 0 0 12px; }
+  .members .finding { border: 0; border-top: 1px solid var(--border); border-radius: 0; margin: 0; }
+  .members .finding > summary { padding: 3px 8px; }
+  .as-group > summary { grid-template-columns: auto 1fr auto; }
+  .as-group > summary .meta { grid-column: 2; grid-row: 1; }
+  .as-group > summary .title { grid-column: 3; grid-row: 1; font-size: 0; }
+  .as-group > summary .title > span { font-size: 7pt; }
 }
 `;
 
@@ -811,6 +863,7 @@ const SCRIPT = `
   }
   document.addEventListener('toggle', (e) => {
     const c = e.target.classList;
+    if (printing) return; // the groups print opens are given back after
     try {
       if (c && c.contains('finding')) sessionStorage.setItem('scanboard-open', JSON.stringify(items.filter((el) => el.open).map((el) => el.id)));
       // a flattened board opens its groups itself: that isn't the reader's choice to keep
@@ -820,6 +873,21 @@ const SCRIPT = `
       }
     } catch {}
   }, true);
+
+  // on paper, what each board shows: its rule groups opened (a closed one prints its heading only), closed again after
+  let printing = false;
+  let closed = [];
+  window.addEventListener('beforeprint', () => {
+    printing = true;
+    closed = rules.filter((g) => !g.open && !g.hidden);
+    for (const g of closed) g.open = true;
+  });
+  window.addEventListener('afterprint', () => {
+    for (const g of closed) g.open = false;
+    closed = [];
+    // after the toggle events those changes queue
+    setTimeout(() => (printing = false));
+  });
 
   for (const b of boards) apply(b);
   reloadWhileRunning();
