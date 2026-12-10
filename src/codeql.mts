@@ -17,10 +17,14 @@
  * together, are <dataDir>/codeql/results.md / .html (git-ignored). Exits 1 when it finds anything, 2 on a usage error,
  * a missing CLI or a scan already running.
  *
+ * The extractors read what git sees, as Semgrep and SonarQube do (and GitHub code scanning, on a fresh checkout): CodeQL
+ * itself walks every file under the root, so what git ignores (build output, coverage reports, local data) is added to
+ * its paths-ignore, after codeql.pathsIgnore and the data folder.
+ *
  * CodeQL can't update a database incrementally, so any change means a full rebuild. To skip the rebuild when nothing
  * changed, each language fingerprints its sources among the files git sees (tracked plus untracked, not ignored; every
- * file for JavaScript), the CLI and the config. A change to a git-ignored file that CodeQL still extracts isn't
- * detected: use --rebuild for that.
+ * file for JavaScript), the CLI and the config, without the ignored paths: those are never extracted, and .gitignore,
+ * which decides them, is among the files fingerprinted.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -191,6 +195,27 @@ function git(args: string[]): string | undefined {
 }
 
 /**
+ * What git ignores in the repository, as `git ls-files --ignored` names it: a folder once (without its slash) when all
+ * of it is ignored, else each file. Nothing when git can't tell (not a repository).
+ */
+function gitIgnored(): string[] {
+  const r = spawnSync('git', ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (r.status !== 0) return [];
+  return [
+    ...new Set(
+      r.stdout
+        .split('\0')
+        .filter(Boolean)
+        .map((p) => p.replace(/\/$/, '')),
+    ),
+  ].sort();
+}
+
+/**
  * Hash of everything a database depends on: its source files among those git sees (`sources`: all of them when
  * undefined), the CLI and the extractor config.
  */
@@ -276,10 +301,15 @@ if (reportOnly) {
     for (const f of old) rmSync(f, { recursive: true, force: true });
   }
 
-  // what the extractors skip: codeql.pathsIgnore (dependencies, build output, …) and the data folder, when it's inside
+  // what the extractors skip: codeql.pathsIgnore (dependencies, build output, …), the data folder when it's inside, and
+  // whatever git ignores. The fingerprint takes the first two only (see the top of this file).
   const ignored = [...new Set([...project.config.codeql.pathsIgnore, ...(project.dataInProject ? [project.dataInProject] : [])])];
-  const configText = ['paths-ignore:', ...ignored.map((p) => `  - ${JSON.stringify(p)}`), ''].join('\n');
-  writeFileSync(config, configText);
+  const yaml = (paths: string[]) => ['paths-ignore:', ...paths.map((p) => `  - ${JSON.stringify(p)}`), ''].join('\n');
+  const configText = yaml(ignored);
+  const byGit = gitIgnored().filter((p) => !ignored.includes(p));
+  writeFileSync(config, yaml([...ignored, ...byGit]));
+  if (byGit.length)
+    log(`  skipped as git ignores them: ${byGit.length > 8 ? `${byGit.slice(0, 8).join(', ')}, … (${byGit.length})` : byGit.join(', ')}`);
 
   // the state of the code being scanned: read now, when the sources are fingerprinted (a commit made while the scan
   // runs, which takes many minutes, must not be reported as the one scanned)

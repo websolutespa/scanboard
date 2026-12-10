@@ -3,7 +3,7 @@
  * languages it picks per project, the commands it starts and with which arguments, the database reused or rebuilt,
  * the query pack downloaded or not, the files it writes, what it prints and its exit code.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { calls, fakeTools, runScript, tempDir, tempRepo, tool, type Call, type Handler, type Reply } from './harness.mjs';
@@ -412,6 +412,32 @@ describe('scanboard tool codeql: a scan', () => {
     expect(again.out).toMatch(/fingerprint [0-9a-f]{12} over 3 files \(previous: [0-9a-f]{12}\)/);
     expect(again.out).toMatch(/sources unchanged since the last build: reusing the database/);
     expect(codeqlCalls().filter((c) => c.args[1] === 'create')).toEqual([]);
+  });
+
+  it('what git ignores: in paths-ignore, out of the fingerprint; a new ignored folder rebuilds nothing', async () => {
+    const { repo, data, run, codeqlCalls } = setup({
+      '.gitignore': '/.scanboard/\ncoverage/\n*.log\n',
+      'package.json': '{}',
+      'a.js': '1\n',
+      'coverage/lcov-report/x.js': 'var x;\n',
+      'debug.log': 'x\n',
+    });
+    fakeTools(fakeCodeql({ installed: ['javascript'] }));
+    const r = await run();
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('  skipped as git ignores them: coverage, debug.log');
+    expect(readFileSync(join(data, 'config.yml'), 'utf8')).toBe(
+      'paths-ignore:\n  - "node_modules"\n  - ".next"\n  - ".scanboard"\n  - "coverage"\n  - "debug.log"\n',
+    );
+
+    mkdirSync(join(repo, 'dist'));
+    writeFileSync(join(repo, 'dist', 'bundle.js'), 'var y;\n');
+    appendFileSync(join(repo, '.git', 'info', 'exclude'), 'dist/\n');
+    fakeTools(fakeCodeql({ installed: ['javascript'] }));
+    const again = await run();
+    expect(again.out).toMatch(/sources unchanged since the last build: reusing the database/);
+    expect(codeqlCalls().filter((c) => c.args[1] === 'create')).toEqual([]);
+    expect(readFileSync(join(data, 'config.yml'), 'utf8')).toContain('  - "dist"\n');
   });
 
   it('the query pack: re-checked when old, with --update-queries, and kept when the download fails', async () => {

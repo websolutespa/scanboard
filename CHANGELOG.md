@@ -28,6 +28,12 @@
 - **scanboard-fix:** `/scanboard-fix quality` (or `sonarqube`) works through the quality findings, with a recipe for
   them; without it, the skill stays on the security findings.
 
+### Changed
+
+- **CodeQL reads the files git sees.** What git ignores (build output, `coverage/`, logs) is added to CodeQL's
+  `paths-ignore`, as it already was left out of the fingerprint: findings in generated files are gone, and the run
+  lists what it skipped.
+
 ## 0.8.0
 
 ### Changed (breaking)

@@ -373,7 +373,9 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   can use; it reaches the container by name only. Rules that need the paid Pro engine are listed as "not run".
 - **codeql:** the `security-extended` suite (what GitHub's code scanning runs) for each language the projects call
   for: JavaScript/TypeScript (node), Python (python), C# (dotnet, analyzed without a build). CodeQL has no PHP: for
-  php projects the check says so (its target, or why it didn't run), and Semgrep's `p/php` covers them. Each language has its
+  php projects the check says so (its target, or why it didn't run), and Semgrep's `p/php` covers them. It reads
+  the files git sees: what git ignores (build output, `coverage/`, …) goes into its `paths-ignore` with
+  `codeql.pathsIgnore`, and changes there rebuild nothing. Each language has its
   database in `<dataDir>/codeql/<language>/`, rebuilt only when its sources change; the reports combine them. The
   query packs (queries and their models, not a vulnerability feed) are downloaded when missing, every
   `packCheckDays`, or with `scanboard tool codeql --update-queries`.
