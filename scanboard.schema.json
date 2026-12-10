@@ -215,6 +215,13 @@
           "description": "Leave the SonarQube server running after a scan that started it: faster next scans, and its web UI. Default: stopped (it holds about 2 GB of memory).",
           "type": "boolean",
           "default": false
+        },
+        "coverage": {
+          "description": "Coverage reports the project's tests wrote, LCOV (Vitest, Jest, coverage.py's coverage lcov, coverlet, ReportGenerator) or Cobertura XML (coverage.py's coverage xml, coverlet), imported as SonarQube's coverage of any language; scanboard doesn't run the tests. Paths in the project. Default: each project's coverage/lcov.info. [] imports none.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

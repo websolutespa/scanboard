@@ -21,7 +21,13 @@ import {
 } from './composer.mjs';
 import type { DotnetVulnerability } from './dotnet.mjs';
 import type { EolHit, EolRelease } from './eol.mjs';
-import type { SonarFileMeasure, SonarMeasures, SonarqubeResults } from './sonarqube-server.mjs';
+import {
+  coverageText,
+  type CoverageReport,
+  type SonarFileMeasure,
+  type SonarMeasures,
+  type SonarqubeResults,
+} from './sonarqube-server.mjs';
 import { trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
 import { directDependents, fixedFromRange, installedVersions, type NpmAuditReport, type PackageLock } from './npm.mjs';
 import { normalizeName, type PipAuditReport } from './python.mjs';
@@ -100,7 +106,7 @@ export interface CheckResult {
   quality?: QualityMeasures;
 }
 
-export type QualityMeasures = Pick<SonarqubeResults, 'measures' | 'mostComplex' | 'mostDuplicated'>;
+export type QualityMeasures = Pick<SonarqubeResults, 'measures' | 'mostComplex' | 'mostDuplicated' | 'coverageReports'>;
 
 /** What a finding was, kept to tell later runs what was fixed. */
 export type FindingBrief = Pick<SecurityFinding, 'id' | 'check' | 'severity' | 'area' | 'title' | 'location'>;
@@ -1206,7 +1212,7 @@ export interface MeasureRow {
 }
 
 /** The measures both reports show, in their order; one missing from the server's answer is left out. */
-export function measureRows(m: SonarMeasures): MeasureRow[] {
+export function measureRows(m: SonarMeasures, coverageReports?: CoverageReport[]): MeasureRow[] {
   const n = (x: number) => x.toLocaleString('en-GB');
   const rows: MeasureRow[] = [];
   if (m.ratings.maintainability)
@@ -1234,6 +1240,8 @@ export function measureRows(m: SonarMeasures): MeasureRow[] {
       label: 'Technical debt',
       value: `${fmtDebt(m.technicalDebtMinutes)}${m.debtRatio !== undefined ? ` (${m.debtRatio}% of the time to write the code)` : ''}`,
     });
+  const coverage = coverageText(m, coverageReports);
+  if (coverage) rows.push({ label: 'Coverage', value: coverage });
   return rows;
 }
 
@@ -1413,7 +1421,7 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
     for (const c of measured) {
       const q = results[c]!.quality!;
       md.push('', `### Measures (${CHECK_LABEL[c]})`, '', '| Measure | Value |', '|---|---|');
-      for (const r of measureRows(q.measures)) md.push(`| ${r.label} | ${mdEscape(r.value)} |`);
+      for (const r of measureRows(q.measures, q.coverageReports)) md.push(`| ${r.label} | ${mdEscape(r.value)} |`);
       md.push('', MEASURES_NOTE);
       const files = (title: string, column: string, list: SonarFileMeasure[]) => {
         if (!list.length) return;

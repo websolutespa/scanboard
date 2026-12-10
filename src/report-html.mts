@@ -327,7 +327,7 @@ function qualitySection(results: Partial<Record<(typeof CHECKS)[number], CheckRe
         <div class="table-wrap">
           <table class="measures">
             <tbody>
-              ${measureRows(q.measures).map(
+              ${measureRows(q.measures, q.coverageReports).map(
                 (r) =>
                   html`<tr>
                     <th scope="row">${r.label}</th>

@@ -139,6 +139,7 @@ describe('report.html', () => {
           measures: { ncloc: 10, ratings: { maintainability: 'A', reliability: 'E' }, languages: { '<i>ts</i>': 10 } },
           mostComplex: [{ file: 'src/"><svg onload=alert(1)>.ts', value: 9 }],
           mostDuplicated: [],
+          coverageReports: [{ path: 'coverage/<b>lcov</b>.info', problem: 'not found (run the tests with coverage first)' }],
         },
       },
     };
@@ -161,6 +162,8 @@ describe('report.html', () => {
     expect(quality).toContain('<span class="rating rating-E">E</span>');
     expect(quality).toContain('&lt;i&gt;ts&lt;/i&gt; 10');
     expect(quality).toContain('Most complex files');
+    expect(quality).toContain('<th scope="row">Coverage</th>');
+    expect(quality).toContain('not imported (coverage/&lt;b&gt;lcov&lt;/b&gt;.info: not found (run the tests with coverage first))');
     expect(quality).not.toContain('Most duplicated files');
     expect(quality).toMatch(
       /data-board="quality"[\s\S]*id="sonarqube-22222222"\s+data-status="open"[\s\S]*id="sonarqube-33333333"\s+data-status="suppressed"/,

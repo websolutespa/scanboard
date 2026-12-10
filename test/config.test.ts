@@ -52,7 +52,7 @@ describe('scanboard.json', () => {
       gitleaks: { allowlists: [{ description: 'downloaded datasets', paths: ['^\\.data[\\\\/]datasets[\\\\/]'] }] },
       semgrep: { configs: ['p/javascript'] },
       codeql: { pathsIgnore: ['node_modules'], packCheckDays: 7 },
-      sonarqube: { exclusions: [' test\\fixtures/** ', 'vendor/**'], keepServer: true },
+      sonarqube: { exclusions: [' test\\fixtures/** ', 'vendor/**'], keepServer: true, coverage: ['web\\coverage\\lcov.info'] },
     });
     expect(c.dataDir).toBe('.data');
     expect(c.checks).toEqual(['audit', 'codeql']);
@@ -66,8 +66,8 @@ describe('scanboard.json', () => {
     expect(c.gitleaks.allowlists).toHaveLength(1);
     expect(c.semgrep.configs).toEqual(['p/javascript']);
     expect(c.codeql).toEqual({ pathsIgnore: ['node_modules'], packCheckDays: 7 });
-    expect(c.sonarqube).toEqual({ exclusions: ['test/fixtures/**', 'vendor/**'], keepServer: true });
-    expect(parseConfig({}).sonarqube).toEqual({ exclusions: [], keepServer: false });
+    expect(c.sonarqube).toEqual({ exclusions: ['test/fixtures/**', 'vendor/**'], keepServer: true, coverage: ['web/coverage/lcov.info'] });
+    expect(parseConfig({}).sonarqube).toEqual({ exclusions: [], keepServer: false, coverage: ['coverage/lcov.info'] });
   });
 
   it('every problem reported at once, typos included', () => {
@@ -79,11 +79,11 @@ describe('scanboard.json', () => {
         image: { tag: 'x' },
         semgrep: { configs: ['--config=/etc/passwd'] },
         codeql: { packCheckDays: 0 },
-        sonarqube: { exclusions: ['a/**,b/**'], keepServer: 'yes', server: 'x' },
+        sonarqube: { exclusions: ['a/**,b/**'], keepServer: 'yes', server: 'x', coverage: ['../lcov.info'] },
         gitleaks: { allowlists: [{ description: 'bad', paths: ['('] }] },
       }),
     ).toThrow(
-      /unknown setting "dataDirr".*"dataDir" must be a folder inside the project.*"checks" must list.*unknown setting "image.tag".*not a regular expression: \(.*"semgrep.configs" must list registry rulesets.*"codeql.packCheckDays".*unknown setting "sonarqube.server".*"sonarqube.exclusions" must be a list of globs \(no commas\).*"sonarqube.keepServer" must be true or false/,
+      /unknown setting "dataDirr".*"dataDir" must be a folder inside the project.*"checks" must list.*unknown setting "image.tag".*not a regular expression: \(.*"semgrep.configs" must list registry rulesets.*"codeql.packCheckDays".*unknown setting "sonarqube.server".*"sonarqube.exclusions" must be a list of globs \(no commas\).*"sonarqube.keepServer" must be true or false.*"sonarqube.coverage" must be a list of paths in the project/,
     );
     expect(() => parseConfig([])).toThrow(/must be a JSON object/);
     expect(() => parseConfig({ sonarqube: [] })).toThrow(/^scanboard\.json: "sonarqube" must be an object$/);
@@ -280,6 +280,7 @@ describe('projects', () => {
       expect(d.areas).toEqual(DEFAULTS.areas);
       expect(d.pathsIgnore).toEqual(DEFAULTS.codeql.pathsIgnore);
       expect(d.semgrepConfigs).toEqual(DEFAULTS.semgrep.configs);
+      expect(d.coverage).toEqual(['coverage/lcov.info']);
     }
   });
 
@@ -302,6 +303,14 @@ describe('projects', () => {
       'api/**/obj',
     ]);
     expect(d.semgrepConfigs).toEqual([...DEFAULTS.semgrep.configs, 'p/python', 'p/csharp']);
+    // the coverage SonarQube imports: each project's, whatever its language
+    expect(d.coverage).toEqual(['web/coverage/lcov.info', 'worker/coverage/lcov.info', 'api/coverage/lcov.info']);
+    expect(
+      defaultsFor([
+        { type: 'python', path: '.' },
+        { type: 'dotnet', path: 'Shop.sln' },
+      ]).coverage,
+    ).toEqual(['coverage/lcov.info']);
     // at the root, python's code has no fixed folder: "./" takes what nothing else matched
     expect(defaultsFor([{ type: 'python', path: '.' }]).areas.app).toEqual(['./']);
   });

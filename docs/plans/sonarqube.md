@@ -209,6 +209,36 @@ against the server of phase 2. What decided the design:
 - **Not done:** test files outside test projects (JavaScript tests in a .NET repository) aren't told apart:
   SonarScanner for .NET decides tests by MSBuild project, the rest by its path heuristic.
 
+## What phase 7 changed (2026-12-10): coverage from the tests' own report
+
+Without a report SonarQube counts every executable line as uncovered: its UI said 0.0% on every project. Running the
+tests stays out of scope (scanboard doesn't know how, and they can have side effects); importing the report they
+already write doesn't:
+
+- **`sonarqube.coverage`**, by default each project's `coverage/lcov.info`, whatever its language. Two formats
+  are read: LCOV (Vitest, Jest, c8, nyc, coverage.py's `coverage lcov`, coverlet, ReportGenerator) and Cobertura
+  XML (coverage.py's `coverage xml`, coverlet, PHPUnit's `--coverage-cobertura`). Both are told apart by their
+  content.
+- **One generic report for every language.** SonarQube reads LCOV only in its JavaScript analyzer. Python reads
+  Cobertura, and C# reads OpenCover or Visual Studio's format, each with its own property. Instead, scanboard
+  converts every report into SonarQube's generic coverage format (`sonar.coverageReportPaths`), which the core
+  imports for any language. Lines come with hits and branches (LCOV's BRDA, Cobertura's condition-coverage). When a
+  line has two readings, the most of each counts: a file in two reports, two records, or a Cobertura class's
+  methods' lines and then its own.
+- **The paths rewritten.** Vitest and coverage.py on Windows write `src\a.ts`, ReportGenerator absolute paths, and
+  Cobertura names relative to its `<source>` folders. Each path is resolved against the `<source>` folders, then
+  the folder holding `coverage/`, then the root, and becomes repository-relative with forward slashes. Only the
+  files git sees are kept: nothing outside the repository, no generated code under `obj/`, which the analysis doesn't
+  index. Test files (`areas.tests` and test names) are left out too. The report is
+  `<dataDir>/sonarqube/coverage/coverage.xml`. The Docker scanner gets it mounted read-only (`/tmp/coverage`);
+  SonarScanner for .NET gets its path, and resolves it against the copy, which has the same relative paths.
+- **No line past a file's end.** The generic importer fails the whole analysis on such a line, where the
+  JavaScript analyzer only warned. A report older than an edit that shortened a file has them, so they're dropped.
+- **A stale report is said, not dropped:** the files it covers that changed since it was written are counted, and
+  the Coverage measure says so. Dropping it would hide coverage after any edit.
+- **No report, no 0%:** the coverage measures are left out of the results, and the Coverage row says "not imported"
+  and why (not found, neither LCOV nor Cobertura, none of its files in the repository).
+
 ## Decisions
 
 1. **Docker for both, a server shared by all repositories.** One container, `scanboard-sonarqube`, started when a scan
@@ -328,6 +358,7 @@ side, is the best way to explore the measures).
 | 4. ~~`run.mts` runner; Markdown and HTML quality section; exit code; `findings.json` and SARIF~~ done 2026-12-09: see "What phase 4 changed"         | 1 day      |
 | 5. ~~Config and schema, doctor, README, CHANGELOG, skill recipe~~ done 2026-12-09: see "What phase 5 changed"                                        | half a day |
 | 6. ~~Later, if .NET projects need it: C#~~ done 2026-12-09: see "What phase 6 changed"                                                               | 1–2 days   |
+| 7. ~~Coverage from the tests' own report (LCOV, Cobertura)~~ done 2026-12-10: see "What phase 7 changed"                                             | half a day |
 
 **Phase 6, C#:** the SonarScanner for .NET (`dotnet-sonarscanner`) runs `begin`, then `dotnet build` of each dotnet
 project, then `end`. On the host it needs the .NET SDK (already needed by the dotnet audit) and Java, or it runs in
@@ -340,11 +371,10 @@ measures and the quality findings in both reports, with stable IDs across two ru
 
 ## Out of scope, and why
 
-| Idea                                                        | Why not                                                                                                                         |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| The SonarQube CLI, or SonarQube Cloud                       | The Cloud receives the source code; against a local server the CLI adds nothing to the web API.                                 |
-| SonarQube's security rules and hotspots                     | Without taint analysis (paid editions) they're patterns Semgrep and CodeQL cover; on scanboard they were 25 lines of noise.     |
-| Architecture rules (layers, allowed dependencies)           | Not in Community Build. A separate, deterministic tool (dependency-cruiser for JS/TS) could do it: its own milestone if needed. |
-| A quality gate deciding the exit code                       | Quality debt isn't a reason to block a push the way an open vulnerability is. An opt-in `--fail-on-quality` if anyone asks.     |
-| Coverage (`sonar.javascript.lcov.reportPaths` and the like) | Needs the tests to run first; scanboard doesn't run a project's tests.                                                          |
-| Branch and pull request analysis                            | Paid editions only, and scanboard compares runs itself.                                                                         |
+| Idea                                              | Why not                                                                                                                         |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| The SonarQube CLI, or SonarQube Cloud             | The Cloud receives the source code; against a local server the CLI adds nothing to the web API.                                 |
+| SonarQube's security rules and hotspots           | Without taint analysis (paid editions) they're patterns Semgrep and CodeQL cover; on scanboard they were 25 lines of noise.     |
+| Architecture rules (layers, allowed dependencies) | Not in Community Build. A separate, deterministic tool (dependency-cruiser for JS/TS) could do it: its own milestone if needed. |
+| A quality gate deciding the exit code             | Quality debt isn't a reason to block a push the way an open vulnerability is. An opt-in `--fail-on-quality` if anyone asks.     |
+| Branch and pull request analysis                  | Paid editions only, and scanboard compares runs itself.                                                                         |

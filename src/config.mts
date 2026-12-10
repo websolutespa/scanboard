@@ -109,6 +109,8 @@ export interface ScanboardConfig {
     exclusions: string[];
     /** leave the server running after a scan that started it (faster next scans, its web UI); default: stop it */
     keepServer: boolean;
+    /** coverage reports the tests wrote (LCOV or Cobertura), imported into the analysis; default: each project's coverage/lcov.info */
+    coverage: string[];
   };
   /** findings accepted on purpose, as written: applySuppressions (findings.mts) reports an invalid entry, doesn't stop */
   suppressions: Suppression[];
@@ -126,7 +128,7 @@ export const DEFAULTS: ScanboardConfig = {
   gitleaks: { allowlists: [] },
   semgrep: { configs: ['p/default', 'p/security-audit', 'p/owasp-top-ten', 'p/dockerfile'] },
   codeql: { pathsIgnore: ['node_modules', '.next'], packCheckDays: 14 },
-  sonarqube: { exclusions: [], keepServer: false },
+  sonarqube: { exclusions: [], keepServer: false, coverage: ['coverage/lcov.info'] },
   suppressions: [],
 };
 
@@ -282,7 +284,7 @@ export function parseConfig(raw: unknown): ScanboardConfig {
   if (raw.sonarqube !== undefined) {
     if (!isObject(raw.sonarqube)) problems.push('"sonarqube" must be an object');
     else {
-      known(raw.sonarqube, ['exclusions', 'keepServer'], 'sonarqube.');
+      known(raw.sonarqube, ['exclusions', 'keepServer', 'coverage'], 'sonarqube.');
       const x = raw.sonarqube.exclusions;
       if (x !== undefined) {
         // SonarQube reads them as one comma-separated property: a comma would split a glob in two
@@ -294,6 +296,12 @@ export function parseConfig(raw: unknown): ScanboardConfig {
       if (k !== undefined) {
         if (typeof k !== 'boolean') problems.push('"sonarqube.keepServer" must be true or false');
         else c.sonarqube.keepServer = k;
+      }
+      const cov = raw.sonarqube.coverage;
+      if (cov !== undefined) {
+        if (!isStrings(cov) || cov.some((p) => !p.trim() || isAbsolute(p.trim()) || p.includes('..')))
+          problems.push('"sonarqube.coverage" must be a list of paths in the project, e.g. ["coverage/lcov.info"]');
+        else c.sonarqube.coverage = cov.map((p) => p.trim().replace(/\\/g, '/'));
       }
     }
   }
@@ -408,27 +416,32 @@ export function dotnetTestDirs(root: string, files: string[], projects: ProjectS
 const NODE_APP = DEFAULTS.areas.app;
 
 /**
- * The defaults that depend on the projects: areas, the paths CodeQL skips, the Semgrep rulesets. For a node project at
- * the root (and for no project at all) they are 0.2.0's DEFAULTS, unchanged. `./` in areas.app means "everything not
- * matched otherwise" (a python, dotnet or php project at the root, whose code has no fixed folder). `dotnetTestDirs`: the
- * folders of the .NET test projects (dotnetTestDirs reads them), which count as tests.
+ * The defaults that depend on the projects: areas, the paths CodeQL skips, the Semgrep rulesets, the coverage reports
+ * SonarQube imports. For a node project at the root (and for no project at all) they are 0.2.0's DEFAULTS, unchanged.
+ * The coverage report is each project's coverage/lcov.info, whatever its language: where Vitest and Jest write it with
+ * the lcov reporter; coverage.py, coverlet and ReportGenerator write LCOV where they're told. `./` in areas.app means
+ * "everything not matched otherwise" (a python, dotnet or php project at the root, whose code has no fixed folder).
+ * `dotnetTestDirs`: the folders of the .NET test projects (dotnetTestDirs reads them), which count as tests.
  */
 export function defaultsFor(
   projects: ProjectSpec[],
   dotnetTestDirs: string[] = [],
-): { areas: ScanboardConfig['areas']; pathsIgnore: string[]; semgrepConfigs: string[] } {
+): { areas: ScanboardConfig['areas']; pathsIgnore: string[]; semgrepConfigs: string[]; coverage: string[] } {
   if (!projects.length)
     return {
       areas: structuredClone(DEFAULTS.areas),
       pathsIgnore: [...DEFAULTS.codeql.pathsIgnore],
       semgrepConfigs: [...DEFAULTS.semgrep.configs],
+      coverage: [...DEFAULTS.sonarqube.coverage],
     };
   const areas = { app: [] as string[], scripts: [] as string[], tests: [] as string[] };
   const pathsIgnore: string[] = [];
   const semgrep = [...DEFAULTS.semgrep.configs];
+  const coverage: string[] = [];
   for (const p of projects) {
     const dir = projectDir(p);
     const under = (x: string) => (dir === '.' ? x : `${dir}/${x}`);
+    coverage.push(...DEFAULTS.sonarqube.coverage.map(under));
     if (p.type === 'node') {
       areas.app.push(...NODE_APP.map(under));
       areas.scripts.push(under('scripts/'));
@@ -459,6 +472,7 @@ export function defaultsFor(
     areas: { app: unique(areas.app), scripts: unique(areas.scripts), tests: unique(areas.tests) },
     pathsIgnore: unique(pathsIgnore),
     semgrepConfigs: unique(semgrep),
+    coverage: unique(coverage),
   };
 }
 
@@ -627,12 +641,13 @@ export function loadProject(root = findRoot()): Project {
   const allFiles = () => (files ??= repositoryFiles(root));
   const projects = config.projects ?? detectProjects(allFiles());
   // the defaults that depend on the projects, for each of these settings the file doesn't set
-  const set = raw as { areas?: Partial<Record<keyof ScanboardConfig['areas'], unknown>>; semgrep?: Json; codeql?: Json };
+  const set = raw as { areas?: Partial<Record<keyof ScanboardConfig['areas'], unknown>>; semgrep?: Json; codeql?: Json; sonarqube?: Json };
   const testDirs = projects.some((p) => p.type === 'dotnet') ? dotnetTestDirs(root, allFiles(), projects) : [];
   const computed = defaultsFor(projects, testDirs);
   for (const k of ['app', 'scripts', 'tests'] as const) if (set.areas?.[k] === undefined) config.areas[k] = computed.areas[k];
   if (set.codeql?.pathsIgnore === undefined) config.codeql.pathsIgnore = computed.pathsIgnore;
   if (set.semgrep?.configs === undefined) config.semgrep.configs = computed.semgrepConfigs;
+  if (set.sonarqube?.coverage === undefined) config.sonarqube.coverage = computed.coverage;
   const fromFlag = process.env[DATA_DIR_ENV];
   const data = fromFlag ? resolve(fromFlag) : join(root, config.dataDir);
   const inProject = relative(root, data);

@@ -187,7 +187,7 @@ of `checks` leaves the report; its last result is kept). They have:
   the previous run". `findings.json` has `"new": true` and a `fixed` list. A run where a project couldn't be audited
   says what's new but calls nothing fixed (that project's findings are missing, not fixed).
 - **Code quality,** once `sonarqube` has run: its measures (maintainability and reliability ratings, lines of code by
-  language, complexity, duplication, technical debt), the ten most complex and most duplicated files, then its open
+  language, complexity, duplication, technical debt, test coverage from the tests' own report), the ten most complex and most duplicated files, then its open
   findings, laid out and filtered as the security ones. The severity tiles and "Open findings" count security only.
 - **Each check's own output:** `<dataDir>/security/logs/<check>.log`; the tools' reports are linked from the table
   (CodeQL writes Markdown and HTML reports with data flows; Semgrep a SARIF file).
@@ -249,6 +249,7 @@ marked † follow the projects: below, those of a node project at the root.
 | `codeql.packCheckDays` | `14`                                                                       | how often a scan downloads the latest query packs                                                                                                      |
 | `sonarqube.exclusions` | `[]`                                                                       | globs of tracked files SonarQube doesn't judge (vendored or generated code); git-ignored files and `node_modules` always are                           |
 | `sonarqube.keepServer` | `false`                                                                    | leave SonarQube's server running after a scan (faster next scans, about 2 GiB held)                                                                    |
+| `sonarqube.coverage` † | `coverage/lcov.info`                                                       | Coverage reports the tests wrote (LCOV or Cobertura XML), imported as SonarQube's coverage of any language; `[]` imports none                          |
 
 For other projects, under each project's folder: **node** the same lists; **python** the whole folder as `app`
 (tests matched first), `tests/` and `test/`, `.venv`, `venv` and `__pycache__` skipped by CodeQL, `p/python` added;
@@ -307,118 +308,16 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
     `pyproject.toml`: `uv pip compile` (resolved now: the target says "no lockfile"), files named like
     `requirements-dev.txt` or `requirements/test.txt` as dev. Poetry < 2 projects (dependencies only in
     `[tool.poetry]`) aren't supported.
-  - **dotnet:** `dotnet restore`, then `dotnet list package --vulnerable --include-transitive --format json`: NuGet's
-    severity per advisory, direct or transitive. A package is a dev dependency only when test projects alone use it
-    (a test project inherits the packages of the projects it references). Restore evaluates the repository's MSBuild
-    files and may need private feeds' credentials: a failure is reported as that project's problem. The .NET CLI's
-    telemetry is turned off for these runs unless you set `DOTNET_CLI_TELEMETRY_OPTOUT` yourself.
-  - **php:** `composer audit --format=json --locked`, from `composer.lock` alone (no `vendor/`, no PHP extensions
-    needed), with Composer's plugins off (`--no-plugins`): scanboard runs no code of the repository's. The lockfile
-    tells dev packages (`packages-dev`) from the others, gives the locked versions and which of `composer.json`'s
-    requirements pull a package in; the fix version comes from the advisory's own constraints. Advisories without a
-    GHSA (FriendsOfPHP's only) are identified by their CVE. Abandoned packages are `note` findings, with the
-    replacement their maintainers suggest; a project whose Composer config sets `audit.abandoned` to `ignore` has
-    none. A project with no `composer.lock` is reported as not audited.
-  - **OSV** ([osv.dev](https://osv.dev)) fills what pip-audit, NuGet and Composer leave out: the severity and score of
-    a Python advisory (GitHub's rating when the advisory has a GHSA, else its CVSS 3.x score) or of a Composer one
-    without a rating, the fixed version of a NuGet one (the lowest above the installed version). Only advisory IDs are sent, never a package list; answers are cached
-    for 7 days in `<dataDir>/security/osv-cache.json`. Offline, findings go without and say so.
-- **eol:** runtimes, frameworks and base images against [endoflife.date](https://endoflife.date)'s catalogue: a
-  project on Node 18, PHP 7.4, .NET 6 or Laravel 8 gets no security fixes any more, whatever its dependencies'
-  advisories say. What it reads, per project:
-  - runtimes: `.nvmrc`, `.node-version`, `engines.node`; `.python-version`, `requires-python`, the Pipfile's
-    `python_version`, Poetry's `python`; `TargetFramework(s)` (.NET and .NET Framework); composer.json's
-    `require.php` and `config.platform.php`.
-  - frameworks: the project's direct dependencies the catalogue knows (Next.js, Angular, Vue, Nuxt, React, NestJS,
-    Electron, Laravel, Symfony, Drupal, TYPO3, Magento, Shopware, Craft, WordPress via Composer, Django, Wagtail,
-    Umbraco and more), at the version the lockfile has.
-  - base images: each Dockerfile's `FROM` (`node:18-alpine`, `php:7.4-fpm`, `mcr.microsoft.com/dotnet/aspnet:6.0`,
-    `nginx:1.25`), and the Alpine, Debian or Ubuntu release its tag names (`node:18-bullseye`). ARGs are filled in.
+  - **dotnet:** `dotnet test --collect "XPlat Code Coverage"`, then ReportGenerator into `coverage/`, with
+    `-reporttypes:lcov` (coverlet's own report lands in a new `TestResults/<guid>/` folder each run)
 
-  A version that runs (`.nvmrc`, a lockfile, a tag) is checked as it is; a range a manifest allows (`"php": "^7.4"`,
-  `engines: "16.x"`) only when every release it allows is past its end of life (`>=18` isn't). Past its end of life
-  `high`, ending within 90 days `low`; one step lower for a dev dependency, a test project or a build stage. The fix
-  names the smallest supported step and the latest (LTS lines only, for products that have them). One finding per
-  product, release line and file. The catalogue is downloaded whole (about 3 MB) and cached for 7 days in
-  `<dataDir>/security/eol-catalogue.json`; offline, an older copy is used and the target says so. What was read is in
-  `eol.json`. A config whose `checks` was written before 0.6.0 doesn't list `eol`: `doctor` says so.
-
-- **scout:** `docker scout cves` on the image as built: rebuild it after code or Dockerfile changes (`--build`, which
-  also pulls the newest base image).
-- **trivy:** the alternative to scout, for a Docker without the Scout plugin (Docker Engine on Linux, a CI runner) or
-  a team that doesn't want a Docker account involved: `"checks"` lists `trivy` instead of `scout` (`init` chooses it
-  when the plugin is missing; with both, `doctor` notes that the image's CVEs are reported twice). Trivy runs from its
-  official image, pinned to a release by digest (`aquasec/trivy:0.76.2@sha256:…`: in March 2026 a compromised release
-  and Docker Hub tags were published, and only digest references were safe), on a `docker save` export of the image:
-  the Docker socket is never handed to a container. Its vulnerability database (about 150 MB to download, nearly 2 GB
-  unpacked) lives in the Docker volume `scanboard-trivy-cache`, shared by every repository, and is refreshed when a
-  day old; a run with it fresh takes seconds. The OS packages are rated by the distribution, the rest by GitHub's
-  advisories; the target names the OS and says when the distribution no longer fixes it. Its report is `trivy.json`.
-  IDs start with the check (`trivy-…`), so suppressions written for scout's findings don't carry over: moving from
-  one to the other, suppress again what still applies.
-- **secrets:** gitleaks on every commit of every branch, on the working tree including git-ignored files (build
-  output, logs, local data), and on the image's filesystem. Besides gitleaks' rules it looks for the literal values
-  of the project's secrets (variables named like `KEY`, `TOKEN`, `SECRET`, `PASSWORD` in `.env*`), which reach
-  gitleaks only through an environment variable, never a file; every report is redacted. Skipped everywhere:
-  third-party code (`node_modules`, Python virtual environments, the Node, Python, .NET and PHP runtimes in an image,
-  `vendor/` in the image of a repository with php projects), the keys Next.js generates per build, source maps; in
-  the tree also the env files themselves, Next.js's dev server and build caches (`.next/dev`, `.next/cache`,
-  `.next/trace`: they hold the env values the app read, and are never deployed), the dotnet projects' `bin/` and
-  `obj/`, the php projects' `vendor/`, and scanboard's own output folder (CodeQL's databases are copies of the
-  sources). The own-secret rules search for the values the env files hold now: once a leaked key is rotated and its
-  env file holds the new one, the old value in the history or an image is no longer reported.
-- **semgrep:** the `semgrep/semgrep` image, pulled each run, on the files git sees (its default ignore list also
-  skips `test/`). The sources are mounted read-only and usage metrics are off; `semgrep scan` uploads nothing. An
-  optional `SEMGREP_APP_TOKEN` (environment, `.env.local` or `.env`) signs in, which also runs the rules your account
-  can use; it reaches the container by name only. Rules that need the paid Pro engine are listed as "not run".
-- **codeql:** the `security-extended` suite (what GitHub's code scanning runs) for each language the projects call
-  for: JavaScript/TypeScript (node), Python (python), C# (dotnet, analyzed without a build). CodeQL has no PHP: for
-  php projects the check says so (its target, or why it didn't run), and Semgrep's `p/php` covers them. It reads
-  the files git sees: what git ignores (build output, `coverage/`, …) goes into its `paths-ignore` with
-  `codeql.pathsIgnore`, and changes there rebuild nothing. Each language has its
-  database in `<dataDir>/codeql/<language>/`, rebuilt only when its sources change; the reports combine them. The
-  query packs (queries and their models, not a vulnerability feed) are downloaded when missing, every
-  `packCheckDays`, or with `scanboard tool codeql --update-queries`.
-
-  **ASP.NET Core minimal APIs:** CodeQL doesn't follow the parameters of endpoints declared in `Program.cs`'s
-  top-level statements (`app.MapGet("/user", (string name) => …)` there gives no finding); the same endpoint in a
-  class's method is analyzed. Keep endpoints in classes for CodeQL to see them.
-
-  **Install the CodeQL CLI in a folder of its own**, e.g. `%LOCALAPPDATA%\codeql-home\codeql\` or
-  `~/.local/share/codeql-home/codeql/`. On every command, CodeQL searches all the folders next to its own for query
-  packs, recursively: unzipped straight into `%LOCALAPPDATA%`, a 1-minute scan took 28. `doctor` and the scan warn
-  about it. [docs/install-codeql.md](docs/install-codeql.md) has install and upgrade scripts for Windows, Linux and
-  macOS that do this.
-
-- **sonarqube** (opt-in: add it to `checks`, or run `scanboard sonarqube`): code quality, not security. A local
-  [SonarQube Community Build](https://www.sonarsource.com/open-source-editions/sonarqube-community-edition/) server
-  and its scanner, both from their images pinned by digest. The server is a container of its own,
-  `scanboard-sonarqube`, shared by every repository (a project each), with its data in a Docker volume; its port is
-  published on 127.0.0.1 only. A scan starts it (about 30 s the first time, when it's created), scans the files git
-  sees with the repository mounted read-only, waits for the server to process the analysis, reads the results and
-  stops the server again unless `keepServer` is on: a scan takes a minute or two. Only issues with a reliability or
-  maintainability impact are read, their severity from those impacts (blocker `critical` … info `note`); security
-  issues and hotspots never are, as Semgrep, CodeQL and gitleaks cover security. The rules are SonarQube's default
-  "Sonar way". The admin password is random,
-  kept as a label of the container; each scan uses a token of its own, revoked at the end. Docker needs about 4 GiB
-  for the server and scanner at their peak, next to the other checks (`doctor` warns below 4 GB, notes below 6).
-  The first scan pulls the two images (2.4 and 1.4 GB). Its findings are the board's Code quality section: IDs,
-  suppressions, new and fixed as any finding, but never in the exit code. Suppress with a reason in `scanboard.json`,
-  not with a `// NOSONAR` comment. `scanboard tool sonarqube --open` opens SonarQube's own UI on the project, the
-  best way to explore duplications and complexity file by file.
-
-  **C# and VB.NET** need a build, so a repository with dotnet projects is analyzed by
-  [SonarScanner for .NET](https://github.com/SonarSource/sonar-scanner-msbuild) on this machine instead, with the
-  .NET SDK the project uses (its `global.json`) and its NuGet feeds. scanboard installs the scanner at a pinned
-  version into the data folder (from nuget.org, once), copies the files git sees (untracked ones included, as they
-  are now) into the data folder, builds each dotnet project there with the analysis, and lets the scanner analyze the
-  copy's other files too: one analysis of everything, nothing written into the repository (no `bin/`, `obj/` or
-  `.sonarqube/`), the copy removed after. Its Java comes from the SonarQube server. The build runs as `dotnet build`
-  does (restore from the project's feeds, MSBuild targets, source generators); the projects' own Roslyn analyzers'
-  warnings aren't imported. A project that doesn't build is named in the target and the others are analyzed; without
-  the .NET SDK, or when none builds, the rest is scanned as in any repository and the target says C# wasn't analyzed.
-  A repository of about 9,000 lines of C# and 2,000 of JavaScript in 7 projects takes about 35 s, the server
-  running.
+  The reports are merged into one SonarQube generic coverage report, `<dataDir>/sonarqube/coverage/coverage.xml`,
+  which SonarQube imports for every language. Paths become repository-relative with forward slashes (Vitest and
+  coverage.py on Windows write backslashes, ReportGenerator absolute paths). Only the files git sees are kept: no
+  files outside the repository, no generated code under `obj/`. Test files are left out too. A report older than
+  files it covers still counts, and the Coverage measure says how many changed since: run the tests again for a
+  current figure. Lines past a file's current end are dropped, because SonarQube would fail the whole analysis on
+  them. Without a report, coverage is "not imported", never SonarQube's 0%.
 
 ## What scanboard doesn't find
 

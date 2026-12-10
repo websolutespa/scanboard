@@ -22,24 +22,35 @@
  * images come from Docker Hub, pinned by digest, SonarScanner for .NET from nuget.org (once, at its pinned version), and
  * its Java from the SonarQube server. The sources are mounted read-only.
  *
+ * Coverage comes from the reports the project's tests wrote (sonarqube.coverage, LCOV or Cobertura): scanboard doesn't
+ * run the tests. They're merged into one SonarQube generic coverage report, <dataDir>/sonarqube/coverage/coverage.xml,
+ * which covers every language (JavaScript, TypeScript, Python, C#, ...), and a report older than files it covers is
+ * said to be.
+ *
  * Output in <dataDir>/sonarqube/: results.json (the issues and the measures, for `scanboard`; a hash of each issue's
  * code, never the code itself). Exit code: 0 clean · 1 issues · 2 usage error or Docker not running · 3 SonarQube
  * failed.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createSteps, fmt, openInBrowser } from './cli-steps.mjs';
 import { codeKeys } from './code-key.mjs';
 import { loadProjectOrExit, repositoryFiles } from './config.mjs';
+import { areaOfFile } from './findings.mjs';
 import {
   backoff,
   buildOutputGlobs,
+  COVERAGE_FILE,
+  coverageText,
   createServer,
   docker,
   dotnetBeginArgs,
   dotnetBuildArgs,
+  genericCoverageXml,
+  mergeCoverage,
+  readCoverage,
   METRICS,
   projectKey,
   readIssues,
@@ -61,6 +72,8 @@ import {
   startServer,
   stopServer,
   newPassword,
+  type CoverageReport,
+  type FileCoverage,
   type RawIssue,
   type RawRule,
   type SonarFileMeasure,
@@ -287,7 +300,13 @@ async function topFiles(api: SonarApi, metric: string): Promise<SonarFileMeasure
     .filter((f) => f.file && f.value > 0);
 }
 
-async function readResults(api: SonarApi, version: string, scanner: string, executedAt?: string): Promise<SonarqubeResults> {
+async function readResults(
+  api: SonarApi,
+  version: string,
+  scanner: string,
+  coverage: CoverageReport[],
+  executedAt?: string,
+): Promise<SonarqubeResults> {
   const issues: RawIssue[] = [];
   const rules: RawRule[] = [];
   let total = 0;
@@ -313,18 +332,91 @@ async function readResults(api: SonarApi, version: string, scanner: string, exec
     component: key,
     metricKeys: METRICS.join(','),
   });
+  const measures = readMeasures(measured.component.measures);
+  // without a report SonarQube counts every line as uncovered: a 0% that measures nothing
+  if (!coverage.some((r) => !r.problem)) {
+    delete measures.coverage;
+    delete measures.linesToCover;
+    delete measures.uncoveredLines;
+  }
   return {
     sonarqube: version,
     scanner,
     projectKey: key,
     analyzedAt: executedAt,
-    measures: readMeasures(measured.component.measures),
+    measures,
     mostComplex: await topFiles(api, 'cognitive_complexity'),
     mostDuplicated: await topFiles(api, 'duplicated_lines'),
     issues: readIssues(issues, rules, key, codeKeys(root)),
     notRead: Math.max(0, total - issues.length),
     notAnalyzed,
+    coverageReports: coverage,
   };
+}
+
+// ---------- coverage: the reports the tests wrote, as one report for the scanner
+
+/**
+ * Each report of sonarqube.coverage (LCOV or Cobertura), read and written as one generic coverage report
+ * (genericCoverageXml) into coverage/coverage.xml in the output folder: SonarQube imports that for every language. A
+ * relative path in a report is the test runner's: from Cobertura's <source> folders, the folder holding the report's
+ * folder (coverage/'s parent, where the tests ran), else the repository's root. Kept: the files git sees, tests aside
+ * (a file outside the repository, or the build's generated code under obj/, isn't analyzed).
+ */
+function prepareCoverage(): { file?: string; reports: CoverageReport[] } {
+  const dir = join(out, 'coverage');
+  rmSync(dir, { recursive: true, force: true });
+  const reports: CoverageReport[] = [];
+  const configured = project.config.sonarqube.coverage;
+  if (!configured.length) return { reports };
+  const seen = new Set(repositoryFiles(root));
+  const merged = new Map<string, FileCoverage>();
+  for (const path of configured) {
+    const abs = resolve(root, path);
+    let text: string;
+    let written: number;
+    try {
+      text = readFileSync(abs, 'utf8');
+      written = statSync(abs).mtimeMs;
+    } catch {
+      reports.push({ path, problem: 'not found (run the tests with coverage first)' });
+      continue;
+    }
+    const read = readCoverage(text);
+    if (!read) {
+      reports.push({ path, problem: 'neither LCOV nor Cobertura XML' });
+      continue;
+    }
+    const bases = [...read.sources.map((s) => resolve(root, s.replace(/\\/g, '/'))), dirname(dirname(abs)), root];
+    const locate = (file: string) => {
+      const p = file.replace(/\\/g, '/');
+      for (const candidate of isAbsolute(p) ? [p] : bases.map((b) => resolve(b, p))) {
+        const r = relative(root, candidate).replace(/\\/g, '/');
+        if (seen.has(r) && areaOfFile(r, project.config.areas) !== 'tests') return r;
+      }
+      return undefined;
+    };
+    const files = new Set<string>();
+    for (const [file, lines] of read.files) {
+      const r = locate(file);
+      if (!r) continue;
+      files.add(r);
+      mergeCoverage(merged, r, lines);
+    }
+    if (!files.size) {
+      reports.push({ path, format: read.format, problem: 'none of its files is in the repository (tests aside)' });
+      continue;
+    }
+    const changedSince = [...files].filter((f) => statSync(join(root, f)).mtimeMs > written).length;
+    reports.push({ path, format: read.format, files: files.size, changedSince });
+  }
+  if (!merged.size) return { reports };
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, COVERAGE_FILE);
+  // SonarQube's count: "a\nb\n" has 3 lines
+  const lineCount = (f: string) => readFileSync(join(root, f), 'utf8').split('\n').length;
+  writeFileSync(file, genericCoverageXml(merged, lineCount));
+  return { file, reports };
 }
 
 // ---------- C# and VB.NET: SonarScanner for .NET on a copy of the repository
@@ -399,7 +491,7 @@ function copyRepository(files: string[], dest: string): void {
  * The analysis of everything, C# and VB.NET included: begin, a build of each dotnet project in the copy, end. False when
  * it can't run (no SDK, the scanner not installable, no project built): the CLI scanner runs instead.
  */
-function dotnetScan(hostUrl: string, token: string): boolean {
+function dotnetScan(hostUrl: string, token: string, coverage: string | undefined): boolean {
   const all = 'C# and VB.NET';
   if (spawnSync('dotnet', ['--version'], { encoding: 'utf8' }).status !== 0) {
     notAnalyzed.push(`${all}: the .NET SDK isn't installed (SonarScanner for .NET builds the projects)`);
@@ -431,7 +523,7 @@ function dotnetScan(hostUrl: string, token: string): boolean {
     rmSync(work, { recursive: true, force: true });
     mkdirSync(work, { recursive: true });
     const exclusions = [...project.config.sonarqube.exclusions, ...buildOutputGlobs(files.filter((f) => /\.(cs|fs|vb)proj$/.test(f)))];
-    const begin = dotnetBeginArgs({ key, name: basename(root) || key, hostUrl, copy, exclusions });
+    const begin = dotnetBeginArgs({ key, name: basename(root) || key, hostUrl, copy, exclusions, coverage });
     log(`$ dotnet-sonarscanner ${begin.join(' ')}`);
     const b = spawnSync(scanner.exe, begin, { cwd: work, env: scannerEnv, stdio: ['ignore', 'inherit', 'inherit'] });
     if (b.status !== 0) throw new Failure(`SonarScanner for .NET's begin step exited with ${b.status ?? b.signal ?? b.error?.message}`);
@@ -486,13 +578,22 @@ async function main(): Promise<number> {
   const server = await step('SonarQube server', ensureServer);
 
   let scanner = SONAR_SCANNER_VERSION;
+  let coverage: CoverageReport[] = [];
   const before = await step('Scan', async () => {
     const previous = await lastTask(server.api);
+    const prepared = prepareCoverage();
+    coverage = prepared.reports;
+    for (const r of coverage)
+      log(
+        r.problem
+          ? `  coverage: ${r.path} ${r.problem}`
+          : `  coverage: ${r.path} (${r.format}), ${r.files} file(s)${r.changedSince ? `, ${r.changedSince} changed since it was written` : ''}`,
+      );
     // a token for this scan alone, revoked whatever happens
     const name = `scanboard-${key}-${Date.now()}`;
     const { token } = await server.api.call<{ token: string }>('POST', 'api/user_tokens/generate', { name, type: 'GLOBAL_ANALYSIS_TOKEN' });
     try {
-      if (dotnetProjects.length && dotnetScan(server.base, token)) {
+      if (dotnetProjects.length && dotnetScan(server.base, token, prepared.file)) {
         scanner = `SonarScanner for .NET ${SONAR_SCANNER_DOTNET_VERSION}`;
         return previous;
       }
@@ -503,6 +604,7 @@ async function main(): Promise<number> {
         exclusions: project.config.sonarqube.exclusions,
         tests: project.config.areas.tests,
         dataInProject: project.dataInProject,
+        coverageDir: prepared.file && dirname(prepared.file),
       });
       log(`$ docker ${dockerArgs.join(' ')}`);
       // the token by name only (-e SONAR_TOKEN): never on a command line
@@ -525,7 +627,7 @@ async function main(): Promise<number> {
 
   const version = (await serverStatus(server.base))?.version ?? SONARQUBE_VERSION;
   const results = await step('Read results', async () => {
-    const r = await readResults(server.api, version, scanner, done.executedAt);
+    const r = await readResults(server.api, version, scanner, coverage, done.executedAt);
     writeFileSync(resultsPath, JSON.stringify(r, null, 2));
     return r;
   });
@@ -541,6 +643,8 @@ async function main(): Promise<number> {
   console.log(
     `Maintainability ${m.ratings.maintainability ?? '—'} · reliability ${m.ratings.reliability ?? '—'} · duplication ${m.duplicatedLinesDensity ?? 0}% · cognitive complexity ${m.cognitiveComplexity ?? 0} · technical debt ${m.technicalDebtMinutes ?? 0} min`,
   );
+  const covered = coverageText(m, results.coverageReports);
+  if (covered) console.log(`Coverage: ${covered}`);
   for (const n of results.notAnalyzed) console.log(`Not analyzed: ${n}`);
   const SHOWN = 50;
   for (const i of results.issues.slice(0, SHOWN)) {

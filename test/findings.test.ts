@@ -770,9 +770,13 @@ describe('code quality', () => {
           debtRatio: 0.4,
           ratings: { maintainability: 'A', reliability: 'D' },
           languages: { web: 66, ts: 8116 },
+          coverage: 62.5,
+          linesToCover: 4000,
+          uncoveredLines: 1500,
         },
         mostComplex: [{ file: 'src/run.mts', value: 120 }],
         mostDuplicated: [{ file: 'src/a b.ts', value: 30 }],
+        coverageReports: [{ path: 'coverage/lcov.info', files: 40, changedSince: 0 }],
       },
     },
   };
@@ -788,8 +792,9 @@ describe('code quality', () => {
     expect(s.quality.suppressed.map((x) => x.finding)).toEqual([quality[1]]);
   });
 
-  it('the measures: ratings, sizes, per function, duplication, debt in 8-hour days; missing ones left out', () => {
-    expect(measureRows(results.sonarqube!.quality!.measures)).toEqual([
+  it('the measures: ratings, sizes, per function, duplication, debt in 8-hour days, coverage; missing ones left out', () => {
+    const q = results.sonarqube!.quality!;
+    expect(measureRows(q.measures, q.coverageReports)).toEqual([
       { label: 'Maintainability rating', value: 'A', rating: 'A' },
       { label: 'Reliability rating', value: 'D', rating: 'D' },
       { label: 'Lines of code', value: '8,201 (ts 8,116 · web 66)' },
@@ -798,7 +803,10 @@ describe('code quality', () => {
       { label: 'Cognitive complexity', value: '800 (2.0 per function)' },
       { label: 'Duplicated lines', value: '1.4% (7 duplicated block(s))' },
       { label: 'Technical debt', value: '2d 2h (0.4% of the time to write the code)' },
+      { label: 'Coverage', value: '62.5%, 2,500 of 4,000 lines (from coverage/lcov.info)' },
     ]);
+    // results from before coverage: no row
+    expect(measureRows(q.measures).map((r) => r.label)).not.toContain('Coverage');
     expect(measureRows({ complexity: 5, ratings: {}, languages: {} })).toEqual([{ label: 'Cyclomatic complexity', value: '5' }]);
     expect([0, 45, 60, 320, 480, 545].map(fmtDebt)).toEqual(['0min', '45min', '1h', '5h 20min', '1d', '1d 1h']);
   });
@@ -811,6 +819,7 @@ describe('code quality', () => {
     expect(security).not.toMatch(/\| \[sonarqube-/);
     expect(rest).toContain('### Measures (SonarQube)');
     expect(rest).toContain('| Reliability rating | D |');
+    expect(rest).toContain('| Coverage | 62.5%, 2,500 of 4,000 lines (from coverage/lcov.info) |');
     expect(rest).toContain('| [src/run.mts](../../src/run.mts) | 120 |');
     expect(rest).toContain('| [src/a b.ts](../../src/a%20b.ts) | 30 |');
     expect(rest).toContain(`### Open quality findings (${quality.length})`);

@@ -97,7 +97,14 @@ export interface ScanTarget {
   tests: string[];
   /** the data folder's path in the project, when it's inside: left out even when git doesn't ignore it */
   dataInProject?: string;
+  /** the folder holding the coverage report scanboard wrote (prepared by the scan): mounted beside the sources */
+  coverageDir?: string;
 }
+
+/** Where scannerRunArgs mounts the coverage report's folder in the scanner's container. */
+const COVERAGE_MOUNT = '/tmp/coverage';
+/** The coverage report scanboard writes for the scanner (genericCoverageXml), in that folder. */
+export const COVERAGE_FILE = 'coverage.xml';
 
 /**
  * `docker run` for the scanner: the repository mounted read-only, the analyzers' cache, the token by name only.
@@ -120,6 +127,7 @@ export function scannerRunArgs(t: ScanTarget): string[] {
     `type=bind,source=${t.root},target=/usr/src,readonly`,
     '--mount',
     `type=volume,source=${CACHE_VOLUME},target=/opt/sonar-scanner/.sonar/cache`,
+    ...(t.coverageDir ? ['--mount', `type=bind,source=${t.coverageDir},target=${COVERAGE_MOUNT},readonly`] : []),
     SONAR_SCANNER_IMAGE,
     prop('host.url', `http://${SERVER}:9000`),
     prop('projectKey', t.key),
@@ -130,7 +138,181 @@ export function scannerRunArgs(t: ScanTarget): string[] {
     prop('exclusions', [...excluded, ...tests]),
     prop('test.exclusions', excluded),
     prop('working.directory', '/tmp/scannerwork'),
+    ...(t.coverageDir ? [prop('coverageReportPaths', `${COVERAGE_MOUNT}/${COVERAGE_FILE}`)] : []),
   ];
+}
+
+// ---------- coverage: the reports the project's tests wrote, as SonarQube's generic coverage
+
+/** A coverage report as the scan read it (sonarqube.coverage): how much of the repository it covers, how current it is. */
+export interface CoverageReport {
+  /** as configured */
+  path: string;
+  /** what it was read as */
+  format?: 'LCOV' | 'Cobertura';
+  /** the files of the repository it has lines for */
+  files?: number;
+  /** of those, the ones changed since the report was written: their lines may no longer match it */
+  changedSince?: number;
+  /** why it wasn't imported */
+  problem?: string;
+}
+
+/** One line of a file, as the tests ran it: how often, and its branches (conditions) if it has any. */
+export interface LineCoverage {
+  hits: number;
+  branches?: number;
+  coveredBranches?: number;
+}
+
+/** A file's lines, by number. */
+export type FileCoverage = Map<number, LineCoverage>;
+
+/** A report read: its files by the path it gives them (relative to where the tests ran, or absolute), and where to look. */
+export interface ReadCoverage {
+  format: 'LCOV' | 'Cobertura';
+  files: Map<string, FileCoverage>;
+  /** Cobertura's <source> folders: what its relative file names are relative to */
+  sources: string[];
+}
+
+/** Two readings of one line (a report's two records, two reports, a class's methods and the class): the most of each. */
+function addLine(file: FileCoverage, n: number, l: LineCoverage): void {
+  if (!Number.isInteger(n) || n < 1) return;
+  const was = file.get(n);
+  if (!was) {
+    file.set(n, { ...l });
+    return;
+  }
+  was.hits = Math.max(was.hits, l.hits);
+  if (l.branches) {
+    was.branches = Math.max(was.branches ?? 0, l.branches);
+    was.coveredBranches = Math.max(was.coveredBranches ?? 0, l.coveredBranches ?? 0);
+  }
+}
+
+/** `files`' entry for `path`, made if it's new. */
+function fileOf(files: Map<string, FileCoverage>, path: string): FileCoverage {
+  let f = files.get(path);
+  if (!f) files.set(path, (f = new Map()));
+  return f;
+}
+
+/** Every line of `from` into `into`'s entry for `path` (addLine's rule where both have it). */
+export function mergeCoverage(into: Map<string, FileCoverage>, path: string, from: FileCoverage): void {
+  const f = fileOf(into, path);
+  for (const [n, l] of from) addLine(f, n, l);
+}
+
+/**
+ * LCOV (Vitest, Jest, c8, nyc, coverage.py's `coverage lcov`, coverlet, ReportGenerator): DA for the lines, BRDA for
+ * the branches (`-` for a branch never reached).
+ */
+function readLcov(text: string): Map<string, FileCoverage> {
+  const files = new Map<string, FileCoverage>();
+  let file: FileCoverage | undefined;
+  const branches = new Map<number, LineCoverage>();
+  const close = () => {
+    if (file) for (const [n, b] of branches) addLine(file, n, b);
+    branches.clear();
+    file = undefined;
+  };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('SF:')) {
+      close();
+      file = fileOf(files, line.slice(3).trim());
+    } else if (line === 'end_of_record') close();
+    else if (file && line.startsWith('DA:')) {
+      const [n, hits] = line.slice(3).split(',');
+      addLine(file, Number(n), { hits: Math.max(0, Number(hits) || 0) });
+    } else if (file && line.startsWith('BRDA:')) {
+      const [n, , , taken] = line.slice(5).split(',');
+      const b = branches.get(Number(n)) ?? { hits: 0, branches: 0, coveredBranches: 0 };
+      b.branches = (b.branches ?? 0) + 1;
+      if (Number(taken) > 0) b.coveredBranches = (b.coveredBranches ?? 0) + 1;
+      branches.set(Number(n), b);
+    }
+  }
+  close();
+  return files;
+}
+
+const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const unescapeXml = (s: string) =>
+  s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (m, e: string) => {
+    if (e[0] !== '#') return XML_ENTITIES[e] ?? m;
+    return String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? Number.parseInt(e.slice(2), 16) : Number(e.slice(1)));
+  });
+const escapeXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+
+/** A tag's attributes. */
+function attributes(tag: string): Record<string, string> {
+  const a: Record<string, string> = {};
+  for (const m of tag.matchAll(/([\w:-]+)="([^"]*)"/g)) a[m[1]] = unescapeXml(m[2]);
+  return a;
+}
+
+/**
+ * Cobertura XML (coverage.py's `coverage xml`, coverlet, PHPUnit's --coverage-cobertura): each <class>'s <line>s, a
+ * branch's conditions in condition-coverage ("50% (1/2)"). A class's lines come twice (its methods', then its own) and a
+ * file can have several classes: they merge.
+ */
+function readCobertura(text: string): ReadCoverage {
+  const files = new Map<string, FileCoverage>();
+  const sources = [...text.matchAll(/<source>([^<]*)<\/source>/g)].map((m) => unescapeXml(m[1].trim())).filter(Boolean);
+  let file: FileCoverage | undefined;
+  for (const m of text.matchAll(/<(class|line)\s([^>]*)>/g)) {
+    const a = attributes(m[2]);
+    if (m[1] === 'class') {
+      file = a.filename ? fileOf(files, a.filename) : undefined;
+      continue;
+    }
+    if (!file) continue;
+    const l: LineCoverage = { hits: Math.max(0, Number(a.hits) || 0) };
+    const conditions = /\((\d+)\/(\d+)\)/.exec(a['condition-coverage'] ?? '');
+    if (a.branch?.toLowerCase() === 'true' && conditions && Number(conditions[2]) > 0) {
+      l.branches = Number(conditions[2]);
+      l.coveredBranches = Math.min(Number(conditions[1]), l.branches);
+    }
+    addLine(file, Number(a.number), l);
+  }
+  return { format: 'Cobertura', files, sources };
+}
+
+/** The report's format, by its start: Cobertura's <coverage line-rate=…>, or LCOV's records (TN:, SF:). */
+export function readCoverage(text: string): ReadCoverage | undefined {
+  const head = text.slice(0, 4096);
+  const tag = head.indexOf('<coverage');
+  if (tag >= 0) {
+    const end = head.indexOf('>', tag);
+    return head.slice(tag, end < 0 ? undefined : end).includes('line-rate=') ? readCobertura(text) : undefined;
+  }
+  if (!text.split(/\r?\n/, 50).some((l) => l.startsWith('SF:') || l.startsWith('TN:'))) return undefined;
+  return { format: 'LCOV', files: readLcov(text), sources: [] };
+}
+
+/**
+ * SonarQube's generic coverage (sonar.coverageReportPaths), which it imports for every language: the files by their
+ * repository-relative path, which the scanner resolves against its base folder. A line past the file's end (a report
+ * older than the file) would fail the whole analysis: `lineCount` leaves those out.
+ */
+export function genericCoverageXml(files: Map<string, FileCoverage>, lineCount: (path: string) => number = () => Infinity): string {
+  const out = ['<coverage version="1">'];
+  for (const path of [...files.keys()].sort(byCodeUnit)) {
+    const last = lineCount(path);
+    const lines = [...files.get(path)!].filter(([n]) => n <= last).sort((a, b) => a[0] - b[0]);
+    if (!lines.length) continue;
+    out.push(`  <file path="${escapeXml(path)}">`);
+    for (const [n, l] of lines) {
+      const covered = l.hits > 0 || (l.coveredBranches ?? 0) > 0;
+      const branches = l.branches ? ` branchesToCover="${l.branches}" coveredBranches="${l.coveredBranches ?? 0}"` : '';
+      out.push(`    <lineToCover lineNumber="${n}" covered="${covered}"${branches}/>`);
+    }
+    out.push('  </file>');
+  }
+  out.push('</coverage>');
+  return `${out.join('\n')}\n`;
 }
 
 // ---------- C# and VB.NET: SonarScanner for .NET, on this machine
@@ -160,6 +342,8 @@ export interface DotnetScanTarget {
   copy: string;
   /** sonarqube.exclusions, and the build output (buildOutputGlobs) */
   exclusions: string[];
+  /** the coverage report scanboard wrote, on this machine; its paths are relative, so they resolve in the copy */
+  coverage?: string;
 }
 
 /**
@@ -182,6 +366,7 @@ export function dotnetBeginArgs(t: DotnetScanTarget): string[] {
     d('cs.roslyn.ignoreIssues', 'true'),
     d('vbnet.roslyn.ignoreIssues', 'true'),
     d('exclusions', [...ALWAYS_EXCLUDED, ...t.exclusions]),
+    ...(t.coverage ? [d('coverageReportPaths', t.coverage)] : []),
   ];
 }
 
@@ -407,6 +592,10 @@ export interface SonarMeasures {
   ratings: { maintainability?: string; reliability?: string };
   /** lines of code per SonarQube language key: { ts: 7393, css: 40 } */
   languages: Record<string, number>;
+  /** % of the lines and conditions to cover that the tests ran: only from an imported report (else SonarQube says 0) */
+  coverage?: number;
+  linesToCover?: number;
+  uncoveredLines?: number;
 }
 
 export interface SonarFileMeasure {
@@ -429,6 +618,8 @@ export interface SonarqubeResults {
   notRead: number;
   /** what this scan couldn't analyze, and why: C# and VB.NET without the .NET SDK, a dotnet project that didn't build */
   notAnalyzed: string[];
+  /** the coverage reports configured, read or not (absent in results from before 0.9) */
+  coverageReports?: CoverageReport[];
 }
 
 /** The metrics measures() asks for: MQR mode's where it has its own (the ratings and the debt), the classic ones as fallback. */
@@ -446,6 +637,9 @@ export const METRICS = [
   'software_quality_maintainability_rating',
   'software_quality_reliability_rating',
   'ncloc_language_distribution',
+  'coverage',
+  'lines_to_cover',
+  'uncovered_lines',
 ];
 
 const RATING = ['A', 'B', 'C', 'D', 'E'];
@@ -478,7 +672,33 @@ export function readMeasures(measures: { metric: string; value?: string }[]): So
       reliability: ratingLetter(m.get('software_quality_reliability_rating')),
     },
     languages,
+    coverage: num('coverage'),
+    linesToCover: num('lines_to_cover'),
+    uncoveredLines: num('uncovered_lines'),
   };
+}
+
+/**
+ * The coverage measure in words, for the reports and the console: the percentage and the reports it comes from, with
+ * what makes it doubtful (a report older than files it covers); or why there is none. Undefined for results that
+ * predate coverage.
+ */
+export function coverageText(m: SonarMeasures, reports: CoverageReport[] | undefined): string | undefined {
+  if (!reports) return undefined;
+  if (!reports.length) return 'not imported ("sonarqube.coverage" is empty)';
+  const n = (x: number) => x.toLocaleString('en-GB');
+  const read = reports.filter((r) => !r.problem);
+  const problems = reports.filter((r) => r.problem).map((r) => `${r.path}: ${r.problem}`);
+  if (!read.length) return `not imported (${problems.join('; ')})`;
+  if (m.coverage === undefined) return `not measured: SonarQube analyzed none of the files in ${read.map((r) => r.path).join(', ')}`;
+  const lines =
+    m.linesToCover !== undefined && m.uncoveredLines !== undefined
+      ? `, ${n(m.linesToCover - m.uncoveredLines)} of ${n(m.linesToCover)} lines`
+      : '';
+  const stale = read
+    .filter((r) => r.changedSince)
+    .map((r) => `${r.path} is older than ${r.changedSince} of its ${r.files} files: run the tests again`);
+  return `${m.coverage}%${lines} (from ${read.map((r) => r.path).join(', ')})${[...stale, ...problems].map((x) => `; ${x}`).join('')}`;
 }
 
 /** One issue as api/issues/search gives it (the fields read here). */

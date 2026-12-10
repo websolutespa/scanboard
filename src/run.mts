@@ -987,7 +987,12 @@ const runSonarqube: Runner = async (logFile) => {
     tool: `SonarQube ${results.sonarqube}`,
     report: rel(resultsPath),
     findings: fromSonarqube(results, areas),
-    quality: { measures: results.measures, mostComplex: results.mostComplex, mostDuplicated: results.mostDuplicated },
+    quality: {
+      measures: results.measures,
+      mostComplex: results.mostComplex,
+      mostDuplicated: results.mostDuplicated,
+      coverageReports: results.coverageReports,
+    },
   });
 };
 

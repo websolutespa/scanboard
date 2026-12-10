@@ -21,6 +21,11 @@
   code**: `--fail-on` and `--baseline` leave them out, the baseline doesn't keep them, the severity tiles and "Open
   findings" count security only. `findings.json` has them in a `quality` list (`open` stays security), the
   measures in the check's `checks` entry; `findings.sarif` in a SonarQube run of its own, rules tagged `quality`.
+- **Coverage, from the tests' own report.** `sonarqube.coverage` (default: each project's `coverage/lcov.info`)
+  reads LCOV or Cobertura XML, so JavaScript, TypeScript, Python and C# are covered alike. The reports are merged
+  into SonarQube's generic coverage format, with paths SonarQube can resolve and only the files git sees. scanboard
+  doesn't run the tests. The Coverage measure says where it comes from and how many of its
+  files changed since it was written, or why there is none ("not imported", never SonarQube's 0%).
 - **`scanboard tool sonarqube`**: the scan on its own; `--open` opens SonarQube's UI on the project, `--stop` stops the
   server, `--keep-server` keeps it this once.
 - **`doctor`, with `sonarqube` in `checks`:** the memory Docker can use (a warning below 4 GB, a note below 6), the

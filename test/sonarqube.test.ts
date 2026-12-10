@@ -5,21 +5,24 @@
  * its password never on a command line, the scanner's arguments and token, the results written, what's printed, the
  * server stopped or not at the end, and the exit codes.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { codeKeys } from '../src/code-key.mjs';
 import {
   backoff,
   buildOutputGlobs,
+  coverageText,
   CACHE_VOLUME,
   DATA_VOLUME,
   dotnetBeginArgs,
   dotnetBuildArgs,
+  genericCoverageXml,
   projectKey,
   ratingLetter,
   readIssues,
   readMeasures,
+  readCoverage,
   scannerRunArgs,
   serverPort,
   serverState,
@@ -32,6 +35,7 @@ import {
   testGlobs,
   type Docker,
   type RawIssue,
+  type SonarqubeResults,
 } from '../src/sonarqube-server.mjs';
 import { calls, fakeTools, runScript, tempRepo, tool, type Call, type Handler, type Reply } from './harness.mjs';
 
@@ -74,6 +78,8 @@ interface FakeSonar {
   revoked: string[];
   /** every request: method and path */
   requests: string[];
+  /** measures api/measures/component answers besides the sample's (coverage) */
+  measures?: { metric: string; value: string }[];
 }
 
 function fakeSonar(o: Partial<FakeSonar> = {}): FakeSonar {
@@ -143,7 +149,7 @@ function stubFetch(s: FakeSonar) {
         return json({ paging: { pageIndex: p, pageSize: ps, total: s.total ?? s.issues.length }, issues: page, rules: ISSUES.rules });
       }
       case 'api/measures/component':
-        return json(MEASURES);
+        return json({ component: { ...MEASURES.component, measures: [...MEASURES.component.measures, ...(s.measures ?? [])] } });
       case 'api/measures/component_tree':
         // the duplicated-lines tree: no file has any
         return json(params.get('metricKeys') === 'cognitive_complexity' ? TREE : { components: [] });
@@ -698,6 +704,131 @@ describe('scanboard tool sonarqube: a scan', () => {
   });
 });
 
+describe('scanboard tool sonarqube: coverage', () => {
+  const COVERED = [
+    { metric: 'coverage', value: '41.5' },
+    { metric: 'lines_to_cover', value: '200' },
+    { metric: 'uncovered_lines', value: '117' },
+  ];
+
+  it('coverage/lcov.info as Vitest writes it on Windows: as generic coverage, mounted for the scanner, the files changed since counted', async () => {
+    const t = setup({ files: { 'src/b.ts': 'export const b = 2;\n' }, sonar: { measures: COVERED } });
+    const lcov = (file: string) => `TN:\nSF:${file}\nDA:1,1\nLF:1\nLH:1\nend_of_record\n`;
+    mkdirSync(join(t.repo, 'coverage'));
+    const report = join(t.repo, 'coverage', 'lcov.info');
+    // relative with backslashes, absolute in the repository, and one outside it (left out)
+    writeFileSync(report, lcov('src\\a.ts') + lcov(join(t.repo, 'src', 'b.ts')) + lcov('../elsewhere/c.ts'));
+    // written before src/b.ts last changed
+    const old = new Date(Date.now() - 3_600_000);
+    utimesSync(report, old, old);
+    utimesSync(join(t.repo, 'src', 'a.ts'), old, old);
+    const r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+
+    const out = join(t.repo, '.scanboard', 'sonarqube', 'coverage');
+    const args = scannerCall().args;
+    expect(args).toContain(`type=bind,source=${out},target=/tmp/coverage,readonly`);
+    expect(args).toContain('-Dsonar.coverageReportPaths=/tmp/coverage/coverage.xml');
+    const line1 = '    <lineToCover lineNumber="1" covered="true"/>';
+    expect(readFileSync(join(out, 'coverage.xml'), 'utf8')).toBe(
+      [
+        '<coverage version="1">',
+        '  <file path="src/a.ts">',
+        line1,
+        '  </file>',
+        '  <file path="src/b.ts">',
+        line1,
+        '  </file>',
+        '</coverage>',
+        '',
+      ].join('\n'),
+    );
+    expect(r.out).toContain('  coverage: coverage/lcov.info (LCOV), 2 file(s), 1 changed since it was written');
+    expect(r.out).toContain(
+      'Coverage: 41.5%, 83 of 200 lines (from coverage/lcov.info); coverage/lcov.info is older than 1 of its 2 files: run the tests again',
+    );
+    expect(JSON.parse(readFileSync(t.results, 'utf8'))).toMatchObject({
+      measures: { coverage: 41.5, linesToCover: 200, uncoveredLines: 117 },
+      coverageReports: [{ path: 'coverage/lcov.info', format: 'LCOV', files: 2, changedSince: 1 }],
+    });
+  });
+
+  it("Python's Cobertura and .NET's LCOV merged: the files git sees, tests aside, no line past a file's end", async () => {
+    const t = setup({
+      files: {
+        '.gitignore': '/.scanboard/\nobj/\n',
+        'scanboard.json': JSON.stringify({ sonarqube: { coverage: ['coverage/coverage.xml', 'coverage/lcov.info'] } }),
+        'pkg/app.py': 'a = 1\nif a:\n    b = 2\n',
+        'tests/test_app.py': 'def test(): pass\n',
+        'obj/Gen.g.cs': '// generated\n',
+      },
+      sonar: { measures: COVERED },
+    });
+    const line = (n: number, hits: number, extra = '') => `<line number="${n}" hits="${hits}" branch="False"${extra}/>`;
+    const cobertura = [
+      '\uFEFF<?xml version="1.0" ?>',
+      '<coverage version="7.6" line-rate="0.75" branch-rate="0.5">',
+      `  <sources><source>${join(t.repo, 'pkg')}</source></sources>`,
+      '  <packages><package name="pkg"><classes>',
+      // a class's lines twice, its methods' then its own; line 9 is past the file's end (the report is older)
+      `    <class name="app.py" filename="app.py"><methods><method name="m"><lines>${line(1, 1)}</lines></method></methods>`,
+      `      <lines>${line(1, 1)}<line number="2" hits="1" branch="True" condition-coverage="50% (1/2)"/>${line(3, 0)}${line(9, 1)}</lines></class>`,
+      `    <class name="test_app.py" filename="${join(t.repo, 'tests', 'test_app.py')}"><lines>${line(1, 1)}</lines></class>`,
+      '  </classes></package></packages>',
+      '</coverage>',
+    ].join('\n');
+    const lcov = (file: string, body: string) => `SF:${file}\n${body}end_of_record\n`;
+    mkdirSync(join(t.repo, 'coverage'));
+    writeFileSync(join(t.repo, 'coverage', 'coverage.xml'), cobertura);
+    // ReportGenerator's: absolute paths, the build's generated code (git ignores obj/) left out
+    writeFileSync(
+      join(t.repo, 'coverage', 'lcov.info'),
+      lcov(join(t.repo, 'obj', 'Gen.g.cs'), 'DA:1,1\n') + lcov(join(t.repo, 'src', 'a.ts'), 'DA:1,0\nBRDA:1,0,0,1\nBRDA:1,0,1,-\n'),
+    );
+    const r = await t.run();
+    expect(r.code, r.out + r.err).toBe(1);
+    expect(readFileSync(join(t.repo, '.scanboard', 'sonarqube', 'coverage', 'coverage.xml'), 'utf8')).toBe(
+      [
+        '<coverage version="1">',
+        '  <file path="pkg/app.py">',
+        '    <lineToCover lineNumber="1" covered="true"/>',
+        '    <lineToCover lineNumber="2" covered="true" branchesToCover="2" coveredBranches="1"/>',
+        '    <lineToCover lineNumber="3" covered="false"/>',
+        '  </file>',
+        '  <file path="src/a.ts">',
+        '    <lineToCover lineNumber="1" covered="true" branchesToCover="2" coveredBranches="1"/>',
+        '  </file>',
+        '</coverage>',
+        '',
+      ].join('\n'),
+    );
+    expect(r.out).toContain('  coverage: coverage/coverage.xml (Cobertura), 1 file(s)');
+    expect(r.out).toContain('  coverage: coverage/lcov.info (LCOV), 1 file(s)');
+    expect(r.out).toContain('Coverage: 41.5%, 83 of 200 lines (from coverage/coverage.xml, coverage/lcov.info)');
+  });
+
+  it("no report: nothing mounted, SonarQube's 0% left out, and why; one that isn't LCOV, or covers nothing here, said so", async () => {
+    const t = setup({ sonar: { measures: [{ metric: 'coverage', value: '0.0' }] } });
+    const r = await t.run();
+    expect(scannerCall().args.join(' ')).not.toMatch(/coverage/);
+    expect(r.out).toContain('Coverage: not imported (coverage/lcov.info: not found (run the tests with coverage first))');
+    const results = JSON.parse(readFileSync(t.results, 'utf8')) as SonarqubeResults;
+    expect(results.measures.coverage).toBeUndefined();
+
+    const u = setup({
+      files: {
+        'scanboard.json': JSON.stringify({ sonarqube: { coverage: ['coverage/cobertura.xml', 'other/lcov.info'] } }),
+        'coverage/cobertura.xml': '<?xml version="1.0"?>\n<coverage version="1"><file path="a.ts"/></coverage>\n',
+        'other/lcov.info': 'SF:/nowhere/x.ts\nend_of_record\n',
+      },
+    });
+    const again = await u.run();
+    expect(again.out).toContain(
+      'Coverage: not imported (coverage/cobertura.xml: neither LCOV nor Cobertura XML; other/lcov.info: none of its files is in the repository (tests aside))',
+    );
+  });
+});
+
 describe('scanboard tool sonarqube: dotnet projects, with SonarScanner for .NET', () => {
   const files = {
     '.gitignore': '/.scanboard/\n*.log\n',
@@ -989,6 +1120,61 @@ describe('sonarqube-server: the pure parts', () => {
     ]);
   });
 
+  it('coverage: LCOV and Cobertura read, merged line by line, written as generic coverage; and in words', () => {
+    expect(readCoverage('<?xml version="1.0"?>\n<coverage version="1"/>')).toBeUndefined();
+    expect(readCoverage('just text')).toBeUndefined();
+    // LCOV: a file's two records merged (the most of each), branches counted, "-" never taken
+    const lcov = readCoverage(
+      'TN:\r\nSF:src\\a.ts\r\nDA:1,0\r\nDA:2,3\r\nBRDA:2,0,0,1\r\nBRDA:2,0,1,-\r\nBRDA:2,0,2,0\r\nend_of_record\r\nSF:src\\a.ts\r\nDA:1,2\r\nend_of_record\r\n',
+    )!;
+    expect(lcov.format).toBe('LCOV');
+    expect([...lcov.files.keys()]).toEqual(['src\\a.ts']);
+    expect([...lcov.files.get('src\\a.ts')!]).toEqual([
+      [1, { hits: 2 }],
+      [2, { hits: 3, branches: 3, coveredBranches: 1 }],
+    ]);
+    // Cobertura: its sources, a file name with an entity, a class's lines twice
+    const cob = readCoverage(
+      '<coverage line-rate="1"><sources><source> /r/src </source></sources><class filename="a&amp;b.py"><lines><line number="4" hits="0"/></lines>' +
+        '<lines><line number="4" hits="5" branch="true" condition-coverage="100% (2/2)"/></lines></class><class name="x"><line number="1" hits="1"/></class></coverage>',
+    )!;
+    expect(cob.format).toBe('Cobertura');
+    expect(cob.sources).toEqual(['/r/src']);
+    expect([...cob.files]).toEqual([['a&b.py', new Map([[4, { hits: 5, branches: 2, coveredBranches: 2 }]])]]);
+    // generic coverage: sorted, escaped, no line past the file's end, a file with none left out
+    expect(genericCoverageXml(cob.files)).toContain('<file path="a&amp;b.py">');
+    expect(genericCoverageXml(new Map([...lcov.files, ['b.ts', new Map([[7, { hits: 1 }]])]]), (p) => (p === 'b.ts' ? 6 : 1))).toBe(
+      [
+        '<coverage version="1">',
+        '  <file path="src\\a.ts">',
+        '    <lineToCover lineNumber="1" covered="true"/>',
+        '  </file>',
+        '</coverage>',
+        '',
+      ].join('\n'),
+    );
+
+    const m = { ratings: {}, languages: {}, coverage: 80, linesToCover: 1000, uncoveredLines: 200 };
+    expect(coverageText(m, undefined)).toBeUndefined();
+    expect(coverageText(m, [])).toBe('not imported ("sonarqube.coverage" is empty)');
+    expect(coverageText(m, [{ path: 'web/coverage/lcov.info', files: 3, changedSince: 0 }])).toBe(
+      '80%, 800 of 1,000 lines (from web/coverage/lcov.info)',
+    );
+    expect(coverageText({ ratings: {}, languages: {} }, [{ path: 'coverage/lcov.info', files: 1, changedSince: 0 }])).toBe(
+      'not measured: SonarQube analyzed none of the files in coverage/lcov.info',
+    );
+    // the scanner and SonarScanner for .NET: the report, when there is one
+    expect(scannerRunArgs({ root: '/r', key: 'k', exclusions: [], tests: [], coverageDir: '/d/cov' })).toEqual(
+      expect.arrayContaining([
+        'type=bind,source=/d/cov,target=/tmp/coverage,readonly',
+        '-Dsonar.coverageReportPaths=/tmp/coverage/coverage.xml',
+      ]),
+    );
+    expect(dotnetBeginArgs({ key: 'k', name: 'n', hostUrl: 'h', copy: '/c', exclusions: [], coverage: '/d/cov/coverage.xml' })).toContain(
+      '/d:sonar.coverageReportPaths=/d/cov/coverage.xml',
+    );
+  });
+
   it('readMeasures: MQR metrics first, the classic ones as fallback, ratings as letters, languages split', () => {
     expect(
       readMeasures([
@@ -1010,6 +1196,9 @@ describe('sonarqube-server: the pure parts', () => {
       debtRatio: 1.5,
       ratings: { maintainability: 'B', reliability: 'E' },
       languages: { py: 10 },
+      coverage: undefined,
+      linesToCover: undefined,
+      uncoveredLines: undefined,
     });
     expect(ratingLetter('1.0')).toBe('A');
     expect(ratingLetter(undefined)).toBeUndefined();
