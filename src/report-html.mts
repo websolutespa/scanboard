@@ -36,6 +36,7 @@ import {
   type SuppressionCheck,
 } from './findings.mjs';
 import type { SonarFileMeasure } from './sonarqube-server.mjs';
+import { trimEnd } from './text.mjs';
 
 export interface HtmlReportContext extends ReportContext {
   /** the repository root, absolute: file links open in VS Code at vscode://file/<root>/<file>:<line> */
@@ -69,7 +70,7 @@ const encodePath = (p: string) => encodeURI(p).replace(/#/g, '%23').replace(/\?/
 
 /** vscode://file/C:/repo/src/a.ts:12 (Windows) or vscode://file/home/me/repo/src/a.ts:12 */
 export function editorHref(root: string, file: string, line?: number): string {
-  const abs = `${root.replace(/\\/g, '/').replace(/\/+$/, '')}/${file.replace(/\\/g, '/').replace(/^\/+/, '')}`;
+  const abs = `${trimEnd(root.replace(/\\/g, '/'), '/')}/${file.replace(/\\/g, '/').replace(/^\/+/, '')}`;
   return `vscode://file/${encodePath(abs.replace(/^\/+/, ''))}${line ? `:${line}` : ''}`;
 }
 

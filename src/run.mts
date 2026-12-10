@@ -118,6 +118,7 @@ import {
 import { renderHtmlReport } from './report-html.mjs';
 import type { SonarqubeResults } from './sonarqube-server.mjs';
 import { toSarif } from './sarif.mjs';
+import { byCodeUnit } from './text.mjs';
 
 const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep] [codeql] [sonarqube] [--build] [--image <name>] [--report-only] [--open]
                  [--fail-on <severity>] [--baseline] [--save-baseline] [--data-dir <folder> | --tmp]
@@ -490,7 +491,7 @@ function requirementsFiles(cwd: string): string[] {
     ...list('requirements')
       .filter((f) => /\.txt$/i.test(f))
       .map((f) => `requirements/${f}`),
-  ].sort();
+  ].sort(byCodeUnit);
 }
 
 /**

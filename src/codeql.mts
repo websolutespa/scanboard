@@ -46,6 +46,7 @@ import {
   type ReportFormat,
   type ReportMeta,
 } from './codeql-report.mjs';
+import { byCodeUnit } from './text.mjs';
 
 const USAGE = `Usage: scanboard tool codeql [--language <l>]... [--rebuild] [--update-queries] [--report md|html|md,html] [--report-only]
 
@@ -212,7 +213,7 @@ function gitIgnored(): string[] {
         .filter(Boolean)
         .map((p) => p.replace(/\/$/, '')),
     ),
-  ].sort();
+  ].sort(byCodeUnit);
 }
 
 /**

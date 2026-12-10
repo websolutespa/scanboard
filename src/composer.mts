@@ -14,6 +14,7 @@
  * map as `[]`, and a filtered list as an object keyed by index. Pure, tested in test/composer.test.ts.
  */
 import { compareVersions } from './osv.mjs';
+import { byCodeUnit } from './text.mjs';
 
 export interface ComposerAdvisory {
   /** Packagist's own ID: PKSA-… */
@@ -89,11 +90,11 @@ export const plainVersion = (v: string) => v.replace(/^v(?=\d)/i, '');
 export function fixedFromConstraint(affected: string, installed: string | undefined): string | undefined {
   if (!installed || !/^\d/.test(plainVersion(installed))) return undefined;
   const version = plainVersion(installed);
-  for (const alternative of affected.split(/\s*\|\|?\s*/)) {
+  for (const alternative of affected.split(/\|\|?/)) {
     const conditions = alternative
-      .split(/\s*,\s*|\s+/)
+      .split(/[\s,]+/)
       .filter(Boolean)
-      .map((c) => /^(>=|<=|>|<|==|=|!=)?\s*v?(.+)$/.exec(c))
+      .map((c) => /^(>=|<=|>|<|==|=|!=)?v?(.+)$/.exec(c))
       .filter((m): m is RegExpExecArray => !!m)
       .map((m) => ({ op: m[1] ?? '=', v: m[2] }));
     if (!conditions.length) continue;
@@ -145,7 +146,7 @@ export function lockedPackages(lock: ComposerLock | undefined, manifest: Compose
       if (roots.has(n)) found.add(n);
       for (const up of requiredBy.get(n) ?? []) if (!seen.has(up)) (seen.add(up), queue.push(up));
     }
-    return [...found].sort();
+    return [...found].sort(byCodeUnit);
   };
   return new Map(
     all.map(({ p, dev }) => {

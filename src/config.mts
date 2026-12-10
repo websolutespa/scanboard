@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { isTestProject } from './dotnet.mjs';
 import type { Suppression } from './findings.mjs';
+import { byCodeUnit, cutComment, trimEnd } from './text.mjs';
 
 /** settings and suppressions, at the repository root */
 export const CONFIG_FILE = 'scanboard.json';
@@ -171,7 +172,7 @@ export function parseConfig(raw: unknown): ScanboardConfig {
   if (raw.dataDir !== undefined) {
     if (typeof raw.dataDir !== 'string' || !raw.dataDir.trim() || raw.dataDir.startsWith('/') || raw.dataDir.includes('..'))
       problems.push('"dataDir" must be a folder inside the project, e.g. ".scanboard"');
-    else c.dataDir = raw.dataDir.replace(/\\/g, '/').replace(/\/+$/, '');
+    else c.dataDir = trimEnd(raw.dataDir.replace(/\\/g, '/'), '/');
   }
   if (raw.checks !== undefined) {
     if (!isStrings(raw.checks) || !raw.checks.length || raw.checks.some((x) => !(ALL_CHECKS as readonly string[]).includes(x)))
@@ -308,7 +309,7 @@ export function parseConfig(raw: unknown): ScanboardConfig {
 
 /** A repository-relative path: forward slashes, no `./` or trailing slash, `.` for the root. */
 export function normalizePath(p: string): string {
-  const n = posix.normalize(p.replace(/\\/g, '/')).replace(/\/+$/, '');
+  const n = trimEnd(posix.normalize(p.replace(/\\/g, '/')), '/');
   return n === '' || n === './' ? '.' : n.replace(/^\.\//, '');
 }
 
@@ -401,7 +402,7 @@ export function dotnetTestDirs(root: string, files: string[], projects: ProjectS
     }
     if (isTestProject(text)) found.add(posix.dirname(f) === '.' ? '.' : posix.dirname(f));
   }
-  return [...found].sort();
+  return [...found].sort(byCodeUnit);
 }
 
 const NODE_APP = DEFAULTS.areas.app;
@@ -521,10 +522,10 @@ export function globToRegex(glob: string): string {
     '*': String.raw`[^\\/]*`,
     '/': String.raw`[\\/]`,
   };
-  const body = glob
-    .replace(/\\/g, '/')
-    .replace(/^(\*\*\/|\/)+/, '') // matched from any folder already
-    .replace(/\/+$/, '')
+  const body = trimEnd(
+    glob.replace(/\\/g, '/').replace(/^(\*\*\/|\/)+/, ''), // matched from any folder already
+    '/',
+  )
     .split(/(\*\*\/?|\*|\/)/)
     .map((part) => SPECIAL[part] ?? part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     .join('');
@@ -604,7 +605,7 @@ export function semgrepToken(root: string): { value: string; source: string } | 
     // [ \t], not \s: an empty value mustn't run on into the next line
     const raw = /^[ \t]*(?:export[ \t]+)?SEMGREP_APP_TOKEN[ \t]*=(.*)$/m.exec(text)?.[1].trim() ?? '';
     const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(raw);
-    const value = quoted ? quoted[2] : raw.replace(/(^|\s+)#.*$/, '');
+    const value = quoted ? quoted[2] : cutComment(raw, true);
     if (value) return { value, source: file };
   }
   return undefined;
@@ -679,5 +680,5 @@ export function scannerArgs(name: string): string[] {
 /** The env files gitleaks reads own secrets from: the configured list, else every .env* in the root but examples. */
 export function envFilesOf(names: string[], configured?: string[]): string[] {
   if (configured) return configured;
-  return names.filter((n) => /^\.env(\.[\w.-]+)?$/.test(n) && !/\.(example|sample|template|dist|defaults)$/.test(n)).sort();
+  return names.filter((n) => /^\.env(\.[\w.-]+)?$/.test(n) && !/\.(example|sample|template|dist|defaults)$/.test(n)).sort(byCodeUnit);
 }

@@ -22,6 +22,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, posix } from 'node:path';
+import { byCodeUnit } from './text.mjs';
 
 // ---------- the images: pinned by digest (as Trivy's), moved with a scanboard release
 
@@ -145,7 +146,7 @@ export const SONAR_SCANNER_DOTNET_VERSION = '12.1.0';
 
 /** The build's own output in the copy: each project's bin/ and obj/, which git ignores in the repository but the copy has no git. */
 export function buildOutputGlobs(projectFiles: string[]): string[] {
-  const dirs = [...new Set(projectFiles.map((f) => posix.dirname(f.replace(/\\/g, '/'))))].sort();
+  const dirs = [...new Set(projectFiles.map((f) => posix.dirname(f.replace(/\\/g, '/'))))].sort(byCodeUnit);
   return dirs.flatMap((d) => (d === '.' ? ['bin/**', 'obj/**'] : [`${d}/bin/**`, `${d}/obj/**`]));
 }
 

@@ -90,7 +90,11 @@ export function subjectOf(type: SbomSubject['type'], manifest: string | undefine
       // unreadable: the folder's name, no direct dependencies
     }
   } else if (type === 'python' && manifest) {
-    const project = /^\[project\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(manifest)?.[1] ?? '';
+    // the [project] table: the lines after its header, up to the next table
+    const lines = manifest.split(/\r?\n/);
+    const start = lines.findIndex((l) => l.trimEnd() === '[project]');
+    const end = lines.findIndex((l, i) => i > start && l.startsWith('['));
+    const project = start < 0 ? '' : lines.slice(start + 1, end < 0 ? undefined : end).join('\n');
     name = /^name\s*=\s*["']([^"']+)["']/m.exec(project)?.[1];
     version = /^version\s*=\s*["']([^"']+)["']/m.exec(project)?.[1];
     const list = /^dependencies\s*=\s*\[([\s\S]*?)\]/m.exec(project)?.[1] ?? '';

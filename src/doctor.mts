@@ -222,7 +222,10 @@ if (project && uses('eol')) {
 const phpProjects = (project?.projects ?? []).filter((p) => p.type === 'php');
 if (phpProjects.length && uses('audit')) {
   const composer = run('composer', ['--version', '--no-ansi']);
-  const v = /(\d+)\.(\d+)\.\d+/.exec(composer.out);
+  const v = composer.out
+    .split(/\s+/)
+    .map((t) => /^(\d+)\.(\d+)\.\d+/.exec(t))
+    .find(Boolean);
   if (!composer.ok || !v)
     add('warn', 'composer', "not found: the php projects aren't audited until then (https://getcomposer.org/download/, with PHP)");
   else if (Number(v[1]) < 2 || (Number(v[1]) === 2 && Number(v[2]) < 6))

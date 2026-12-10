@@ -25,6 +25,7 @@ import { lockedPackages, type ComposerJson, type ComposerLock } from './composer
 import { projectDir, type ProjectSpec } from './config.mjs';
 import { isTestProject } from './dotnet.mjs';
 import { isDevRequirements, normalizeName, parsePinned, parsePipfileLock } from './python.mjs';
+import { before, cutComment } from './text.mjs';
 
 // ---------- the catalogue
 
@@ -185,7 +186,7 @@ const bump = (v: number[], i: number) => [...v.slice(0, i), v[i] + 1];
 
 /** One comparator as written ("^7.4", "~=3.8", "16.x", ">=18") as plain ones; undefined when not understood. */
 function expand(token: string, dialect: Dialect): Comparator[] | undefined {
-  const m = /^(>=|<=|>|<|===|==|=|!=|~=|\^|~)?\s*v?(.*)$/i.exec(token);
+  const m = /^(>=|<=|>|<|===|==|=|!=|~=|\^|~)?v?(.*)$/i.exec(token);
   if (!m) return undefined;
   const op = m[1] ?? '';
   const raw = m[2].trim();
@@ -243,7 +244,7 @@ function expand(token: string, dialect: Dialect): Comparator[] | undefined {
 
 /** A range as alternatives of comparators, all of which must hold; undefined when not understood. */
 export function parseRange(text: string, dialect: Dialect): Comparator[][] | undefined {
-  const alternatives = dialect === 'pep440' ? [text] : text.split(dialect === 'npm' ? /\s*\|\|\s*/ : /\s*\|\|?\s*/);
+  const alternatives = dialect === 'pep440' ? [text] : text.split(dialect === 'npm' ? '||' : /\|\|?/);
   const out: Comparator[][] = [];
   for (const alt of alternatives) {
     const hyphen = /^\s*(\S+)\s+-\s+(\S+)\s*$/.exec(alt);
@@ -251,7 +252,7 @@ export function parseRange(text: string, dialect: Dialect): Comparator[][] | und
       ? [`>=${hyphen[1]}`, `<=${hyphen[2]}`]
       : alt
           .replace(/(>=|<=|>|<|===|==|=|!=|~=|\^|~)\s+/g, '$1')
-          .split(/\s*,\s*|\s+/)
+          .split(/[\s,]+/)
           .filter(Boolean);
     const comparators: Comparator[] = [];
     for (const t of tokens) {
@@ -476,7 +477,7 @@ export function pythonManifest(text: string): {
   const strings = (s: string) => [...s.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2]);
   const lines = text.split(/\r?\n/);
   lines.forEach((raw, i) => {
-    const line = raw.replace(/\s+#.*$/, '').trim();
+    const line = cutComment(raw).trim();
     if (array) {
       for (const s of strings(line)) if (nameOf(s)) array.push(nameOf(s)!);
       if (line.includes(']')) array = undefined;
@@ -487,9 +488,10 @@ export function pythonManifest(text: string): {
       table = header[1].trim();
       return;
     }
-    const kv = /^("?)([A-Za-z0-9._-]+)\1\s*=\s*(.*)$/.exec(line);
+    const kv = /^("?)([A-Za-z0-9._-]+)\1\s*=(.*)$/.exec(line);
     if (!kv) return;
-    const [, , key, value] = kv;
+    const key = kv[2];
+    const value = kv[3].trim();
     const openArray = (into: string[]) => {
       for (const s of strings(value)) if (nameOf(s)) into.push(nameOf(s)!);
       if (value.startsWith('[') && !value.includes(']')) array = into;
@@ -518,7 +520,7 @@ export function pythonManifest(text: string): {
 function versionFile(text: string, node: boolean): string | undefined {
   const first = text
     .split(/\r?\n/)
-    .map((l) => l.replace(/#.*$/, '').trim())
+    .map((l) => before(l, '#').trim())
     .find(Boolean);
   if (!first) return undefined;
   const lts = /^lts\/(.+)$/i.exec(first);

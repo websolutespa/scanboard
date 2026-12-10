@@ -25,6 +25,7 @@ import type { SonarFileMeasure, SonarMeasures, SonarqubeResults } from './sonarq
 import { trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
 import { directDependents, fixedFromRange, installedVersions, type NpmAuditReport, type PackageLock } from './npm.mjs';
 import { normalizeName, type PipAuditReport } from './python.mjs';
+import { byCodeUnit } from './text.mjs';
 
 export const CHECKS = ALL_CHECKS;
 export type Check = (typeof CHECKS)[number];
@@ -537,7 +538,7 @@ function directVia(name: string, dependents: string[], graph: { direct: Set<stri
     if (graph.direct.has(n)) found.add(n);
     else for (const p of graph.parents.get(n) ?? []) queue.push(p);
   }
-  return [...found].sort();
+  return [...found].sort(byCodeUnit);
 }
 
 // ---------- npm audit --json (npm 7+: report version 2)
@@ -976,8 +977,10 @@ export function parsePurl(purl: string): { ecosystem: string; name: string; vers
 function scoutMessage(text: string | undefined): Record<string, string> {
   const fields: Record<string, string> = {};
   for (const line of (text ?? '').split(/\r?\n/)) {
-    const m = /^\s*([A-Za-z][A-Za-z ]*?)\s*:(.*)$/.exec(line);
-    if (m && m[2].trim()) fields[m[1].toLowerCase()] = m[2].trim();
+    const colon = line.indexOf(':');
+    const key = line.slice(0, Math.max(colon, 0)).trim();
+    const value = line.slice(colon + 1).trim();
+    if (colon >= 0 && /^[A-Za-z][A-Za-z ]*$/.test(key) && value) fields[key.toLowerCase()] = value;
   }
   return fields;
 }
@@ -1009,7 +1012,7 @@ export function fromScout(sarif: ScoutSarif, image: string): SecurityFinding[] {
       }
       const pkg = parsePurl(purl);
       const scoreText = own['cvss score'] ?? p['security-severity'];
-      const parsed = scoreText !== undefined ? Number(scoreText) : NaN;
+      const parsed = scoreText !== undefined ? Number(scoreText) : Number.NaN;
       const score = Number.isNaN(parsed) ? undefined : parsed;
       const named = (own.severity ?? p.cvssV3_severity)?.toLowerCase();
       const severity: Severity =
@@ -1044,7 +1047,7 @@ export function fromScout(sarif: ScoutSarif, image: string): SecurityFinding[] {
     }
   }
   return [...byId.values()].map(({ f, affected, paths }) => {
-    const list = [...paths].sort();
+    const list = [...paths].sort(byCodeUnit);
     f.details = [
       affected ? `affected: ${affected}` : '',
       list.length ? `files: ${list.slice(0, 3).join(', ')}${list.length > 3 ? '…' : ''}` : '',
@@ -1079,7 +1082,14 @@ export function fromTrivy(report: TrivyReport, image: string): SecurityFinding[]
     const cvss = v.CVSS ?? {};
     const score = (v.SeveritySource ? cvss[v.SeveritySource]?.V3Score : undefined) ?? cvss.nvd?.V3Score ?? cvss.ghsa?.V3Score;
     const severity = TRIVY_SEVERITY[v.Severity?.toUpperCase()] ?? (score !== undefined ? severityOfScore(score) : 'medium');
-    const fixedIn = v.FixedVersion ? lowestAbove(v.FixedVersion.split(/\s*,\s*/).filter(Boolean), v.InstalledVersion) : undefined;
+    const fixedIn = v.FixedVersion
+      ? lowestAbove(
+          v.FixedVersion.split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          v.InstalledVersion,
+        )
+      : undefined;
     const os = result.Class === 'os-pkgs';
     const upgrade =
       result.Type === 'alpine' ? 'apk upgrade' : /debian|ubuntu/.test(result.Type ?? '') ? 'apt-get upgrade' : 'its package manager';
@@ -1111,7 +1121,7 @@ export function fromTrivy(report: TrivyReport, image: string): SecurityFinding[]
     byId.set(id, { f, paths: new Set(v.PkgPath ? [v.PkgPath] : []), status: v.Status });
   }
   return [...byId.values()].map(({ f, paths, status }) => {
-    const list = [...paths].sort();
+    const list = [...paths].sort(byCodeUnit);
     f.details = [
       list.length ? `files: ${list.slice(0, 3).join(', ')}${list.length > 3 ? '…' : ''}` : '',
       status && status !== 'fixed' && status !== 'affected' ? `status: ${status.replace(/_/g, ' ')}` : '',

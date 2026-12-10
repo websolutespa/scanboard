@@ -116,7 +116,7 @@ function severityOf(score: number | undefined, level: string | undefined): Sever
 function parseMessage(text: string, related: Map<number, Loc>): MessagePart[] {
   const parts: MessagePart[] = [];
   let last = 0;
-  for (const m of text.matchAll(/\[([^\]]+)\]\((\d+)\)/g)) {
+  for (const m of text.matchAll(/\[([^[\]]+)\]\((\d+)\)/g)) {
     if (m.index > last) parts.push({ text: text.slice(last, m.index) });
     parts.push({ text: m[1], loc: related.get(Number(m[2])) });
     last = m.index + m[0].length;
@@ -220,9 +220,9 @@ export function loadFindings(sarifPath: string, root: string): { findings: Findi
         score,
         precision: props.precision,
         cwes: (props.tags ?? [])
-          .map((t) => /^external\/cwe\/cwe-0*(\d+)$/i.exec(t)?.[1])
+          .map((t) => /^external\/cwe\/cwe-(\d+)$/i.exec(t)?.[1])
           .filter((x): x is string => !!x)
-          .map((n) => `CWE-${n}`),
+          .map((n) => `CWE-${Number(n)}`),
         message: parseMessage(r.message.text, related),
         loc,
         snippet: snippetOf(root, primary, loc, scanTime),

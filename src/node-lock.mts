@@ -17,6 +17,7 @@
  */
 import { parseBunLock, type BunLock } from './bun.mjs';
 import type { PackageLock } from './npm.mjs';
+import { before } from './text.mjs';
 
 export interface Manifest {
   dependencies?: Record<string, string>;
@@ -62,7 +63,7 @@ export function npmProduction(lock: PackageLock): Set<string> {
 
 /** "react-dom@18.2.0(react@18.2.0)" or "/@scope/a@1.0.0" → [name, version] */
 function pnpmId(key: string): [string, string] {
-  const base = key.replace(/^\//, '').replace(/\(.*$/, '');
+  const base = before(key.replace(/^\//, ''), '(');
   const at = base.lastIndexOf('@');
   return at > 0 ? [base.slice(0, at), base.slice(at + 1)] : [base, ''];
 }
@@ -80,7 +81,7 @@ export function pnpmProduction(lock: string): Set<string> | undefined {
     const indent = indentOf(raw);
     const line = raw.trim();
     if (indent === 0) {
-      section = line.replace(/:.*$/, '');
+      section = before(line, ':');
       continue;
     }
     // pnpm 8's lockfile v6 without workspaces: the project's dependencies at the top level
@@ -102,9 +103,9 @@ export function pnpmProduction(lock: string): Set<string> | undefined {
         entry = unquote(line.replace(/:\s*$/, '')).replace(/^\//, '');
         entryField = '';
         if (section === 'snapshots' || !graph.has(entry)) graph.set(entry, graph.get(entry) ?? []);
-      } else if (indent === 4) entryField = line.replace(/:.*$/, '');
+      } else if (indent === 4) entryField = before(line, ':');
       else if (indent === 6 && /^(dependencies|optionalDependencies)$/.test(entryField)) {
-        const m = /^('[^']+'|"[^"]+"|[^:\s]+):\s*(.+)$/.exec(line);
+        const m = /^('[^']+'|"[^"]+"|[^:\s]+):(.+)$/.exec(line);
         if (m) {
           const version = unquote(m[2]);
           if (!version.startsWith('link:')) graph.get(entry)!.push(`${unquote(m[1])}@${version}`);
@@ -158,11 +159,11 @@ function yarnEntries(lock: string): Map<string, YarnEntry> {
       }
     } else if (current && indent === 2) {
       inDeps = /^(dependencies|optionalDependencies):\s*$/.test(line);
-      const v = /^version:?\s+(.+)$/.exec(line);
+      const v = /^version:?\s(.+)$/.exec(line);
       if (v) current.version = unquote(v[1]);
     } else if (current && inDeps && indent === 4) {
       // yarn 1: `ms "2.0.0"`; yarn 2+: `ms: "npm:2.0.0"`
-      const m = berry ? /^("[^"]+"|[^:\s]+):\s*(.+)$/.exec(line) : /^("[^"]+"|\S+)\s+(.+)$/.exec(line);
+      const m = berry ? /^("[^"]+"|[^:\s]+):(.+)$/.exec(line) : /^("[^"]+"|\S+)\s(.+)$/.exec(line);
       if (m) current.deps.push(`${unquote(m[1])}@${unquote(m[2])}`);
     }
   }
@@ -195,7 +196,13 @@ export function yarnProduction(lock: string, manifests: Manifest[]): Set<string>
 // ---------- bun.lock
 
 /** "express/@scope/a/debug" → ["express", "@scope/a", "debug"] */
-const segments = (path: string) => path.match(/(@[^/]+\/)?[^/]+/g) ?? [];
+function segments(path: string): string[] {
+  const parts = path.split('/').filter(Boolean);
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++)
+    out.push(parts[i].startsWith('@') && i + 1 < parts.length ? `${parts[i]}/${parts[++i]}` : parts[i]);
+  return out;
+}
 
 export function bunProduction(lockText: string | BunLock): Set<string> | undefined {
   let lock: BunLock;

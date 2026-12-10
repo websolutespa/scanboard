@@ -24,6 +24,7 @@ import { createSteps, fmt } from './cli-steps.mjs';
 import { codeKeys } from './code-key.mjs';
 import { loadProjectOrExit, semgrepToken } from './config.mjs';
 import type { SemgrepResults } from './findings.mjs';
+import { byCodeUnit } from './text.mjs';
 
 const project = loadProjectOrExit();
 const DEFAULT_CONFIGS = project.config.semgrep.configs;
@@ -103,7 +104,7 @@ function splitErrors(errors: NonNullable<Raw['errors']>): { proOnlyRules: string
     if (e.rule_id && /only supported in the Pro engine/i.test(e.message ?? '')) proOnly.add(e.rule_id);
     else files.add(e.path ?? e.message ?? '?');
   }
-  return { proOnlyRules: [...proOnly].sort(), errorFiles: files.size };
+  return { proOnlyRules: [...proOnly].sort(byCodeUnit), errorFiles: files.size };
 }
 
 const list = (v: string | string[] | undefined) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);

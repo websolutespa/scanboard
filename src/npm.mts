@@ -10,6 +10,7 @@
  * and npm's own `fixAvailable` stand in for it.
  */
 import { compareVersions, lowestAbove } from './osv.mjs';
+import { byCodeUnit } from './text.mjs';
 
 export interface NpmAdvisory {
   /** npm's advisory number */
@@ -114,5 +115,5 @@ export function directDependents(report: NpmAuditReport, name: string): string[]
     for (const e of v.effects ?? []) walk(e);
   };
   walk(name);
-  return [...found].sort();
+  return [...found].sort(byCodeUnit);
 }

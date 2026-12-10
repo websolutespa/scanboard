@@ -4,6 +4,8 @@
  * tested on recorded outputs (test/samples/); the commands that produce them run in run.mts (auditPython).
  */
 
+import { before, cutComment } from './text.mjs';
+
 /** A package pinned to one version. */
 export interface Pinned {
   name: string;
@@ -17,7 +19,7 @@ export const normalizeName = (name: string) => name.toLowerCase().replace(/[-_.]
 export function parsePinned(text: string): Pinned[] {
   const out: Pinned[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/\s+#.*$/, '').trim();
+    const line = cutComment(raw).trim();
     const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*([^\s;\\]+)/.exec(line);
     if (m) out.push({ name: m[1], version: m[2] });
   }
@@ -52,7 +54,7 @@ export function pyprojectInfo(text: string): { pep621: boolean; poetryOnly: bool
   const tables = new Set<string>();
   const groups: string[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/#.*$/, '').trim();
+    const line = before(raw, '#').trim();
     const header = /^\[([^[\]]+)\]$/.exec(line);
     if (header) {
       table = header[1].trim();

@@ -28,6 +28,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { parseArgs } from 'node:util';
 import { createSteps, fmt } from './cli-steps.mjs';
 import { envFilesOf, globToRegex, loadProjectOrExit, projectDir, scannedImage, type Allowlist } from './config.mjs';
+import { cutComment } from './text.mjs';
 
 const project = loadProjectOrExit();
 
@@ -123,10 +124,10 @@ function ownSecrets(): OwnSecret[] {
     const text = readIfExists(resolve(root, source));
     if (!text) continue;
     for (const line of text.split(/\r?\n/)) {
-      const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+      const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
       if (!m || !SECRET_NAME.test(m[1])) continue;
       let value = m[2].trim();
-      value = /^(["']).*\1$/.test(value) ? value.slice(1, -1) : value.replace(/\s+#.*$/, '');
+      value = /^(["']).*\1$/.test(value) ? value.slice(1, -1) : cutComment(value);
       // too short to search for without false positives; or a reference to another variable, not a value
       if (value.length < 8 || value.includes('${') || value.includes("'''") || seen.has(value)) continue;
       seen.add(value);
