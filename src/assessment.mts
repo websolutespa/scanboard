@@ -757,7 +757,7 @@ main { max-width: 210mm; margin: 24px auto; padding: 18mm 16mm; background: #fff
 h2 { font-size: 16pt; margin: 28px 0 10px; padding-bottom: 4px; border-bottom: 2px solid var(--text); break-after: avoid; }
 h3 { font-size: 12.5pt; margin: 20px 0 8px; break-after: avoid; }
 h4 { font-size: 11pt; margin: 18px 0 6px; break-after: avoid; }
-h1 { font-size: 26pt; margin: 60mm 0 12mm; line-height: 1.2; }
+h1 { font-size: 26pt; margin: 0 0 10mm; line-height: 1.2; }
 p { margin: 6px 0 10px; }
 .muted { color: var(--muted); font-size: 9.5pt; }
 a { color: var(--accent); text-decoration: none; }
