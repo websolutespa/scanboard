@@ -76,7 +76,7 @@ describe('scanboard init: a new repository', () => {
     expect(json(repo, 'scanboard.json')).toEqual({
       $schema: `${UNPKG}/scanboard.schema.json`,
       dataDir: '.scanboard',
-      checks: ['audit', 'eol', 'secrets', 'semgrep', 'codeql'],
+      checks: ['audit', 'eol', 'secrets', 'semgrep', 'codeql', 'sonarqube'],
       suppressions: [],
     });
     // the part that grows, last
@@ -95,6 +95,7 @@ describe('scanboard init: a new repository', () => {
       ['security:secrets', 'secrets'],
       ['security:semgrep', 'semgrep'],
       ['security:codeql', 'codeql'],
+      ['security:sonarqube', 'sonarqube'],
     ])
       expect(launch).toContain(
         `"name": "${name}",\n      "type": "node-terminal",\n      "request": "launch",\n      "command": "${NPX} ${cmd}"`,
@@ -175,7 +176,7 @@ describe('scanboard init: the checks it starts with', () => {
     const repo = tempRepo({ Dockerfile: 'FROM node:24\n' });
     fakeTools(...docker(false));
     const r = await init(repo);
-    expect(json(repo, 'scanboard.json').checks).toEqual(['audit', 'eol', 'trivy', 'secrets', 'semgrep', 'codeql']);
+    expect(json(repo, 'scanboard.json').checks).toEqual(['audit', 'eol', 'trivy', 'secrets', 'semgrep', 'codeql', 'sonarqube']);
     const launch = text(repo, '.vscode/launch.json');
     expect(launch).toMatch(/"name": "security:trivy",[\s\S]*"command": "npx -y @websolutespa\/scanboard@[^"]+ trivy"/);
     expect(launch).not.toMatch(/security:scout/);
@@ -200,7 +201,7 @@ describe('scanboard init: the checks it starts with', () => {
     const r = await init(repo);
     const config = json(repo, 'scanboard.json');
     expect(config.projects).toEqual([{ type: 'php', path: '.' }]);
-    expect(config.checks).toEqual(['audit', 'eol', 'scout', 'secrets', 'semgrep']);
+    expect(config.checks).toEqual(['audit', 'eol', 'scout', 'secrets', 'semgrep', 'sonarqube']);
     expect(r.out).toMatch(/CodeQL has no PHP, so codeql is left out of "checks" \(Semgrep covers PHP\)/);
   });
 });

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **`sonarqube` is a default check.** A plain `scanboard` runs it with the others, and `init` writes its VS Code
+  entry (`security:sonarqube`). It needs Docker with 4 GB or more (6 GB is better: `doctor` says), and its first scan
+  pulls 3.8 GB of images. A `scanboard.json` that lists its `checks` keeps them: add `"sonarqube"` there. To leave
+  SonarQube out, list `checks` without it.
+
 ## 0.9.0
 
 ### Added

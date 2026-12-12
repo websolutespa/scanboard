@@ -183,6 +183,31 @@ const semgrepWrites = (repo: string, r: SemgrepResults, status = 1): Handler =>
 const commandLine = (c: Call) => [basename(c.cmd).replace(/\.exe$/i, ''), ...c.args].join(' ');
 const ran = (pattern: RegExp) => calls().filter((c) => pattern.test(commandLine(c)));
 
+const sonarResults = (o: Partial<SonarqubeResults> = {}): SonarqubeResults => ({
+  sonarqube: '26.12.0.136340',
+  scanner: '8.5.0.16571',
+  projectKey: 'x-abc123',
+  measures: { ncloc: 8201, ratings: { maintainability: 'A', reliability: 'D' }, languages: { web: 66, ts: 8116 } },
+  mostComplex: [{ file: 'src/app.ts', value: 42 }],
+  mostDuplicated: [],
+  notRead: 0,
+  notAnalyzed: [],
+  issues: [
+    {
+      rule: 'typescript:S2871',
+      ruleName: 'sort() should use a compare function',
+      file: 'src/app.ts',
+      line: 3,
+      message: 'Provide a compare function.',
+      impacts: [{ quality: 'RELIABILITY', severity: 'HIGH' }],
+      key: 'aaaa0000bbbb1111',
+    },
+  ],
+  ...o,
+});
+const sonarWrites = (repo: string, r: SonarqubeResults, status = 1): Handler =>
+  scanner('sonarqube', { status, effect: () => write(data(repo, 'sonarqube', 'results.json'), JSON.stringify(r)) });
+
 describe('the arguments', () => {
   it('--help: the usage, nothing written', async () => {
     const repo = tempRepo({});
@@ -314,7 +339,7 @@ describe('eol', () => {
     const r = await scan(repo, ['eol']);
     expect(r.code).toBe(2);
     expect(results(r.out)).toEqual([expect.stringMatching(/^✖ eol: error \(endoflife\.date unreachable \(getaddrinfo ENOTFOUND/)]);
-    expect(r.out).toMatch(/^ {2}eol {6}error: endoflife\.date unreachable/m);
+    expect(r.out).toMatch(/^ {2}eol {7}error: endoflife\.date unreachable/m);
 
     write(security(repo, 'eol-catalogue.json'), cachedCatalogue(30));
     env.fetch().eol = 503;
@@ -586,32 +611,7 @@ describe('semgrep', () => {
 });
 
 describe('sonarqube', () => {
-  const sonarResults = (o: Partial<SonarqubeResults> = {}): SonarqubeResults => ({
-    sonarqube: '26.12.0.136340',
-    scanner: '8.5.0.16571',
-    projectKey: 'x-abc123',
-    measures: { ncloc: 8201, ratings: { maintainability: 'A', reliability: 'D' }, languages: { web: 66, ts: 8116 } },
-    mostComplex: [{ file: 'src/app.ts', value: 42 }],
-    mostDuplicated: [],
-    notRead: 0,
-    notAnalyzed: [],
-    issues: [
-      {
-        rule: 'typescript:S2871',
-        ruleName: 'sort() should use a compare function',
-        file: 'src/app.ts',
-        line: 3,
-        message: 'Provide a compare function.',
-        impacts: [{ quality: 'RELIABILITY', severity: 'HIGH' }],
-        key: 'aaaa0000bbbb1111',
-      },
-    ],
-    ...o,
-  });
-  const sonarWrites = (repo: string, r: SonarqubeResults, status = 1): Handler =>
-    scanner('sonarqube', { status, effect: () => write(data(repo, 'sonarqube', 'results.json'), JSON.stringify(r)) });
-
-  it('not among the default checks; asked for by name: its findings in a quality section of their own, not in the exit code', async () => {
+  it('asked for by name: its findings in a quality section of their own, not in the exit code', async () => {
     const repo = tempRepo({ 'src/app.ts': 'x\n' });
     fakeTools(sonarWrites(repo, sonarResults()));
     const r = await scan(repo, ['sonarqube']);
@@ -885,11 +885,12 @@ describe('every check at once', () => {
       scanner('gitleaks', { status: 0, effect: () => write(data(repo, 'gitleaks', 'results.json'), gitleaksNone) }),
       semgrepWrites(repo, semgrepResults([semgrepResult('aaaa0000')])),
       scanner('codeql', { status: 0, effect: () => write(data(repo, 'codeql', 'javascript', 'results.sarif'), codeqlSarif()) }),
+      sonarWrites(repo, sonarResults()),
     );
     const r = await scan(repo, []);
     expect(r.code).toBe(1);
     expect(r.out).toMatch(
-      /Security checks: audit, eol, scout, secrets, semgrep, codeql, in parallel · main at [0-9a-f]+ \+ uncommitted changes\n/,
+      /Security checks: audit, eol, scout, secrets, semgrep, codeql, sonarqube, in parallel · main at [0-9a-f]+ \+ uncommitted changes\n/,
     );
     expect(results(r.out).map((l) => l.replace(/ \(\d.*$/, ''))).toEqual(
       expect.arrayContaining([
@@ -899,13 +900,14 @@ describe('every check at once', () => {
         '✔ secrets: clean',
         '✔ semgrep: 1 finding(s)',
         '✔ codeql: 1 finding(s)',
+        '✔ sonarqube: 1 finding(s)',
       ]),
     );
     expect(r.out).toMatch(
-      /Checks:\n {2}audit {4}clean\n {2}eol {6}1 finding\(s\)\n {2}scout {4}2 finding\(s\)\n {2}secrets {2}clean\n {2}semgrep {2}1 finding\(s\)\n {2}codeql {3}1 finding\(s\)\n/,
+      /Checks:\n {2}audit {5}clean\n {2}eol {7}1 finding\(s\)\n {2}scout {5}2 finding\(s\)\n {2}secrets {3}clean\n {2}semgrep {3}1 finding\(s\)\n {2}codeql {4}1 finding\(s\)\n {2}sonarqube 1 finding\(s\)\n/,
     );
-    expect(r.out).toMatch(/Open findings: 5\n/);
-    for (const c of ['audit', 'eol', 'scout', 'secrets', 'semgrep', 'codeql']) {
+    expect(r.out).toMatch(/Open findings: 5\n/); // SonarQube's reliability finding is a quality one
+    for (const c of ['audit', 'eol', 'scout', 'secrets', 'semgrep', 'codeql', 'sonarqube']) {
       expect(existsSync(security(repo, 'logs', `${c}.log`))).toBe(true);
       expect(json(security(repo, 'checks', `${c}.json`))).toMatchObject({ check: c, commit: expect.any(String), dirty: true });
     }
@@ -957,7 +959,7 @@ describe('the exit code, suppressions, the baseline, what changed', () => {
     expect(r.out).toMatch(/Open findings: 1 · suppressed: 1\n {2}semgrep-[0-9a-f]{8} /);
     expect(r.out).toContain(second);
     expect(r.out).toContain('3 problem(s) in "suppressions" in scanboard.json: see the end of the report.');
-    expect(r.out).toMatch(/^ {2}semgrep {2}2 finding\(s\) \(from \d{2}\/\d{2}\/\d{4}, /m);
+    expect(r.out).toMatch(/^ {2}semgrep {3}2 finding\(s\) \(from \d{2}\/\d{2}\/\d{4}, /m);
     const findings = json(security(repo, 'findings.json'));
     expect(findings.suppressed).toEqual([
       expect.objectContaining({

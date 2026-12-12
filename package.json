@@ -1,7 +1,7 @@
 {
   "name": "@websolutespa/scanboard",
   "version": "0.9.0",
-  "description": "On-demand security checks for Node (pnpm, npm, yarn or bun), Python, .NET and PHP projects: dependency audits, end of life, Docker Scout or Trivy, gitleaks, Semgrep and CodeQL in parallel, one report of every open finding; and, opt-in, code quality with SonarQube.",
+  "description": "On-demand security checks for Node (pnpm, npm, yarn or bun), Python, .NET and PHP projects: dependency audits, end of life, Docker Scout or Trivy, gitleaks, Semgrep, CodeQL and SonarQube in parallel, one report of every open finding, and a code quality section.",
   "license": "MIT",
   "author": "Massimo Di Paolo",
   "repository": {

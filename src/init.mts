@@ -203,7 +203,8 @@ const entries = [
     : entry('security:scout', `${runCommand} scout`, 3, 'Docker Scout: CVEs in the image as built (security:all rebuilds it)'),
   entry('security:secrets', `${runCommand} secrets`, 4, 'gitleaks: git history, working tree and image, including own .env values'),
   entry('security:semgrep', `${runCommand} semgrep`, 5, 'Semgrep registry rulesets on the sources, in Docker'),
-  entry('security:codeql', `${runCommand} codeql`, 6, 'CodeQL security-extended queries on the sources'),
+  entry('security:codeql', `${runCommand} codeql`, 6, 'CodeQL security-extended and code-quality queries on the sources'),
+  entry('security:sonarqube', `${runCommand} sonarqube`, 7, 'SonarQube: code quality and security issues, with a local server in Docker'),
 ].join(',\n');
 const launch = read('.vscode/launch.json');
 if (launch === undefined) {

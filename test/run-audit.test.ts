@@ -687,7 +687,7 @@ describe('several projects', () => {
       ].join('; '),
     );
     expect(existsSync(security(repo, 'audit-node-web.json'))).toBe(true);
-    expect(r.out).toMatch(/^ {2}audit {4}2 finding\(s\): node api: npm not found/m);
+    expect(r.out).toMatch(/^ {2}audit {5}2 finding\(s\): node api: npm not found/m);
     expect(calls().find((c) => c.cmd === 'pnpm')!.cwd).toBe(join(repo, 'web'));
 
     fakeTools(...pnpm({ status: 1, stdout: 'oops' }));

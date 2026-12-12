@@ -1,7 +1,7 @@
 /**
  * Every security check in one run, and one report of what they found.
  *
- *   scanboard                       # the configured checks (default all six: audit, eol, scout, secrets, semgrep, codeql)
+ *   scanboard                       # the configured checks (default all seven: audit, eol, scout, secrets, semgrep, codeql, sonarqube)
  *   scanboard audit scout           # some of them (the others keep their last result in the report)
  *   scanboard --build               # rebuild the Docker image first (scout and the image secret scan read it)
  *   scanboard --report-only         # no scan: rebuild the report from the last results (after editing suppressions)
@@ -17,7 +17,7 @@
  *   secrets  gitleaks (gitleaks.mts): git history, working tree and image, including own .env values
  *   semgrep  Semgrep registry rulesets on the sources, in Docker (semgrep.mts)
  *   codeql   CodeQL security-extended queries on the sources (codeql.mts; reuses the database when unchanged)
- *   sonarqube  code quality (opt-in): SonarQube's issues and measures (sonarqube.mts); its security issues are security findings
+ *   sonarqube  code quality: SonarQube's issues and measures (sonarqube.mts); its security issues are security findings
  *
  * Settings: scanboard.json (src/config.mts). The checks run in parallel (with --build, scout, trivy and secrets wait
  * for the image), each one's output in its own log.

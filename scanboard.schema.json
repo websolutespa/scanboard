@@ -36,14 +36,14 @@
       }
     },
     "checks": {
-      "description": "The checks `scanboard` runs when none is named. `trivy` is the alternative to `scout`: list one of them. `sonarqube` (code quality, and the security issues SonarQube finds) is never on by default.",
+      "description": "The checks `scanboard` runs when none is named. `trivy` is the alternative to `scout`: list one of them.",
       "type": "array",
       "items": {
         "enum": ["audit", "eol", "scout", "trivy", "secrets", "semgrep", "codeql", "sonarqube"]
       },
       "minItems": 1,
       "uniqueItems": true,
-      "default": ["audit", "eol", "scout", "secrets", "semgrep", "codeql"]
+      "default": ["audit", "eol", "scout", "secrets", "semgrep", "codeql", "sonarqube"]
     },
     "image": {
       "description": "The Docker image Scout (or Trivy) and the image secret scan read, and how `scanboard --build` builds it.",

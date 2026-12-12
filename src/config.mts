@@ -58,11 +58,8 @@ export function schemaAdvice(current: unknown, expected: string): string | undef
 }
 
 export const ALL_CHECKS = ['audit', 'eol', 'scout', 'trivy', 'secrets', 'semgrep', 'codeql', 'sonarqube'] as const;
-/**
- * Not by default: trivy, the alternative to scout a project chooses in "checks" (both would report the image's CVEs
- * twice); sonarqube, mostly code quality, and a server of about 2 GB to run.
- */
-export const DEFAULT_CHECKS = ALL_CHECKS.filter((c) => c !== 'trivy' && c !== 'sonarqube');
+/** Not by default: trivy, the alternative to scout a project chooses in "checks" (both would report the image's CVEs twice). */
+export const DEFAULT_CHECKS = ALL_CHECKS.filter((c) => c !== 'trivy');
 
 export const PROJECT_TYPES = ['node', 'python', 'dotnet', 'php'] as const;
 export type ProjectType = (typeof PROJECT_TYPES)[number];

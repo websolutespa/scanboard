@@ -85,7 +85,7 @@ describe('scanboard doctor', () => {
     expect(line(r.out, 'data folder')).toMatch(/✖ .*not git-ignored: add \/\.scanboard\/ to \.gitignore/);
     expect(line(r.out, 'projects')).toMatch(/detected/);
     expect(line(r.out, 'pnpm')).toMatch(/✖ .*the audit check needs it/);
-    expect(line(r.out, 'docker ')).toMatch(/⚠ .*not running or not installed: scout, secrets, semgrep skipped/);
+    expect(line(r.out, 'docker ')).toMatch(/⚠ .*not running or not installed: scout, secrets, semgrep, sonarqube skipped/);
     expect(line(r.out, 'gitleaks')).toMatch(/⚠ .*secrets check is skipped/);
     expect(line(r.out, 'codeql ')).toMatch(/⚠ .*CodeQL CLI not found/);
     expect(r.out).toMatch(/\d+ thing\(s\) to look at/);

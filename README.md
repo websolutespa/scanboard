@@ -7,9 +7,9 @@
 [![verify](https://github.com/websolutespa/scanboard/actions/workflows/verify.yml/badge.svg)](https://github.com/websolutespa/scanboard/actions/workflows/verify.yml)
 
 On-demand security checks for **Node (pnpm, npm, yarn or bun), Python, .NET and PHP (Composer)** projects, and repositories that mix them, with or
-without Docker: six checks in parallel, **one board** of every open finding, most urgent first, each with its
-fix. Opt-in, a seventh judges **code quality** with a local SonarQube: its measures and findings get a section of their
-own, and never fail a run. A Claude Code skill (`scanboard-fix`) then turns the findings into tested fixes, justified
+without Docker: seven checks in parallel, **one board** of every open finding, most urgent first, each with its
+fix. One of them, a local SonarQube, also judges **code quality**: its measures and quality findings (and CodeQL's) get
+a section of their own, and never fail a run. A Claude Code skill (`scanboard-fix`) then turns the findings into tested fixes, justified
 suppressions or escalations.
 
 | Check       | Tool                                                                                       | Looks at                                                                   | Finds                                                                                                                          |
@@ -21,10 +21,10 @@ suppressions or escalations.
 | `secrets`   | gitleaks                                                                                   | git history, working tree, image                                           | secrets outside `.env*`: committed, in build output or logs, baked into the image                                              |
 | `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles                                                   | insecure patterns and configuration, from the registry rulesets                                                                |
 | `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it) | vulnerable data flows: injection, unsafe file or network use, …; code quality (dead code, likely bugs) as quality findings     |
-| `sonarqube` | SonarQube Community Build (in Docker), opt-in                                              | the sources; C# and VB.NET by building the dotnet projects                 | code quality and security issues: reliability bugs, maintainability issues, vulnerabilities, complexity, duplication, debt     |
+| `sonarqube` | SonarQube Community Build (in Docker)                                                      | the sources; C# and VB.NET by building the dotnet projects                 | code quality and security issues: reliability bugs, maintainability issues, vulnerabilities, complexity, duplication, debt     |
 
 It's a developer tool, run when you choose (before a push, after a dependency update), not a CI gate. A full run
-takes as long as the slowest check: Semgrep or CodeQL, a few minutes. It finds known kinds of problems: a clean board
+takes as long as the slowest check: Semgrep, CodeQL or SonarQube, a few minutes. It finds known kinds of problems: a clean board
 doesn't mean a secure app ([what scanboard doesn't find](#what-scanboard-doesnt-find)).
 
 ## Install
@@ -90,7 +90,7 @@ The repository root is the nearest folder with `scanboard.json`, else the git to
 ## Commands
 
 ```bash
-scanboard                     # the configured checks (default all six), in parallel; then the report
+scanboard                     # the configured checks (default all seven), in parallel; then the report
 scanboard audit scout         # some checks; the others keep their last result in the report
 scanboard --build             # rebuild the image first (scout or trivy, and the image secret scan read it)
 scanboard --report-only       # no scan: rewrite the report (after editing the suppressions)
@@ -98,7 +98,7 @@ scanboard --open              # then open report.html in the browser (with a sca
 scanboard --fail-on high      # exit 1 only for open findings of that severity or above
 scanboard --save-baseline     # accept the current findings (at the end of a scan, or with --report-only)
 scanboard --baseline          # exit 1 only for open findings not in the baseline
-scanboard sonarqube           # code quality (opt-in: not run by a plain scanboard unless it's in "checks")
+scanboard sonarqube           # SonarQube alone: code quality, and the security issues it finds
 scanboard tool codeql …       # one scanner on its own, with its options (--help): gitleaks, semgrep, codeql, sonarqube
 scanboard tool sonarqube --open   # SonarQube's own UI for this repository (the server left running; --stop stops it)
 scanboard tool codeql --language python   # one CodeQL language: javascript, python, csharp
@@ -236,7 +236,7 @@ marked † follow the projects: below, those of a node project at the root.
 | ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `dataDir`              | `.scanboard`                                                               | git-ignored folder for all output (`security/`, `codeql/`, `gitleaks/`, `semgrep/`)                                                                    |
 | `projects`             | detected                                                                   | the projects in the repository: `{ "type": "node" \| "python" \| "dotnet" \| "php", "path" }` (see Projects)                                           |
-| `checks`               | all six (not `trivy` or `sonarqube`)                                       | what `scanboard` runs when no check is named; `trivy` in place of `scout` to scan the image with Trivy                                                 |
+| `checks`               | all seven (not `trivy`)                                                    | what `scanboard` runs when no check is named; `trivy` in place of `scout` to scan the image with Trivy                                                 |
 | `image.name`           | `<folder>:latest`                                                          | the image Scout (or Trivy) and the image secret scan read, and `--build` tags; without it, `<folder>:local` (the tag before 0.7) when only that exists |
 | `image.context`        | `.`                                                                        | `docker build` context for `--build`                                                                                                                   |
 | `image.dockerfile`     | —                                                                          | when it isn't `<context>/Dockerfile`                                                                                                                   |
