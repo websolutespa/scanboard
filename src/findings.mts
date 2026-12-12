@@ -78,7 +78,8 @@ export interface SecurityFinding {
   location: string;
   file?: string;
   line?: number;
-  package?: { name: string; version: string; ecosystem: string; fixedIn?: string; via?: string[] };
+  /** `purl`: the package URL the tool gave (an image's packages: their distribution and architecture with it) */
+  package?: { name: string; version: string; ecosystem: string; fixedIn?: string; via?: string[]; purl?: string };
   /** what to do about it, in one or two sentences */
   fix: string;
   /** a fix exists that doesn't need a code change of ours (a version bump, a base image refresh) */
@@ -1073,7 +1074,7 @@ export function fromScout(sarif: ScoutSarif, image: string): SecurityFinding[] {
           rule: res.ruleId,
           title: `${res.ruleId} in ${pkg.name} ${pkg.version}`,
           location: `${image}: ${pkg.ecosystem}/${pkg.name}@${pkg.version}`,
-          package: { name: pkg.name, version: pkg.version, ecosystem: pkg.ecosystem, fixedIn },
+          package: { name: pkg.name, version: pkg.version, ecosystem: pkg.ecosystem, fixedIn, ...(purl ? { purl } : {}) },
           fixable: !!fixedIn,
           fix: !fixedIn
             ? 'No fixed version yet: check whether the app uses the affected part, and re-check later.'
@@ -1154,7 +1155,7 @@ export function fromTrivy(report: TrivyReport, image: string): SecurityFinding[]
         ? `${v.VulnerabilityID} in ${pkg.name} ${pkg.version}: ${v.Title}`
         : `${v.VulnerabilityID} in ${pkg.name} ${pkg.version}`,
       location: `${image}: ${pkg.ecosystem}/${pkg.name}@${pkg.version}`,
-      package: { name: pkg.name, version: pkg.version, ecosystem: pkg.ecosystem, fixedIn },
+      package: { name: pkg.name, version: pkg.version, ecosystem: pkg.ecosystem, fixedIn, ...(purl ? { purl } : {}) },
       fixable: !!fixedIn,
       fix,
       url: v.PrimaryURL,

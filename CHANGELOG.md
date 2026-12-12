@@ -11,6 +11,11 @@
   into vulnerabilities (a component and its advisories, a rule and its places) with risk, OWASP Top 10:2025 category,
   CWE, remediation and each scanboard ID, the accepted risks and what was resolved, code quality, and appendices
   (methodology, risk scale, OWASP coverage, files). All generated: nothing to write by hand.
+- **The assessment as a CycloneDX VDR.** With the report, `assessment.cdx.json`: the vulnerable components
+  (dependencies, image packages, end-of-life packages) by package URL, and each finding as a CycloneDX 1.6
+  vulnerability (advisory, rating, CWEs, recommendation, affected version), its analysis VEX-style: open findings in
+  triage, accepted risks `will_not_fix` with the suppression's reason. Docker Scout's and Trivy's findings keep the
+  package URL the tool gave (`package.purl` in `findings.json`).
 - **CWE and OWASP Top 10:2025 on findings.** A finding has the weaknesses its tool names (`cwe`: CodeQL, Semgrep, the
   npm, pnpm, yarn and bun audits, OSV for Python, .NET and PHP, Trivy; `CWE-798` for a leaked secret, `CWE-1104` for
   an end-of-life or abandoned component), and `findings.json` gives each security finding its OWASP Top 10:2025

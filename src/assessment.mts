@@ -591,6 +591,13 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
   });
   section('D.', 'Appendix: files');
   b.push({
+    p: [
+      'Alongside this report, ',
+      code(`${ctx.outDir}/assessment.cdx.json`),
+      ': the vulnerable components of section 3 (dependencies, image packages, end-of-life packages) and their vulnerabilities, with what was done about each, as a CycloneDX 1.6 vulnerability disclosure report (VDR), for supply-chain and dependency-tracking tools.',
+    ],
+  });
+  b.push({
     p: 'The results this report was generated from, in the repository (they are not shared with it):',
     muted: true,
   });

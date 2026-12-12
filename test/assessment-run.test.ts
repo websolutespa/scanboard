@@ -61,6 +61,42 @@ describe('scanboard assessment', () => {
     expect(md).toContain('| [F-01](#f-01) | CVE-2099-0001 in musl 1.2.6 | **High** | A03 | container image | 1 |');
   });
 
+  it('with them, assessment.cdx.json: the vulnerable components as a CycloneDX VDR, a new serial number each time', async () => {
+    const repo = tempRepo({ '.scanboard/security/findings.json': JSON.stringify(findings), 'package.json': '{}' });
+    const r = await assessment(repo);
+    expect(r.code, r.err).toBeUndefined();
+    expect(r.out).toContain(
+      `VDR:      ${security(repo, 'assessment.cdx.json')}   (CycloneDX 1.6: 1 vulnerable component(s), 1 vulnerability)`,
+    );
+    const vdr = JSON.parse(readFileSync(security(repo, 'assessment.cdx.json'), 'utf8'));
+    expect(vdr).toMatchObject({
+      bomFormat: 'CycloneDX',
+      specVersion: '1.6',
+      metadata: {
+        component: {
+          properties: [
+            { name: 'scanboard:branch', value: 'main' },
+            { name: 'scanboard:commit', value: 'abcdef1234567890' },
+            { name: 'scanboard:results', value: findings.generatedAt },
+          ],
+        },
+      },
+    });
+    expect(vdr.serialNumber).toMatch(/^urn:uuid:[0-9a-f-]{36}$/);
+    expect(vdr.components).toEqual([
+      { type: 'library', 'bom-ref': 'pkg:apk/musl@1.2.6', name: 'musl', version: '1.2.6', purl: 'pkg:apk/musl@1.2.6' },
+    ]);
+    expect(vdr.vulnerabilities[0]).toMatchObject({
+      id: 'CVE-2099-0001',
+      analysis: { state: 'in_triage' },
+      affects: [{ ref: 'pkg:apk/musl@1.2.6' }],
+    });
+    expect(readFileSync(security(repo, 'assessment.html'), 'utf8')).toContain('<code>.scanboard/security/assessment.cdx.json</code>');
+    const again = await assessment(repo);
+    expect(again.code).toBeUndefined();
+    expect(JSON.parse(readFileSync(security(repo, 'assessment.cdx.json'), 'utf8')).serialNumber).not.toBe(vdr.serialNumber);
+  });
+
   it('scanboard.json edited after the results: suppressions not applied yet, said so', async () => {
     const repo = tempRepo({
       '.scanboard/security/findings.json': JSON.stringify({ ...findings, generatedAt: '2001-01-01T00:00:00.000Z' }),

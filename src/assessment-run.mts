@@ -1,6 +1,7 @@
 /**
  * `scanboard assessment`: the vulnerability assessment report for stakeholders (src/assessment.mts), from the last
- * results: <dataDir>/security/assessment.html (A4, prints as it shows) and assessment.md.
+ * results: <dataDir>/security/assessment.html (A4, prints as it shows) and assessment.md, and with them
+ * assessment.cdx.json, its vulnerable components and their vulnerabilities as a CycloneDX VDR (src/vdr.mts).
  *
  *   scanboard assessment           # from findings.json, as the last scan (or --report-only) wrote it
  *   scanboard assessment --open    # then open the HTML in the browser
@@ -9,16 +10,19 @@
  * `scanboard --report-only` applies them. Exit code: 0 written · 2 no findings.json, or it can't be read or written.
  */
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { basename, join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { buildAssessment, checkFindingsFile, renderAssessmentHtml, renderAssessmentMarkdown } from './assessment.mjs';
 import { openInBrowser } from './cli-steps.mjs';
 import { CONFIG_FILE, loadProjectOrExit, SCANBOARD_VERSION } from './config.mjs';
+import { vdrOf } from './vdr.mjs';
 
 const USAGE = `Usage: scanboard assessment [--open]
 
   A vulnerability assessment report for stakeholders, from the last results (findings.json): assessment.html
-  (A4, ready to print or save as PDF) and assessment.md, next to report.html. Runs no check: scan first.
+  (A4, ready to print or save as PDF) and assessment.md, next to report.html, with assessment.cdx.json: the
+  vulnerable components and their vulnerabilities as a CycloneDX 1.6 VDR. Runs no check: scan first.
   --open       open the HTML in the browser
   -h, --help`;
 
@@ -60,10 +64,11 @@ const image = data.checks
   .filter((c) => (c.check === 'scout' || c.check === 'trivy') && (c.status === 'clean' || c.status === 'findings'))
   .map((c) => /`([^`]+)`/.exec(c.target ?? '')?.[1])
   .find(Boolean);
+const generatedAt = Date.now();
 const assessment = buildAssessment(data, {
   project: basename(root),
   version: SCANBOARD_VERSION,
-  generatedAt: Date.now(),
+  generatedAt,
   projects: project.projects,
   image,
   outDir: relative(root, out).replace(/\\/g, '/') || '.',
@@ -71,9 +76,12 @@ const assessment = buildAssessment(data, {
 
 const htmlPath = join(out, 'assessment.html');
 const mdPath = join(out, 'assessment.md');
+const cdxPath = join(out, 'assessment.cdx.json');
+const vdr = vdrOf(data, { project: basename(root), version: SCANBOARD_VERSION, generatedAt, serialNumber: `urn:uuid:${randomUUID()}` });
 try {
   writeFileSync(htmlPath, renderAssessmentHtml(assessment));
   writeFileSync(mdPath, renderAssessmentMarkdown(assessment));
+  writeFileSync(cdxPath, `${JSON.stringify(vdr, null, 2)}\n`);
 } catch (e) {
   console.error(`The assessment can't be written: ${(e as Error).message}`);
   process.exit(2);
@@ -90,4 +98,7 @@ console.log(
 );
 console.log(`\nReport:   ${htmlPath}${opts.open ? '' : '   (--open opens it in the browser; print it to save a PDF)'}`);
 console.log(`          ${mdPath}`);
+console.log(
+  `VDR:      ${cdxPath}   (CycloneDX 1.6: ${vdr.components.length} vulnerable component(s), ${vdr.vulnerabilities.length} vulnerabilit${vdr.vulnerabilities.length === 1 ? 'y' : 'ies'})`,
+);
 if (opts.open) await openInBrowser(htmlPath);

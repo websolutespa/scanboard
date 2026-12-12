@@ -369,7 +369,13 @@ describe('converting each tool', () => {
       area: 'image',
       rule: 'CVE-2026-107891',
       location: 'ollama-bench:local: apk/musl@1.2.6-r3',
-      package: { ecosystem: 'apk', name: 'musl', version: '1.2.6-r3', fixedIn: '1.2.6-r6' },
+      package: {
+        ecosystem: 'apk',
+        name: 'musl',
+        version: '1.2.6-r3',
+        fixedIn: '1.2.6-r6',
+        purl: 'pkg:apk/alpine/musl@1.2.6-r3?os_name=alpine&os_version=3.24',
+      },
       fixable: true,
     });
     expect(musl.fix).toMatch(/--pull|apk upgrade/);

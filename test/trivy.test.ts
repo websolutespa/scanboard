@@ -64,7 +64,13 @@ describe('fromTrivy', () => {
       score: 7.4,
       rule: 'CVE-2023-0286',
       location: 'shop:local: apk/libcrypto1.1@1.1.1s-r0',
-      package: { ecosystem: 'apk', name: 'libcrypto1.1', version: '1.1.1s-r0', fixedIn: '1.1.1t-r0' },
+      package: {
+        ecosystem: 'apk',
+        name: 'libcrypto1.1',
+        version: '1.1.1s-r0',
+        fixedIn: '1.1.1t-r0',
+        purl: 'pkg:apk/alpine/libcrypto1.1@1.1.1s-r0?arch=x86_64&distro=3.16.3',
+      },
       fixable: true,
       url: 'https://avd.aquasec.com/nvd/cve-2023-0286',
     });

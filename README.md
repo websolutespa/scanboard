@@ -106,7 +106,7 @@ scanboard init [--plugin | --skill]
 scanboard doctor
 scanboard --version           # or -v
 scanboard sbom [--out <folder>]   # a CycloneDX SBOM of each project's production dependencies (see SBOM)
-scanboard assessment [--open]     # the vulnerability assessment report for stakeholders (see Assessment)
+scanboard assessment [--open]     # the assessment report for stakeholders, and its CycloneDX VDR (see Assessment)
 scanboard --tmp …                 # all output in the temporary folder (every command but init): the project untouched
 scanboard --data-dir <folder> …   # all output in that folder instead
 ```
@@ -390,6 +390,15 @@ The risk is each tool's own rating (Critical to Informational, CVSS where the ad
 assess likelihood and impact separately, and the report says so. SonarQube's findings have no CWE yet, so they aren't
 in an OWASP category. Suppressions edited after the last scan aren't in `findings.json`: `scanboard --report-only`
 applies them, and `assessment` says when `scanboard.json` is newer than the results.
+
+With the report, `assessment.cdx.json`: its vulnerable components (dependencies, image packages, end-of-life packages)
+and their vulnerabilities as a [CycloneDX 1.6](https://cyclonedx.org/capabilities/vdr/) vulnerability disclosure
+report (VDR), for Dependency-Track and other supply-chain tools. Each component once, by its package URL, at each
+version installed; each finding a vulnerability with its advisory, the tool's rating and score, CWEs, the fix and the
+component it affects (and scanboard's ID, check, area and OWASP category as properties). Its analysis says what was
+done about it: an open finding is `in_triage` (response `update` when a fixed version exists), an accepted one
+`will_not_fix` with the suppression's reason and expiry. Findings in the code aren't components: they're in
+`findings.sarif`. It describes only what's vulnerable; `scanboard sbom` lists every component.
 
 ## SBOM
 
