@@ -106,6 +106,7 @@ scanboard init [--plugin | --skill]
 scanboard doctor
 scanboard --version           # or -v
 scanboard sbom [--out <folder>]   # a CycloneDX SBOM of each project's production dependencies (see SBOM)
+scanboard assessment [--open]     # the vulnerability assessment report for stakeholders (see Assessment)
 scanboard --tmp …                 # all output in the temporary folder (every command but init): the project untouched
 scanboard --data-dir <folder> …   # all output in that folder instead
 ```
@@ -167,11 +168,14 @@ In `<dataDir>/security/` (default `.scanboard/security/`), four views of the sam
   always shown as text.
 - **`report.md`**, the same in Markdown: the VS Code preview, a terminal, or a pull request.
 - **`findings.json`**, for scripts and the skill: `open` holds the security findings, `quality` the code quality
-  ones, and the sonarqube entry of `checks` its measures.
+  ones, and the sonarqube entry of `checks` its measures. A finding has the weaknesses its tool names (`cwe`:
+  `["CWE-79"]`) and, for a security one, its [OWASP Top 10:2025](https://top10.owasp.org/2025/) category (`owasp`:
+  `"A05:2025"`; every dependency, image and end-of-life finding is `A03:2025`, a leaked secret `A07:2025`).
 - **`findings.sarif`**, SARIF 2.1.0 for GitHub code scanning or a SARIF viewer: open and suppressed findings (with
   the reason), the finding ID as the fingerprint. Findings with a file have a location; dependency and image findings
   don't, and GitHub shows only results with one. Code quality findings are a run of their own (tool SonarQube, rules
-  tagged `quality`), so a viewer can leave them out.
+  tagged `quality`), so a viewer can leave them out. Rules are tagged with their weaknesses (`external/cwe/cwe-079`)
+  and OWASP category (`owasp-top10-2025/a05`).
 
 All three cover the checks in `checks`, plus any named on the command line or still running (a check taken out
 of `checks` leaves the report; its last result is kept). They have:
@@ -358,6 +362,35 @@ suppressions assume the same code gives the same findings, while an LLM audit fi
 (Cloudflare notes that one run finds about half of what repeated runs do), and costs tokens every time. Fix what an
 audit confirms as scanboard's findings are fixed: one root cause per commit, with a test that fails before the fix.
 
+## Assessment
+
+`scanboard assessment` turns the last results (`findings.json`) into a vulnerability assessment report for the people
+who don't read `report.html`: owners, clients, auditors. It runs no check: scan first. It writes
+`<dataDir>/security/assessment.html`, one A4 page to read, print or save as PDF from the browser (`--open`), and
+`assessment.md`, the same in Markdown (pandoc turns it into a Word document). Everything in it is generated.
+
+It follows the structure the [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/)
+suggests for reports:
+
+1. **Introduction:** document control, contents, scope (repository, commit, projects, image, each check with its
+   tool and what it examined), limitations (checks that didn't complete, what automated checks don't find), timeline,
+   disclaimer.
+2. **Executive summary:** the overall risk (the highest open finding in what runs in production; development tooling
+   alone makes it low at most), the counts by risk, what an update alone fixes, secrets to rotate, what changed since
+   the previous scan, and the five most urgent recommendations.
+3. **Findings:** a summary table, then each vulnerability in detail: risk (and CVSS score), OWASP Top 10:2025
+   category, weakness (CWE), where, description, remediation, and each finding with its scanboard ID. A vulnerability
+   is one component and its advisories, or one rule and the places it matched; its reference (`F-01`) is the
+   document's. Then the accepted risks (the suppressions, with their reason and expiry) and what was resolved since the
+   previous scan.
+4. **Code quality,** when it was measured: SonarQube's measures and the count of quality findings.
+5. **Appendices:** methodology (each check), the risk scale, OWASP Top 10:2025 coverage, the result files.
+
+The risk is each tool's own rating (Critical to Informational, CVSS where the advisory has a score): scanboard doesn't
+assess likelihood and impact separately, and the report says so. SonarQube's findings have no CWE yet, so they aren't
+in an OWASP category. Suppressions edited after the last scan aren't in `findings.json`: `scanboard --report-only`
+applies them, and `assessment` says when `scanboard.json` is newer than the results.
+
 ## SBOM
 
 `scanboard sbom` writes a [CycloneDX](https://cyclonedx.org) 1.6 SBOM of each project's production dependencies, from
@@ -418,6 +451,7 @@ database and matches locally).
 | `semgrep`                    | the rulesets' names, to download them (and the sign-in, with `SEMGREP_APP_TOKEN`); `semgrep scan` uploads no code and no results, and its metrics are off                           | semgrep.dev; Docker Hub for the `semgrep/semgrep` image                             |
 | `codeql`                     | nothing about the code: the query packs are downloaded                                                                                                                              | GitHub's container registry (ghcr.io)                                               |
 | `sonarqube`                  | nothing: the server and the scanner run locally, with telemetry and the update centre off; with dotnet projects, their build's restore (as for `audit`)                             | Docker Hub for the two images; nuget.org for SonarScanner for .NET; the NuGet feeds |
+| `assessment`                 | nothing: it reads `findings.json`                                                                                                                                                   | nothing                                                                             |
 | `sbom`                       | nothing: syft runs without network; for dotnet projects, the restore (as for `audit`)                                                                                               | Docker Hub for syft's image; the NuGet feeds                                        |
 
 Also: npx downloads scanboard from npm; `--build` pulls the Dockerfile's base images (`docker build --pull`); without

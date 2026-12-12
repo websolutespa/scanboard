@@ -296,6 +296,9 @@ describe('converting each tool', () => {
     });
     expect(f.id).toMatch(/^codeql-[0-9a-f]{8}$/);
     expect(f.details).toContain('CWE-20');
+    expect(f.cwe).toEqual(['CWE-20']);
+    // none named: no empty list
+    expect(fromCodeql([codeqlFinding({ cwes: [] })])[0]).not.toHaveProperty('cwe');
   });
 
   it("CodeQL: a code-quality rule's finding is a quality finding, with a refactor's advice; a security one isn't", () => {
@@ -488,6 +491,8 @@ describe('converting each tool', () => {
     expect(fmt.title).toBe('Detected string concatenation with a non-literal variable in a util.format / console.log function.');
     expect(fmt.fix).toMatch(/"suppressions" in scanboard\.json, not with a nosemgrep comment/);
     expect(health).toMatchObject({ severity: 'medium' });
+    // "CWE-134: Use of Externally-Controlled Format String" kept as its ID
+    expect(fmt.cwe).toEqual(['CWE-134']);
     expect(health.fix).toMatch(/autofix/);
     expect(fromSemgrep({ ...semgrep, results: [semgrepResult({ severity: 'CRITICAL' })] })[0].severity).toBe('critical');
     expect(fromSemgrep({ ...semgrep, results: [semgrepResult({ severity: 'SOMETHING-NEW' })] })[0].severity).toBe('medium');
@@ -508,6 +513,7 @@ describe('converting each tool', () => {
     expect(history).toMatchObject({ severity: 'critical', area: 'git-history', rotate: true, location: 'notes.txt:3 @ abcdef12' });
     expect(history.file).toBeUndefined(); // only at that commit: nothing to open locally
     expect(history.fix).toMatch(/rotate/);
+    expect(history.cwe).toEqual(['CWE-798']); // hard-coded credentials
     expect(history.fix).toMatch(/closes once the leaked one is no longer there/); // how a rotation shows up
     expect(rule).toMatchObject({ severity: 'high', area: 'scripts', rotate: false, file: 'scripts/x.mts', line: 7 });
     expect(rule.fix).toMatch(/\.gitleaksignore/);

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`scanboard assessment`: a vulnerability assessment report for stakeholders.** From the last results
+  (`findings.json`), `assessment.html` (one A4 page to print or save as PDF) and `assessment.md`, laid out as the
+  OWASP Web Security Testing Guide suggests: introduction (document control, scope, limitations, timeline,
+  disclaimer), executive summary (the overall risk, counts, the most urgent recommendations), the findings grouped
+  into vulnerabilities (a component and its advisories, a rule and its places) with risk, OWASP Top 10:2025 category,
+  CWE, remediation and each scanboard ID, the accepted risks and what was resolved, code quality, and appendices
+  (methodology, risk scale, OWASP coverage, files). All generated: nothing to write by hand.
+- **CWE and OWASP Top 10:2025 on findings.** A finding has the weaknesses its tool names (`cwe`: CodeQL, Semgrep, the
+  npm, pnpm, yarn and bun audits, OSV for Python, .NET and PHP, Trivy; `CWE-798` for a leaked secret, `CWE-1104` for
+  an end-of-life or abandoned component), and `findings.json` gives each security finding its OWASP Top 10:2025
+  category (`owasp`). SARIF rules are tagged with both. SonarQube and Docker Scout name no CWE yet.
+
 ## 0.9.1
 
 ### Changed

@@ -53,6 +53,7 @@ describe('fromTrivy', () => {
     // 2.0.1, the same advisory: its own finding, its own fix
     expect(byId('trivy-23370a1a')).toMatchObject({ package: { version: '2.0.1', fixedIn: '2.1.5' } });
     expect(new Set(findings.map((f) => f.id)).size).toBe(findings.length);
+    expect(findings.some((f) => f.cwe?.includes('CWE-787'))).toBe(true); // Trivy's CweIDs
     for (const f of findings) expect(f).toMatchObject({ check: 'trivy', area: 'image', id: expect.stringMatching(/^trivy-[0-9a-f]{8}$/) });
   });
 

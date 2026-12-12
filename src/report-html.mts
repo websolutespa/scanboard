@@ -46,10 +46,10 @@ export interface HtmlReportContext extends ReportContext {
 
 // ---------- escaping: a value goes into the page only through `html`
 
-class Raw {
+export class Raw {
   constructor(readonly s: string) {}
 }
-type Part = string | number | boolean | undefined | null | Raw | Part[];
+export type Part = string | number | boolean | undefined | null | Raw | Part[];
 
 export const esc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -58,14 +58,14 @@ const part = (v: Part): string =>
   v instanceof Raw ? v.s : Array.isArray(v) ? v.map(part).join('') : v === undefined || v === null || v === false ? '' : esc(String(v));
 
 /** A template whose every `${value}` is escaped, unless it is itself the result of `html`. */
-function html(strings: TemplateStringsArray, ...values: Part[]): Raw {
+export function html(strings: TemplateStringsArray, ...values: Part[]): Raw {
   let out = strings[0];
   values.forEach((v, i) => (out += part(v) + strings[i + 1]));
   return new Raw(out);
 }
 
 /** Only web links: an advisory URL with any other scheme (javascript:, data:, file:) is shown as text. */
-const webUrl = (u: string | undefined) => (u && /^https?:\/\//i.test(u) ? u : undefined);
+export const webUrl = (u: string | undefined) => (u && /^https?:\/\//i.test(u) ? u : undefined);
 
 const encodePath = (p: string) => encodeURI(p).replace(/#/g, '%23').replace(/\?/g, '%3F');
 

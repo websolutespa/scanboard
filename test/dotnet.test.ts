@@ -67,6 +67,7 @@ describe('dotnet findings', () => {
       url: 'https://github.com/advisories/GHSA-5crp-9r3c-p9vr',
     });
     expect(newtonsoft.score).toBeGreaterThan(0);
+    expect(newtonsoft.cwe).toEqual(['CWE-755']); // OSV's GHSA record names it
     expect(newtonsoft.fix).toMatch(/^Update the PackageReference to Newtonsoft\.Json 13\.0\.1/);
     expect(newtonsoft.details).toMatch(/^direct dependency of Shop\.Api\/Shop\.Api\.csproj/);
     const azure = of('Azure.Identity')[0];

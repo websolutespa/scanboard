@@ -73,6 +73,8 @@ describe('npm findings', () => {
   it('one per advisory and package; production as --omit=dev says', () => {
     expect(findings).toHaveLength(34);
     expect(findings.filter((f) => f.area === 'prod-dependency')).toHaveLength(16);
+    expect(findings.filter((f) => f.cwe?.length).length).toBeGreaterThan(0);
+    for (const f of findings) for (const c of f.cwe ?? []) expect(c).toMatch(/^CWE-\d+$/);
     expect(of('GHSA-hrpp-h998-j3pp')).toMatchObject({
       check: 'audit',
       severity: 'high',

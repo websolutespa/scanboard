@@ -7,6 +7,7 @@
  *   scanboard init [--skill]                                         set up the current project
  *   scanboard doctor                                                 check this machine and the project's setup
  *   scanboard sbom [--out <folder>]                                  a CycloneDX SBOM per project (sbom-run.mts)
+ *   scanboard assessment [--open]                                    the report for stakeholders (assessment-run.mts)
  *   scanboard --version | -v                                         this scanboard's version (anywhere on the line)
  *
  * `--data-dir <folder>`, anywhere on the line of every command but init: the folder for all output in place of dataDir
@@ -66,6 +67,9 @@ if (process.argv.slice(2).some((a) => a === '--version' || a === '-v')) {
   await import('./init.mjs');
 } else if (command === 'doctor') {
   await import('./doctor.mjs');
+} else if (command === 'assessment') {
+  process.chdir(findRoot());
+  await import('./assessment-run.mjs');
 } else if (command === 'sbom') {
   process.chdir(findRoot());
   await import('./sbom-run.mjs');

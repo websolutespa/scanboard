@@ -92,6 +92,7 @@ import {
   type CheckResult,
   type GitleaksResults,
   type KnownFindings,
+  type SecurityFinding,
   type Severity,
   type ScoutSarif,
   type SemgrepResults,
@@ -115,6 +116,7 @@ import {
   type Pinned,
   type PipAuditReport,
 } from './python.mjs';
+import { owaspOf } from './owasp.mjs';
 import { renderHtmlReport } from './report-html.mjs';
 import type { SonarqubeResults } from './sonarqube-server.mjs';
 import { toSarif } from './sarif.mjs';
@@ -142,7 +144,7 @@ const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep
   -h, --help
   -v, --version    scanboard's version
 
-Other commands: scanboard init · scanboard doctor · scanboard sbom · scanboard tool <gitleaks|semgrep|codeql|sonarqube> [options]`;
+Other commands: scanboard init · scanboard doctor · scanboard sbom · scanboard assessment · scanboard tool <gitleaks|semgrep|codeql|sonarqube> [options]`;
 
 let parsed: {
   values: {
@@ -1170,6 +1172,12 @@ interface Report {
   shown: Check[];
 }
 
+/** A security finding with its OWASP Top 10:2025 category (owasp.mts), when one applies; a quality finding as it is. */
+const withOwasp = <T extends Pick<SecurityFinding, 'check' | 'cwe' | 'quality'>>(f: T): T & { owasp?: string } => {
+  const owasp = isQuality(f) ? undefined : owaspOf(f);
+  return owasp ? { ...f, owasp } : f;
+};
+
 function writeReport(): Report {
   // the configured checks, plus any named in this run or running now: a check taken out of "checks" leaves the report
   // (its last result stays in checks/<check>.json, and naming it brings it back)
@@ -1219,13 +1227,13 @@ function writeReport(): Report {
           const { findings, ...rest } = r;
           return { ...rest, ranAt: new Date(r.ranAt).toISOString(), ms: Math.round(r.ms), findings: findings.length, runningSince };
         }),
-        open: security.open.map((f) => (fresh.has(f.id) ? { ...f, new: true } : f)),
+        open: security.open.map((f) => withOwasp(fresh.has(f.id) ? { ...f, new: true } : f)),
         // code quality (isQuality): never counted for the exit code; a quality check's measures are in its checks[] entry
         quality: quality.open.map((f) => (fresh.has(f.id) ? { ...f, new: true } : f)),
-        suppressed: s.suppressed.map(({ finding, suppression }) => ({ ...finding, suppression })),
+        suppressed: s.suppressed.map(({ finding, suppression }) => ({ ...withOwasp(finding), suppression })),
         fixed: Object.values(results).flatMap((r) =>
           (r.changes?.fixed ?? []).map((f) => ({
-            ...f,
+            ...withOwasp(f),
             since: { ...r.changes!.since, ranAt: new Date(r.changes!.since.ranAt).toISOString() },
           })),
         ),

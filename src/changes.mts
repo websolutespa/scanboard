@@ -31,6 +31,7 @@ const brief = (f: SecurityFinding): FindingBrief => ({
   area: f.area,
   title: f.title,
   location: f.location,
+  ...(f.cwe ? { cwe: f.cwe } : {}),
   ...(f.quality ? { quality: true } : {}),
 });
 

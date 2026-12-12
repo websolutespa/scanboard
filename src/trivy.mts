@@ -30,6 +30,7 @@ export interface TrivyVulnerability {
   PrimaryURL?: string;
   Title?: string;
   Severity: string;
+  CweIDs?: string[];
   CVSS?: Record<string, { V3Score?: number; V3Vector?: string }>;
 }
 export interface TrivyResult {

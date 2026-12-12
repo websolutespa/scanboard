@@ -907,6 +907,9 @@ describe('every check at once', () => {
       /Checks:\n {2}audit {5}clean\n {2}eol {7}1 finding\(s\)\n {2}scout {5}2 finding\(s\)\n {2}secrets {3}clean\n {2}semgrep {3}1 finding\(s\)\n {2}codeql {4}1 finding\(s\)\n {2}sonarqube 1 finding\(s\)\n/,
     );
     expect(r.out).toMatch(/Open findings: 5\n/); // SonarQube's reliability finding is a quality one
+    // each security finding with its OWASP Top 10:2025 category: the image's and the runtime's are components
+    const open = json(security(repo, 'findings.json')).open as { check: string; owasp?: string }[];
+    expect(open.filter((f) => f.check === 'scout' || f.check === 'eol').map((f) => f.owasp)).toEqual(['A03:2025', 'A03:2025', 'A03:2025']);
     for (const c of ['audit', 'eol', 'scout', 'secrets', 'semgrep', 'codeql', 'sonarqube']) {
       expect(existsSync(security(repo, 'logs', `${c}.log`))).toBe(true);
       expect(json(security(repo, 'checks', `${c}.json`))).toMatchObject({ check: c, commit: expect.any(String), dirty: true });

@@ -204,6 +204,14 @@ describe('SARIF', () => {
     expect(run.tool.driver.rules[1].properties['security-severity']).toBe('5.5');
   });
 
+  it("a rule's weaknesses and OWASP Top 10:2025 category as tags: a component is A03, code by its CWE", () => {
+    const tagged = toSarif({ ...s, open: [{ ...code, cwe: ['CWE-79', 'CWE-116'] }, dep], suppressed: [] }, '0.9.0').runs[0];
+    expect(tagged.tool.driver.rules.map((r) => r.properties.tags)).toEqual([
+      ['security', 'codeql', 'external/cwe/cwe-079', 'external/cwe/cwe-116', 'owasp-top10-2025/a05'],
+      ['security', 'audit', 'owasp-top10-2025/a03'],
+    ]);
+  });
+
   it('results: level, location with forward slashes, the ID as fingerprint, suppressions with their reason', () => {
     const [xss, qs, other] = run.results;
     expect(xss).toMatchObject({

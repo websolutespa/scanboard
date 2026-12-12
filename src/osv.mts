@@ -20,6 +20,8 @@ export interface OsvInfo {
   label?: string;
   /** a CVSS 3.x vector, "CVSS:3.1/AV:N/…" */
   cvss3?: string;
+  /** the weaknesses GitHub names on GHSA records: "CWE-79" */
+  cwe?: string[];
   /** fixed versions per package, from ECOSYSTEM and SEMVER ranges (not git commits) */
   fixed: { ecosystem: string; name: string; versions: string[] }[];
 }
@@ -29,7 +31,7 @@ interface OsvRecord {
   aliases?: string[];
   summary?: string;
   severity?: { type: string; score: string }[];
-  database_specific?: { severity?: string };
+  database_specific?: { severity?: string; cwe_ids?: string[] };
   affected?: { package?: { ecosystem?: string; name?: string }; ranges?: { type?: string; events?: Record<string, string>[] }[] }[];
 }
 
@@ -40,6 +42,7 @@ export function parseOsv(record: OsvRecord): OsvInfo {
     summary: record.summary?.trim() || undefined,
     label: record.database_specific?.severity?.toUpperCase(),
     cvss3: record.severity?.find((s) => s.type === 'CVSS_V3')?.score,
+    ...(record.database_specific?.cwe_ids?.length ? { cwe: record.database_specific.cwe_ids } : {}),
     fixed: (record.affected ?? []).map((a) => ({
       ecosystem: a.package?.ecosystem ?? '',
       name: a.package?.name ?? '',

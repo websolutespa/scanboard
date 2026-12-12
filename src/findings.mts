@@ -30,6 +30,7 @@ import {
 } from './sonarqube-server.mjs';
 import { trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
 import { directDependents, fixedFromRange, installedVersions, type NpmAuditReport, type PackageLock } from './npm.mjs';
+import { cweIds } from './owasp.mjs';
 import { normalizeName, type PipAuditReport } from './python.mjs';
 import { byCodeUnit } from './text.mjs';
 
@@ -86,6 +87,8 @@ export interface SecurityFinding {
   rotate?: boolean;
   url?: string;
   details?: string;
+  /** the weaknesses the tool names, "CWE-79" (owasp.mts maps them to an OWASP Top 10 category) */
+  cwe?: string[];
   /** about code quality (maintainability, reliability), not security: on the quality side, never counted for the exit code */
   quality?: boolean;
 }
@@ -115,7 +118,7 @@ export interface CheckResult {
 export type QualityMeasures = Pick<SonarqubeResults, 'measures' | 'mostComplex' | 'mostDuplicated' | 'coverageReports'>;
 
 /** What a finding was, kept to tell later runs what was fixed. */
-export type FindingBrief = Pick<SecurityFinding, 'id' | 'check' | 'severity' | 'area' | 'title' | 'location' | 'quality'>;
+export type FindingBrief = Pick<SecurityFinding, 'id' | 'check' | 'severity' | 'area' | 'title' | 'location' | 'cwe' | 'quality'>;
 
 /** A check's findings at a run: the previous one, compared with the next (checks/<check>.known.json). */
 export interface KnownFindings {
@@ -146,6 +149,12 @@ export const MIN_REASON = 20;
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 8);
 const idOf = (check: Check, key: string) => `${check}-${hash(`${check}\0${key}`)}`;
+
+/** `cwe` when the tool names any: a finding without one has no empty list. */
+const withCwe = (raw: (string | undefined)[] | string | undefined): { cwe?: string[] } => {
+  const cwe = cweIds(raw);
+  return cwe.length ? { cwe } : {};
+};
 
 export type Areas = ScanboardConfig['areas'];
 
@@ -202,6 +211,7 @@ export function fromCodeql(findings: CodeqlFinding[], areas?: Areas): SecurityFi
         ? `Change the code as the rule's help explains. A finding you accept is suppressed with a reason in "suppressions" in scanboard.json.`
         : `Fix the code (see the rule's help for the safe pattern). A false positive is suppressed with a reason, never by weakening the check.`,
       url: codeqlHelp(f.ruleId),
+      ...withCwe(f.cwes),
       ...(f.quality ? { quality: true } : {}),
       details: [message, f.cwes.length ? f.cwes.join(', ') : '', f.flow.length ? `data flow: ${f.flow.length} steps` : '']
         .filter(Boolean)
@@ -275,6 +285,7 @@ export function fromSemgrep(r: SemgrepResults, areas?: Areas): SecurityFinding[]
       line: x.line,
       fix: `${x.autofix ? 'Semgrep has an autofix for it (see the rule). ' : ''}Fix the code as the rule explains. A false positive is suppressed with a reason in "suppressions" in scanboard.json, not with a nosemgrep comment.`,
       url: x.url,
+      ...withCwe(x.cwe),
       details: [
         x.message,
         [...x.cwe, ...x.owasp].join(', '),
@@ -395,6 +406,7 @@ export function fromGitleaks(r: GitleaksResults, areas?: Areas): SecurityFinding
             : 'Delete this copy (it was never committed): the key belongs only in its env file.'
           : `Check it. A real secret: remove it and rotate it. A false positive: add the fingerprint to .gitleaksignore.`,
         details: `gitleaks fingerprint ${l.fingerprint}`,
+        cwe: ['CWE-798'], // use of hard-coded credentials
       };
     }),
   );
@@ -414,6 +426,8 @@ export interface AuditAdvisory {
   patched_versions?: string;
   recommendation?: string;
   cvss?: { score?: number };
+  /** "CWE-1321", or a list of them */
+  cwe?: string | string[];
   findings?: { version: string; paths: string[] }[];
 }
 export interface AuditReport {
@@ -465,6 +479,7 @@ export function fromAudit(report: AuditReport, prodIds: Set<string>, manager: 'p
           ? `Upgrade ${a.module_name} to ${patched}.`
           : `Upgrade the dependency that pulls it in (${direct.join(', ')}) to a release with ${a.module_name} ${patched}; if there's none yet, ${OVERRIDE[manager](a.module_name, patched)} and run the tests.`,
       url: a.url,
+      ...withCwe(a.cwe),
       details: [a.cves?.join(', '), a.vulnerable_versions ? `vulnerable: ${a.vulnerable_versions}` : '', paths.slice(0, 3).join(' · ')]
         .filter(Boolean)
         .join(' · '),
@@ -539,6 +554,7 @@ export function fromBulkAudit(
           ? `Upgrade ${a.name} to ${target}, then run the tests.`
           : `Upgrade the dependency that pulls it in (${via.join(', ') || `${manager} why ${a.name}`}) to a release with ${a.name} ${target}; if there's none yet, ${OVERRIDE[manager](a.name, patched ? `^${patched}` : `>${after}`)}. Then run the tests.`,
       url: a.url,
+      ...withCwe(a.cwe),
       details: [a.range ? `vulnerable: ${a.range}` : '', a.cwe?.join(', ')].filter(Boolean).join(' · '),
     });
   }
@@ -609,6 +625,7 @@ export function fromNpmAudit(report: NpmAuditReport, prodSources: Set<number>, l
                 ? `Upgrade the dependency that pulls it in (${via.join(', ') || `npm ls ${name}`}) to a release with ${name} ${patched} or later${override}. Then run the tests.`
                 : `No patched version yet: check whether the vulnerable code is reachable here, or replace ${name}.`,
         url: a.url,
+        ...withCwe(a.cwe),
         details: [a.range ? `vulnerable: ${a.range}` : '', a.cwe?.join(', '), (v.nodes ?? []).slice(0, 3).join(' · ')]
           .filter(Boolean)
           .join(' · '),
@@ -668,6 +685,7 @@ export function fromPipAudit(
               pyproject: `Require ${dep.name}>=${fixedIn} in pyproject.toml (or upgrade the package that pulls it in), then run the tests.`,
             }[source],
         url: `https://osv.dev/vulnerability/${rule}`,
+        ...withCwe(records.flatMap((r) => r.cwe ?? [])),
         details: [
           cves.join(', '),
           `pinned ${dep.version ?? '?'}`,
@@ -732,6 +750,7 @@ export function fromDotnetAudit(
           ? `Update the PackageReference to ${name} ${fixedIn} or later (its PackageVersion, with Central Package Management), then build and run the tests.`
           : `Upgrade the package that pulls in ${name} to a release with ${fixedIn} or later; if there's none yet, add a direct PackageReference to ${name} ${fixedIn}. Then build and run the tests.`,
       url: first.advisoryUrl,
+      ...withCwe(info?.cwe),
       details: [
         `${direct ? 'direct' : 'transitive'} dependency of ${projects.map(relative).join(', ')}`,
         frameworks.join(', '),
@@ -804,6 +823,7 @@ export function fromComposerAudit(
           ? `Upgrade ${name} to ${fixedIn} or later: composer update ${name} --with-dependencies (raise its constraint in composer.json first if it doesn't allow ${fixedIn}), then run the tests.`
           : `Upgrade ${name} to ${fixedIn} or later: composer update ${name} --with-dependencies; if ${via.join(', ')} holds it back (composer why ${name} shows how), upgrade that one. Then run the tests.`,
       url: ghsa ? `https://github.com/advisories/${ghsa}` : (a.link ?? `https://packagist.org/security-advisories/${a.advisoryId}`),
+      ...withCwe(records.flatMap((r) => r.cwe ?? [])),
       details: [
         [a.cve !== rule ? a.cve : '', a.advisoryId].filter(Boolean).join(', '),
         `locked ${version ?? '?'}`,
@@ -833,6 +853,7 @@ export function fromComposerAudit(
         ? `Replace ${name} with ${replacement}, its maintainers' suggestion, then run the tests.`
         : `Replace ${name} (no replacement was suggested), or take over its maintenance.`,
       url: `https://packagist.org/packages/${name}`,
+      cwe: ['CWE-1104'], // use of unmaintained third-party components
       details: [`locked ${version ?? '?'}`, pkg && !pkg.direct ? `pulled in by ${pkg.via.join(', ') || '?'}` : '', project]
         .filter(Boolean)
         .join(' · '),
@@ -892,6 +913,7 @@ export function fromEol(hits: EolHit[]): SecurityFinding[] {
       fix,
       fixable: false,
       url: `https://endoflife.date/${product.name}`,
+      cwe: ['CWE-1104'], // use of unmaintained third-party components
       details: [
         pin.range
           ? `${pin.what} "${pin.range.text}" allows only releases past or near their end of life`
@@ -1136,6 +1158,7 @@ export function fromTrivy(report: TrivyReport, image: string): SecurityFinding[]
       fixable: !!fixedIn,
       fix,
       url: v.PrimaryURL,
+      ...withCwe(v.CweIDs),
     };
     byId.set(id, { f, paths: new Set(v.PkgPath ? [v.PkgPath] : []), status: v.Status });
   }

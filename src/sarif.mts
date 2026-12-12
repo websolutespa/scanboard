@@ -12,6 +12,7 @@
  *   findings have none: SARIF allows that, but GitHub code scanning shows only results with a location.
  */
 import { CHECK_LABEL, CHECKS, isQuality, type Check, type SecurityFinding, type Severity, type SuppressionCheck } from './findings.mjs';
+import { owaspOf } from './owasp.mjs';
 
 const LEVEL: Record<Severity, 'error' | 'warning' | 'note'> = {
   critical: 'error',
@@ -95,6 +96,13 @@ export function toSarif(s: SuppressionCheck, version: string, tools: Partial<Rec
   return { $schema: 'https://json.schemastore.org/sarif-2.1.0.json', version: '2.1.0', runs };
 }
 
+const cweTags = (f: SecurityFinding) => (f.cwe ?? []).map((c) => `external/cwe/cwe-${c.slice(4).padStart(3, '0')}`);
+/** The OWASP Top 10:2025 category, the edition in the tag: owasp-top10-2025/a05 */
+const owaspTags = (f: SecurityFinding) => {
+  const o = owaspOf(f);
+  return o ? [`owasp-top10-2025/${o.slice(0, 3).toLowerCase()}`] : [];
+};
+
 function run(all: Entry[], driver: { name: string; version?: string; informationUri: string }): SarifRun {
   const rules: SarifRule[] = [];
   const index = new Map<string, number>();
@@ -105,9 +113,10 @@ function run(all: Entry[], driver: { name: string; version?: string; information
       id: f.rule,
       shortDescription: { text: f.title },
       helpUri: webUrl(f.url),
+      // GitHub's convention for weaknesses: external/cwe/cwe-079
       properties: isQuality(f)
-        ? { 'problem.severity': PROBLEM[f.severity], tags: ['quality', f.check] }
-        : { 'security-severity': (f.score ?? SCORE[f.severity]).toFixed(1), tags: ['security', f.check] },
+        ? { 'problem.severity': PROBLEM[f.severity], tags: ['quality', f.check, ...cweTags(f)] }
+        : { 'security-severity': (f.score ?? SCORE[f.severity]).toFixed(1), tags: ['security', f.check, ...cweTags(f), ...owaspTags(f)] },
     });
   }
   const results = all.map(({ f, reason }): SarifResult => ({
