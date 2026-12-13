@@ -405,15 +405,23 @@ describe('converting each tool', () => {
       score: 7.5,
       area: 'prod-dependency', // one range reaches production
       location: 'cross-spawn@6.0.5, 7.0.3',
-      package: { version: '6.0.5, 7.0.3', fixedIn: '>=7.0.5', via: ['npm-run-all', 'cross-env'] },
+      package: { version: '6.0.5, 7.0.3', fixedIn: '6.0.6, 7.0.5', via: ['npm-run-all', 'cross-env'] }, // a fix per range
       cwe: ['CWE-1333'],
     });
     expect(cs[0].details).toBe(
       'CVE-2024-21538 · vulnerable: <6.0.6 || >=7.0.0 <7.0.5 · .>npm-run-all>cross-spawn · .>cross-env>cross-spawn',
     );
-    expect(cs[0].fix).toMatch(
-      /^Upgrade the dependency that pulls it in \(npm-run-all, cross-env\) to a release with cross-spawn >=7\.0\.5;/,
+    // each copy to its own range's fix, by what pulls it in; an override per range, as pnpm audit --fix writes them
+    expect(cs[0].fix).toBe(
+      'Upgrade the dependencies that pull it in to releases with a fixed cross-spawn: 6.0.6 or later for 6.0.5 (via npm-run-all), ' +
+        '7.0.5 or later for 7.0.3 (via cross-env). If there are none yet, add an override per range in pnpm-workspace.yaml, each keeping ' +
+        'its major version: "cross-spawn@<6.0.6": "^6.0.6", "cross-spawn@>=7.0.0 <7.0.5": "^7.0.5". Then run the tests.',
     );
+    const yarn = fromAudit(twoRanges, new Set(), 'yarn').find((f) => f.package?.name === 'cross-spawn')!;
+    expect(yarn.fix).toMatch(/add a resolution per range a dependent asks for, .*yarn why cross-spawn shows the ranges/);
+    // one range left (6.x fixed by an override): that range's own advice, under the same ID
+    const one = fromAudit({ advisories: { b: twoRanges.advisories!['1100564'] } }, new Set());
+    expect(one[0]).toMatchObject({ id: cs[0].id, package: { version: '7.0.3', fixedIn: '>=7.0.5', via: ['cross-env'] } });
   });
 
   it("pnpm 10's paths (.>a>b): the direct dependencies, and a direct one upgraded itself", () => {
@@ -450,9 +458,15 @@ describe('converting each tool', () => {
       id: fromAudit({ advisories: { x: twoRanges.advisories!['1100563'] } }, new Set())[0].id, // as pnpm's
       severity: 'high',
       location: 'cross-spawn@6.0.5, 7.0.3',
-      package: { fixedIn: '7.0.5', via: ['cross-env', 'npm-run-all'] },
+      package: { fixedIn: '6.0.6, 7.0.5', via: ['cross-env', 'npm-run-all'] },
       details: 'vulnerable: <6.0.6 || >=7.0.0 <7.0.5 · CWE-1333',
     });
+    expect(fs[0].fix).toMatch(
+      /fixed cross-spawn: 6\.0\.6 or later for 6\.0\.5 \(via npm-run-all\), 7\.0\.5 or later for 7\.0\.3 \(via cross-env\)\./,
+    );
+    expect(fs[0].fix).toMatch(
+      /bun's overrides set one version for every copy, so override "cross-spawn": "\^7\.0\.5" only if every dependent/,
+    );
   });
 
   it('npm: a GHSA with two ranges of a package (two sources), one finding with both ranges', () => {
@@ -476,10 +490,16 @@ describe('converting each tool', () => {
             severity: 'high',
             isDirect: false,
             via: [advisory(1, '<6.0.6', 'moderate'), advisory(2, '>=7.0.0 <7.0.5', 'high')],
-            effects: [],
+            effects: ['npm-run-all', 'cross-env'],
             nodes: ['node_modules/npm-run-all/node_modules/cross-spawn', 'node_modules/cross-spawn'],
-            fixAvailable: true,
+            fixAvailable: false,
           },
+          ...Object.fromEntries(
+            ['npm-run-all', 'cross-env'].map((name) => [
+              name,
+              { name, severity: 'high' as const, isDirect: true, via: ['cross-spawn'], effects: [], nodes: [], fixAvailable: false },
+            ]),
+          ),
         },
       },
       new Set([1]),
@@ -496,9 +516,12 @@ describe('converting each tool', () => {
       score: 7.5,
       area: 'prod-dependency',
       location: 'cross-spawn@6.0.5, 7.0.3',
-      package: { fixedIn: '7.0.5' },
+      package: { fixedIn: '6.0.6, 7.0.5', via: ['cross-env', 'npm-run-all'] }, // each copy's range from its version
     });
     expect(fs[0].details).toMatch(/^vulnerable: <6\.0\.6 \|\| >=7\.0\.0 <7\.0\.5 · CWE-1333/);
+    expect(fs[0].fix).toMatch(
+      /fixed cross-spawn: 6\.0\.6 or later for 6\.0\.5, 7\.0\.5 or later for 7\.0\.3\. If there are none yet, add an override under each dependent/,
+    );
   });
 
   it('Docker Scout: severity from the score, package from the purl, fixed or not', () => {

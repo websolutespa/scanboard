@@ -20,7 +20,7 @@ import {
   type LockedPackage,
 } from './composer.mjs';
 import type { DotnetVulnerability } from './dotnet.mjs';
-import type { EolHit, EolRelease } from './eol.mjs';
+import { parseRange, satisfies, versionParts, type EolHit, type EolRelease } from './eol.mjs';
 import {
   coverageText,
   type CoverageReport,
@@ -475,28 +475,86 @@ const OVERRIDE: Record<'pnpm' | 'yarn' | 'bun', (name: string, version: string) 
 };
 
 /**
+ * One vulnerable range of an advisory on a package (the registry has an entry per range of a GHSA): the installed
+ * versions in it, the first release out of it (a plain version), and the project's dependencies that pull those in.
+ */
+interface RangeFix {
+  range?: string;
+  versions: string[];
+  fixed?: string;
+  via?: string[];
+}
+
+/** "6.0.6 or later for 6.0.5 (via npm-run-all), 7.0.5 or later for 7.0.3 (via cross-env)" */
+const perRange = (ranges: RangeFix[]) =>
+  ranges
+    .map(
+      (r) =>
+        `${r.fixed ? `${r.fixed} or later` : 'no fixed version yet'} for ${r.versions.join(', ') || r.range}${r.via?.length ? ` (via ${r.via.join(', ')})` : ''}`,
+    )
+    .join(', ');
+
+/**
+ * How copies in several ranges are each kept on their own line when the dependents have no fixed release: one
+ * override can't, it would move every copy to one version (a major upgrade for some).
+ */
+const RANGE_OVERRIDES: Record<'pnpm' | 'yarn' | 'bun' | 'npm', (name: string, ranges: RangeFix[]) => string> = {
+  // the selector pnpm audit --fix writes itself: the package at the vulnerable range
+  pnpm: (name, ranges) =>
+    `add an override per range in pnpm-workspace.yaml, each keeping its major version: ${ranges
+      .filter((r) => r.fixed && r.range)
+      .map((r) => `"${name}@${r.range}": "^${r.fixed}"`)
+      .join(', ')}`,
+  yarn: (name) =>
+    `add a resolution per range a dependent asks for, each keeping its major version ("${name}@npm:<that range>": "^<its fix>", yarn 2 and later; yarn why ${name} shows the ranges)`,
+  bun: (name, ranges) =>
+    `bun's overrides set one version for every copy, so override "${name}": "^${ranges.findLast((r) => r.fixed)?.fixed}" only if every dependent works with that major version`,
+  npm: (name) =>
+    `add an override under each dependent in package.json's "overrides" ("<dependent>": { "${name}": "^<its fix>" }; npm ls ${name} shows which has which)`,
+};
+
+/** The advice for copies in several ranges: each to its own fix, by upgrading what pulls it in, else an override per range. */
+function rangesFix(name: string, ranges: RangeFix[], isDirect: boolean, via: string[], manager: keyof typeof RANGE_OVERRIDES): string {
+  if (!ranges.some((r) => r.fixed))
+    return `No patched version yet: check whether the vulnerable code is reachable here, or replace ${name}.`;
+  if (!via.length) return `Upgrade ${name}: ${perRange(ranges)}. Then run the tests.`;
+  return `Upgrade ${isDirect ? `${name} where you depend on it, and ` : ''}the dependencies that pull it in to releases with a fixed ${name}: ${perRange(ranges)}. If there are none yet, ${RANGE_OVERRIDES[manager](name, ranges)}. Then run the tests.`;
+}
+
+/** The plain version a patched range starts at: ">=6.0.6" → "6.0.6"; none for anything else. */
+const startOf = (patched: string | undefined) => /^>=\s*v?(\d[\w.+-]*)$/.exec(patched?.trim() ?? '')?.[1];
+
+/**
  * `prodIds`: the advisories `pnpm audit --prod` also reports; the others reach only dev dependencies. Yarn 1 to 3
  * report the same way (src/yarn.mts): `manager` says which one, for the fix.
  */
 export function fromAudit(report: AuditReport, prodIds: Set<string>, manager: 'pnpm' | 'yarn' = 'pnpm'): SecurityFinding[] {
   const advisoryOf = (a: AuditAdvisory) => a.github_advisory_id ?? `npm-${a.id}`;
   const patchedOf = (a: AuditAdvisory) => (a.patched_versions && a.patched_versions !== '<0.0.0' ? a.patched_versions : undefined);
+  // ". > next > postcss" (pnpm 9, yarn) or ".>next>postcss" (pnpm 10): the direct dependency is the second segment
+  const parts = (paths: string[]) => paths.map((p) => p.split(/\s*>\s*/));
+  // the project's own dependencies that pull it in: not itself (as npm's and the bulk reports')
+  const viaOf = (paths: string[]) => [...new Set(parts(paths).flatMap((p) => (p.length > 2 ? [p[1]] : [])))];
   // one entry per vulnerable range of a GHSA (cross-spawn's <6.0.7 and >=7.0.0 <7.1.0): one finding of them all
   return groupsOf(Object.values(report.advisories ?? {}), (a) => `${advisoryOf(a)}\0${a.module_name}`).map((group) => {
     const [a] = group;
     const found = group.flatMap((g) => g.findings ?? []);
     const versions = [...new Set(found.map((f) => f.version))].sort(compareVersions);
     const paths = [...new Set(found.flatMap((f) => f.paths))];
-    // ". > next > postcss" (pnpm 9, yarn) or ".>next>postcss" (pnpm 10): the direct dependency is the second segment
-    const parts = paths.map((p) => p.split(/\s*>\s*/));
-    const isDirect = parts.some((p) => p.length === 2);
-    // the project's own dependencies that pull it in: not itself (as npm's and the bulk reports')
-    const via = [...new Set(parts.filter((p) => p.length > 2).map((p) => p[1]))];
+    const isDirect = parts(paths).some((p) => p.length === 2);
+    const via = viaOf(paths);
     const vulnerable = anyRange(group.map((g) => g.vulnerable_versions));
-    // several ranges, each with a fix: one release above every installed copy, as npm's (fixedFromRange)
-    const above = group.length > 1 && group.every(patchedOf) ? fixedFromRange(vulnerable, versions) : undefined;
-    const patched =
-      group.length === 1 ? patchedOf(a) : above ? `>=${above}` : group.every(patchedOf) ? anyRange(group.map(patchedOf)) : undefined;
+    // several ranges: each copy to the fix of its own range, by what pulls it in
+    const ranges: RangeFix[] = group
+      .map((g) => {
+        const own = [...new Set((g.findings ?? []).map((f) => f.version))].sort(compareVersions);
+        const patched = patchedOf(g);
+        const fixed = patched && (startOf(patched) ?? fixedFromRange(g.vulnerable_versions, own));
+        return { range: g.vulnerable_versions, versions: own, fixed, via: viaOf((g.findings ?? []).flatMap((f) => f.paths)) };
+      })
+      .sort((x, y) => compareVersions(x.versions[0] ?? '', y.versions[0] ?? ''));
+    const several = ranges.length > 1;
+    const patched = !several ? patchedOf(a) : ranges.every((r) => r.fixed) ? ranges.map((r) => r.fixed).join(', ') : undefined;
     const advisory = advisoryOf(a);
     const cves = [...new Set(group.flatMap((g) => g.cves ?? []))];
     return {
@@ -510,11 +568,13 @@ export function fromAudit(report: AuditReport, prodIds: Set<string>, manager: 'p
       location: `${a.module_name}@${versions.join(', ') || '?'}`,
       package: { name: a.module_name, version: versions.join(', '), ecosystem: 'npm', fixedIn: patched, via },
       fixable: !!patched,
-      fix: !patched
-        ? `No patched version yet: check whether the vulnerable code is reachable here, or replace ${a.module_name}.`
-        : !via.length
-          ? `Upgrade ${a.module_name} to ${patched}.`
-          : `${isDirect ? `Upgrade ${a.module_name} to ${patched}, and the` : 'Upgrade the'} dependency that pulls it in (${via.join(', ')}) to a release with ${a.module_name} ${patched}; if there's none yet, ${OVERRIDE[manager](a.module_name, patched)} and run the tests.`,
+      fix: several
+        ? rangesFix(a.module_name, ranges, isDirect, via, manager)
+        : !patched
+          ? `No patched version yet: check whether the vulnerable code is reachable here, or replace ${a.module_name}.`
+          : !via.length
+            ? `Upgrade ${a.module_name} to ${patched}.`
+            : `${isDirect ? `Upgrade ${a.module_name} to ${patched}, and the` : 'Upgrade the'} dependency that pulls it in (${via.join(', ')}) to a release with ${a.module_name} ${patched}; if there's none yet, ${OVERRIDE[manager](a.module_name, patched)} and run the tests.`,
       url: a.url,
       ...withCwe(group.flatMap((g) => [g.cwe ?? []].flat())),
       details: [cves.join(', '), vulnerable ? `vulnerable: ${vulnerable}` : '', paths.slice(0, 3).join(' · ')].filter(Boolean).join(' · '),
@@ -576,6 +636,19 @@ export function fromBulkAudit(
       graph,
     );
     const cwe = [...new Set(group.flatMap((g) => g.cwe ?? []))];
+    // several ranges: each copy to the fix of its own range, by what pulls it in
+    const ranges: RangeFix[] = group
+      .map((g) => {
+        const own = [...new Set(g.versions)].sort(compareVersions);
+        return { range: g.range, versions: own, fixed: fixedFromRange(g.range, own), via: directVia(a.name, g.dependents, graph) };
+      })
+      .sort((x, y) => compareVersions(x.versions[0] ?? '', y.versions[0] ?? ''));
+    const several = ranges.length > 1;
+    const fixedIn = several
+      ? ranges.every((r) => r.fixed)
+        ? ranges.map((r) => r.fixed).join(', ')
+        : undefined
+      : (patched ?? (after && `>${after}`));
     return {
       id: idOf('audit', key),
       check: 'audit',
@@ -585,13 +658,15 @@ export function fromBulkAudit(
       rule: advisory,
       title: a.title,
       location: `${a.name}@${versions.join(', ') || '?'}`,
-      package: { name: a.name, version: versions.join(', '), ecosystem: 'npm', fixedIn: patched ?? (after && `>${after}`), via },
-      fixable: !!target,
-      fix: !target
-        ? `No patched version yet: check whether the vulnerable code is reachable here, or replace ${a.name}.`
-        : isDirect
-          ? `Upgrade ${a.name} to ${target}, then run the tests.`
-          : `Upgrade the dependency that pulls it in (${via.join(', ') || `${manager} why ${a.name}`}) to a release with ${a.name} ${target}; if there's none yet, ${OVERRIDE[manager](a.name, patched ? `^${patched}` : `>${after}`)}. Then run the tests.`,
+      package: { name: a.name, version: versions.join(', '), ecosystem: 'npm', fixedIn, via },
+      fixable: several ? !!fixedIn : !!target,
+      fix: several
+        ? rangesFix(a.name, ranges, isDirect, via, manager)
+        : !target
+          ? `No patched version yet: check whether the vulnerable code is reachable here, or replace ${a.name}.`
+          : isDirect
+            ? `Upgrade ${a.name} to ${target}, then run the tests.`
+            : `Upgrade the dependency that pulls it in (${via.join(', ') || `${manager} why ${a.name}`}) to a release with ${a.name} ${target}; if there's none yet, ${OVERRIDE[manager](a.name, patched ? `^${patched}` : `>${after}`)}. Then run the tests.`,
       url: a.url,
       ...withCwe(cwe),
       details: [range ? `vulnerable: ${range}` : '', cwe.join(', ')].filter(Boolean).join(' · '),
@@ -643,6 +718,22 @@ export function fromNpmAudit(report: NpmAuditReport, prodSources: Set<number>, l
     const via = direct.length || !fix || fix.name === name ? direct : [fix.name];
     const major = fix?.isSemVerMajor ? ' (a new major version: read its changelog)' : '';
     const override = patched ? `; if there's none yet, add an override "${name}": "^${patched}" in package.json's "overrides"` : '';
+    // several ranges: each installed copy to the fix of the range it's in (npm's report doesn't say which is which)
+    const inRange = (version: string, r: string | undefined) => {
+      const parsed = r ? parseRange(r, 'npm') : undefined;
+      const parts = versionParts(version);
+      return !!parsed && !!parts && satisfies(parts, parsed);
+    };
+    const all = list
+      .map((x) => {
+        const own = versions.filter((ver) => inRange(ver, x.range));
+        return { range: x.range, versions: own, fixed: fixedFromRange(x.range, own) };
+      })
+      .sort((x, y) => compareVersions(x.versions[0] ?? '', y.versions[0] ?? ''));
+    const ranges: RangeFix[] = all.some((r) => r.versions.length) ? all.filter((r) => r.versions.length) : all;
+    const several = ranges.length > 1;
+    const fixedIn = several ? (ranges.every((r) => r.fixed) ? ranges.map((r) => r.fixed).join(', ') : undefined) : patched;
+    const auditFix = `Run npm audit fix${fix?.isSemVerMajor ? ' --force' : ''}: it updates ${name}${fix ? ` to ${fix.version}` : ''} within the ranges its dependents allow${major}. Then run the tests.`;
     return {
       id: idOf('audit', `${advisory}\0${name}`),
       check: 'audit',
@@ -652,21 +743,27 @@ export function fromNpmAudit(report: NpmAuditReport, prodSources: Set<number>, l
       rule: advisory,
       title: a.title,
       location: `${name}@${versions.join(', ') || '?'}`,
-      package: { name, version: versions.join(', '), ecosystem: 'npm', fixedIn: patched, via },
-      fixable: !!patched || !!v.fixAvailable,
-      fix: v.isDirect
-        ? patched
-          ? `Upgrade ${name} to ${patched} or later${fix?.name === name ? major : ''}, then run the tests.`
-          : v.fixAvailable
-            ? `Upgrade ${name} (npm audit fix finds the version), then run the tests.`
-            : `No patched version yet: check whether the vulnerable code is reachable here, or replace ${name}.`
-        : fix && fix.name !== name
-          ? `Upgrade ${fix.name} to ${fix.version}${major}, which brings a fixed ${name}${patched ? ` (${patched} or later)` : ''}. Then run the tests.`
+      package: { name, version: versions.join(', '), ecosystem: 'npm', fixedIn, via },
+      fixable: !!fixedIn || !!v.fixAvailable,
+      fix: several
+        ? fix && fix.name !== name
+          ? `Upgrade ${fix.name} to ${fix.version}${major}, which brings a fixed ${name} (${perRange(ranges)}). Then run the tests.`
           : fix || v.fixAvailable === true
-            ? `Run npm audit fix${fix?.isSemVerMajor ? ' --force' : ''}: it updates ${name}${fix ? ` to ${fix.version}` : ''} within the ranges its dependents allow${major}. Then run the tests.`
-            : patched
-              ? `Upgrade the dependency that pulls it in (${via.join(', ') || `npm ls ${name}`}) to a release with ${name} ${patched} or later${override}. Then run the tests.`
-              : `No patched version yet: check whether the vulnerable code is reachable here, or replace ${name}.`,
+            ? auditFix
+            : rangesFix(name, ranges, v.isDirect, via, 'npm')
+        : v.isDirect
+          ? patched
+            ? `Upgrade ${name} to ${patched} or later${fix?.name === name ? major : ''}, then run the tests.`
+            : v.fixAvailable
+              ? `Upgrade ${name} (npm audit fix finds the version), then run the tests.`
+              : `No patched version yet: check whether the vulnerable code is reachable here, or replace ${name}.`
+          : fix && fix.name !== name
+            ? `Upgrade ${fix.name} to ${fix.version}${major}, which brings a fixed ${name}${patched ? ` (${patched} or later)` : ''}. Then run the tests.`
+            : fix || v.fixAvailable === true
+              ? auditFix
+              : patched
+                ? `Upgrade the dependency that pulls it in (${via.join(', ') || `npm ls ${name}`}) to a release with ${name} ${patched} or later${override}. Then run the tests.`
+                : `No patched version yet: check whether the vulnerable code is reachable here, or replace ${name}.`,
       url: a.url,
       ...withCwe(cwe),
       details: [range ? `vulnerable: ${range}` : '', cwe.join(', '), (v.nodes ?? []).slice(0, 3).join(' · ')].filter(Boolean).join(' · '),

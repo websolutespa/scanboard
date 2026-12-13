@@ -99,6 +99,14 @@ describe('the vulnerabilities', () => {
     expect(qs.remediation).toBe('Upgrade qs to 6.10.3. Some advisories have no fixed version yet: see each one below.');
   });
 
+  it('an advisory with copies in several ranges, a fix each: said, not "fixes all"', () => {
+    const [qs] = issuesOf([
+      pkg('audit-1', 'GHSA-aaaa-bbbb-cccc', 'high', '6.10.3'),
+      pkg('audit-2', 'GHSA-dddd-eeee-ffff', 'high', '5.2.1, 6.10.4'),
+    ]);
+    expect(qs.remediation).toBe('Upgrade qs to 6.10.3. Some advisories need a fix per installed version: see each one below.');
+  });
+
   it("a leaked secret's group: the rotation, not the deletion of a copy never committed", () => {
     const leak = (id: string, rotate: boolean, fix: string) =>
       f({ id, check: 'secrets', rule: 'own-secret-api-key', severity: 'critical', title: 'Own secret outside its env file', rotate, fix });

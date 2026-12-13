@@ -19,8 +19,12 @@
   (cross-spawn's `<6.0.6` and `>=7.0.0 <7.0.5`), and every audit kept only the first: pnpm, yarn 1–3, yarn 4 and bun
   lost the other range's installed versions (a vulnerable copy hidden, then shown once the first was fixed, under the
   same ID), npm its range. The finding now lists every installed version, path and range, takes the most severe, and
-  counts as production when one range reaches production; the fixed version is the one release above every copy, as
-  npm's already was. Its ID is unchanged, so suppressions still match.
+  counts as production when one range reaches production. Its ID is unchanged, so suppressions still match. Its fix
+  is per range, so each copy stays on its major version: "6.0.6 or later for 6.0.5 (via npm-run-all), 7.0.5 or later
+  for 7.0.3 (via cross-env)", `package.fixedIn` one version per range (`6.0.6, 7.0.5`); and when the dependents have
+  no fixed release, an override per range: pnpm's `"cross-spawn@<6.0.6": "^6.0.6"` (as `pnpm audit --fix` writes
+  them), npm's under each dependent, yarn's per range a dependent asks for; with bun, whose overrides set one version
+  for every copy, a single one only if every dependent works with it.
 - **pnpm 10's dependency paths.** pnpm 10 writes them without spaces (`.>npm-run-all>cross-spawn`), so `package.via`
   was always empty and a direct dependency was advised to "upgrade the dependency that pulls it in ()". `via` now
   lists the direct dependencies that pull the package in (not the package itself, as with npm, yarn 4 and bun), and a

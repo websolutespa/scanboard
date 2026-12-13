@@ -196,13 +196,17 @@ function remediationOf(list: Entry[], component: boolean): string {
   // a secret that left the repository must be rotated: that fix, not the one for a copy never committed
   if (!component || list.length === 1) return (list.find((f) => f.rotate) ?? list[0]).fix;
   const fixed = list.map((f) => f.package?.fixedIn);
-  const plain = fixed.filter((v): v is string => !!v && /^\d/.test(v));
+  // one version each; an advisory with copies in several ranges has a fix per range ("6.0.6, 7.0.5")
+  const plain = fixed.filter((v): v is string => !!v && /^\d[\w.+-]*$/.test(v));
+  const perRange = fixed.some((v) => v?.includes(', '));
   if (!plain.length) return list[0].fix;
   const highest = plain.reduce((a, b) => (compareVersions(a, b) >= 0 ? a : b));
   const by = list.find((f) => f.package?.fixedIn === highest)!;
   return plain.length === list.length
     ? `${by.fix} Version ${highest} fixes all ${list.length} known vulnerabilities.`
-    : `${by.fix} Some advisories have no fixed version yet: see each one below.`;
+    : perRange
+      ? `${by.fix} Some advisories need a fix per installed version: see each one below.`
+      : `${by.fix} Some advisories have no fixed version yet: see each one below.`;
 }
 
 // ---------- the overall risk
