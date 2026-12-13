@@ -12,6 +12,20 @@
   severity; words such as `resolve only critical` or `don't touch the Dockerfile` narrow the work. Arguments never
   relax the skill's hard rules, and the summary counts what they left out, still listing a secret to rotate.
 
+### Fixed
+
+- **An advisory with several vulnerable ranges of a package is one finding with all of them**
+  ([#1](https://github.com/websolutespa/scanboard/issues/1)). The registry reports such a GHSA as one entry per range
+  (cross-spawn's `<6.0.6` and `>=7.0.0 <7.0.5`), and every audit kept only the first: pnpm, yarn 1–3, yarn 4 and bun
+  lost the other range's installed versions (a vulnerable copy hidden, then shown once the first was fixed, under the
+  same ID), npm its range. The finding now lists every installed version, path and range, takes the most severe, and
+  counts as production when one range reaches production; the fixed version is the one release above every copy, as
+  npm's already was. Its ID is unchanged, so suppressions still match.
+- **pnpm 10's dependency paths.** pnpm 10 writes them without spaces (`.>npm-run-all>cross-spawn`), so `package.via`
+  was always empty and a direct dependency was advised to "upgrade the dependency that pulls it in ()". `via` now
+  lists the direct dependencies that pull the package in (not the package itself, as with npm, yarn 4 and bun), and a
+  package that is also a direct dependency is told to upgrade itself as well.
+
 ## 0.9.2
 
 ### Added

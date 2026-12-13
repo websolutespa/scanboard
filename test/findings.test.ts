@@ -12,7 +12,9 @@ import {
   codeqlHelp,
   mergeAudit,
   fromAudit,
+  fromBulkAudit,
   fromCodeql,
+  fromNpmAudit,
   fromGitleaks,
   fromScout,
   fromSemgrep,
@@ -358,6 +360,145 @@ describe('converting each tool', () => {
     expect(by('esbuild').fix).toBe('Upgrade esbuild to >=0.25.0.');
     expect(by('abandoned')).toMatchObject({ fixable: false, severity: 'low' });
     expect(by('abandoned').fix).toMatch(/No patched version/);
+  });
+
+  // issue #1: pnpm 10's paths have no spaces; a GHSA with two ranges of a package is two entries of the report
+  const crossSpawn = (id: number, vulnerable: string, patched: string, version: string, path: string, severity: 'high' | 'moderate') => ({
+    id,
+    module_name: 'cross-spawn',
+    severity,
+    title: 'Regular Expression Denial of Service (ReDoS) in cross-spawn',
+    url: 'https://github.com/advisories/GHSA-3xgq-45jj-v275',
+    github_advisory_id: 'GHSA-3xgq-45jj-v275',
+    cves: ['CVE-2024-21538'],
+    vulnerable_versions: vulnerable,
+    patched_versions: patched,
+    cvss: { score: severity === 'high' ? 7.5 : 5.3 },
+    cwe: ['CWE-1333'],
+    findings: [{ version, paths: [path] }],
+  });
+  const twoRanges: AuditReport = {
+    advisories: {
+      '1100563': crossSpawn(1100563, '<6.0.6', '>=6.0.6', '6.0.5', '.>npm-run-all>cross-spawn', 'moderate'),
+      '1100564': crossSpawn(1100564, '>=7.0.0 <7.0.5', '>=7.0.5', '7.0.3', '.>cross-env>cross-spawn', 'high'),
+      '1100565': {
+        id: 1100565,
+        module_name: 'mongodb',
+        severity: 'high',
+        title: 'mongodb advisory',
+        github_advisory_id: 'GHSA-xxxx-yyyy-zzzz',
+        vulnerable_versions: '<7.8.0',
+        patched_versions: '>=7.8.0',
+        findings: [{ version: '7.6.0', paths: ['.>mongodb', '.>@payloadcms/db-mongodb>mongoose>mongodb'] }],
+      },
+      '1100566': { ...crossSpawn(1100566, '<1.0.0', '>=1.0.0', '0.9.0', '.>left-pad', 'moderate'), module_name: 'left-pad' },
+    },
+  };
+
+  it('pnpm audit: one finding per GHSA and package, whatever its ranges, with every version, path and range', () => {
+    const fs = fromAudit(twoRanges, new Set(['1100564']));
+    const cs = fs.filter((f) => f.package?.name === 'cross-spawn');
+    expect(cs).toHaveLength(1);
+    expect(cs[0]).toMatchObject({
+      id: fromAudit({ advisories: { x: twoRanges.advisories!['1100563'] } }, new Set())[0].id, // the ID it always had
+      severity: 'high', // the most severe range
+      score: 7.5,
+      area: 'prod-dependency', // one range reaches production
+      location: 'cross-spawn@6.0.5, 7.0.3',
+      package: { version: '6.0.5, 7.0.3', fixedIn: '>=7.0.5', via: ['npm-run-all', 'cross-env'] },
+      cwe: ['CWE-1333'],
+    });
+    expect(cs[0].details).toBe(
+      'CVE-2024-21538 · vulnerable: <6.0.6 || >=7.0.0 <7.0.5 · .>npm-run-all>cross-spawn · .>cross-env>cross-spawn',
+    );
+    expect(cs[0].fix).toMatch(
+      /^Upgrade the dependency that pulls it in \(npm-run-all, cross-env\) to a release with cross-spawn >=7\.0\.5;/,
+    );
+  });
+
+  it("pnpm 10's paths (.>a>b): the direct dependencies, and a direct one upgraded itself", () => {
+    const fs = fromAudit(twoRanges, new Set());
+    expect(fs.find((f) => f.package?.name === 'left-pad')).toMatchObject({ package: { via: [] }, fix: 'Upgrade left-pad to >=1.0.0.' });
+    const mongodb = fs.find((f) => f.package?.name === 'mongodb')!;
+    expect(mongodb.package?.via).toEqual(['@payloadcms/db-mongodb']); // not itself
+    expect(mongodb.fix).toMatch(
+      /^Upgrade mongodb to >=7\.8\.0, and the dependency that pulls it in \(@payloadcms\/db-mongodb\) to a release/,
+    );
+  });
+
+  it('yarn 4 and bun: a GHSA with two ranges of a package, one finding with both', () => {
+    const line = (id: number, range: string, versions: string[], dependents: string[], severity: string) => ({
+      name: 'cross-spawn',
+      id,
+      url: 'https://github.com/advisories/GHSA-3xgq-45jj-v275',
+      title: 'ReDoS in cross-spawn',
+      severity,
+      range,
+      cvss: severity === 'high' ? 7.5 : 5.3,
+      cwe: ['CWE-1333'],
+      versions,
+      dependents,
+    });
+    const fs = fromBulkAudit(
+      [line(1, '<6.0.6', ['6.0.5'], ['npm-run-all'], 'moderate'), line(2, '>=7.0.0 <7.0.5', ['7.0.3'], ['cross-env'], 'high')],
+      new Set(),
+      { direct: new Set(['npm-run-all', 'cross-env']), parents: new Map() },
+      'bun',
+    );
+    expect(fs).toHaveLength(1);
+    expect(fs[0]).toMatchObject({
+      id: fromAudit({ advisories: { x: twoRanges.advisories!['1100563'] } }, new Set())[0].id, // as pnpm's
+      severity: 'high',
+      location: 'cross-spawn@6.0.5, 7.0.3',
+      package: { fixedIn: '7.0.5', via: ['cross-env', 'npm-run-all'] },
+      details: 'vulnerable: <6.0.6 || >=7.0.0 <7.0.5 · CWE-1333',
+    });
+  });
+
+  it('npm: a GHSA with two ranges of a package (two sources), one finding with both ranges', () => {
+    const advisory = (source: number, range: string, severity: 'high' | 'moderate') => ({
+      source,
+      name: 'cross-spawn',
+      dependency: 'cross-spawn',
+      title: 'ReDoS in cross-spawn',
+      url: 'https://github.com/advisories/GHSA-3xgq-45jj-v275',
+      severity,
+      cwe: ['CWE-1333'],
+      cvss: { score: severity === 'high' ? 7.5 : 5.3 },
+      range,
+    });
+    const fs = fromNpmAudit(
+      {
+        auditReportVersion: 2,
+        vulnerabilities: {
+          'cross-spawn': {
+            name: 'cross-spawn',
+            severity: 'high',
+            isDirect: false,
+            via: [advisory(1, '<6.0.6', 'moderate'), advisory(2, '>=7.0.0 <7.0.5', 'high')],
+            effects: [],
+            nodes: ['node_modules/npm-run-all/node_modules/cross-spawn', 'node_modules/cross-spawn'],
+            fixAvailable: true,
+          },
+        },
+      },
+      new Set([1]),
+      {
+        packages: {
+          'node_modules/npm-run-all/node_modules/cross-spawn': { version: '6.0.5' },
+          'node_modules/cross-spawn': { version: '7.0.3' },
+        },
+      },
+    );
+    expect(fs).toHaveLength(1);
+    expect(fs[0]).toMatchObject({
+      severity: 'high',
+      score: 7.5,
+      area: 'prod-dependency',
+      location: 'cross-spawn@6.0.5, 7.0.3',
+      package: { fixedIn: '7.0.5' },
+    });
+    expect(fs[0].details).toMatch(/^vulnerable: <6\.0\.6 \|\| >=7\.0\.0 <7\.0\.5 · CWE-1333/);
   });
 
   it('Docker Scout: severity from the score, package from the purl, fixed or not', () => {

@@ -29,7 +29,7 @@ import {
   type SonarqubeResults,
 } from './sonarqube-server.mjs';
 import { trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
-import { directDependents, fixedFromRange, installedVersions, type NpmAuditReport, type PackageLock } from './npm.mjs';
+import { directDependents, fixedFromRange, installedVersions, type NpmAdvisory, type NpmAuditReport, type PackageLock } from './npm.mjs';
 import { cweIds } from './owasp.mjs';
 import { normalizeName, type PipAuditReport } from './python.mjs';
 import { byCodeUnit } from './text.mjs';
@@ -156,6 +156,30 @@ const withCwe = (raw: (string | undefined)[] | string | undefined): { cwe?: stri
   const cwe = cweIds(raw);
   return cwe.length ? { cwe } : {};
 };
+
+/** The list in groups of the same key, each group and its members in first-seen order. */
+function groupsOf<T>(list: T[], key: (x: T) => string): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const x of list) {
+    const k = key(x);
+    const g = groups.get(k);
+    if (g) g.push(x);
+    else groups.set(k, [x]);
+  }
+  return [...groups.values()];
+}
+
+/** The most severe of several (SEVERITIES runs from critical down). */
+const mostSevere = (list: Severity[]): Severity => SEVERITIES.find((s) => list.includes(s)) ?? 'medium';
+
+/** The highest score, if any has one. */
+const highest = (scores: (number | undefined)[]) => Math.max(0, ...scores.map((s) => s ?? 0)) || undefined;
+
+/**
+ * An advisory's vulnerable ranges on one package, as one range: the registry has an entry (a number of its own) per
+ * range of one GHSA, "<6.0.7" and ">=7.0.0 <7.1.0" → "<6.0.7 || >=7.0.0 <7.1.0".
+ */
+const anyRange = (ranges: (string | undefined)[]) => [...new Set(ranges.filter((r): r is string => !!r))].join(' || ') || undefined;
 
 export type Areas = ScanboardConfig['areas'];
 
@@ -455,35 +479,45 @@ const OVERRIDE: Record<'pnpm' | 'yarn' | 'bun', (name: string, version: string) 
  * report the same way (src/yarn.mts): `manager` says which one, for the fix.
  */
 export function fromAudit(report: AuditReport, prodIds: Set<string>, manager: 'pnpm' | 'yarn' = 'pnpm'): SecurityFinding[] {
-  return Object.values(report.advisories ?? {}).map((a) => {
-    const versions = [...new Set((a.findings ?? []).map((f) => f.version))];
-    const paths = (a.findings ?? []).flatMap((f) => f.paths);
-    // ". > next > postcss": the direct dependency is the second segment
-    const direct = [...new Set(paths.map((p) => p.split(' > ')[1]).filter(Boolean))];
-    const isDirect = paths.some((p) => p.split(' > ').length === 2);
-    const patched = a.patched_versions && a.patched_versions !== '<0.0.0' ? a.patched_versions : undefined;
-    const advisory = a.github_advisory_id ?? `npm-${a.id}`;
+  const advisoryOf = (a: AuditAdvisory) => a.github_advisory_id ?? `npm-${a.id}`;
+  const patchedOf = (a: AuditAdvisory) => (a.patched_versions && a.patched_versions !== '<0.0.0' ? a.patched_versions : undefined);
+  // one entry per vulnerable range of a GHSA (cross-spawn's <6.0.7 and >=7.0.0 <7.1.0): one finding of them all
+  return groupsOf(Object.values(report.advisories ?? {}), (a) => `${advisoryOf(a)}\0${a.module_name}`).map((group) => {
+    const [a] = group;
+    const found = group.flatMap((g) => g.findings ?? []);
+    const versions = [...new Set(found.map((f) => f.version))].sort(compareVersions);
+    const paths = [...new Set(found.flatMap((f) => f.paths))];
+    // ". > next > postcss" (pnpm 9, yarn) or ".>next>postcss" (pnpm 10): the direct dependency is the second segment
+    const parts = paths.map((p) => p.split(/\s*>\s*/));
+    const isDirect = parts.some((p) => p.length === 2);
+    // the project's own dependencies that pull it in: not itself (as npm's and the bulk reports')
+    const via = [...new Set(parts.filter((p) => p.length > 2).map((p) => p[1]))];
+    const vulnerable = anyRange(group.map((g) => g.vulnerable_versions));
+    // several ranges, each with a fix: one release above every installed copy, as npm's (fixedFromRange)
+    const above = group.length > 1 && group.every(patchedOf) ? fixedFromRange(vulnerable, versions) : undefined;
+    const patched =
+      group.length === 1 ? patchedOf(a) : above ? `>=${above}` : group.every(patchedOf) ? anyRange(group.map(patchedOf)) : undefined;
+    const advisory = advisoryOf(a);
+    const cves = [...new Set(group.flatMap((g) => g.cves ?? []))];
     return {
       id: idOf('audit', `${advisory}\0${a.module_name}`),
       check: 'audit',
-      severity: AUDIT_SEVERITY[a.severity] ?? 'medium',
-      score: a.cvss?.score || undefined,
-      area: prodIds.has(String(a.id)) ? 'prod-dependency' : 'dev-dependency',
+      severity: mostSevere(group.map((g) => AUDIT_SEVERITY[g.severity] ?? 'medium')),
+      score: highest(group.map((g) => g.cvss?.score)),
+      area: group.some((g) => prodIds.has(String(g.id))) ? 'prod-dependency' : 'dev-dependency',
       rule: advisory,
       title: a.title,
       location: `${a.module_name}@${versions.join(', ') || '?'}`,
-      package: { name: a.module_name, version: versions.join(', '), ecosystem: 'npm', fixedIn: patched, via: direct },
+      package: { name: a.module_name, version: versions.join(', '), ecosystem: 'npm', fixedIn: patched, via },
       fixable: !!patched,
       fix: !patched
         ? `No patched version yet: check whether the vulnerable code is reachable here, or replace ${a.module_name}.`
-        : isDirect
+        : !via.length
           ? `Upgrade ${a.module_name} to ${patched}.`
-          : `Upgrade the dependency that pulls it in (${direct.join(', ')}) to a release with ${a.module_name} ${patched}; if there's none yet, ${OVERRIDE[manager](a.module_name, patched)} and run the tests.`,
+          : `${isDirect ? `Upgrade ${a.module_name} to ${patched}, and the` : 'Upgrade the'} dependency that pulls it in (${via.join(', ')}) to a release with ${a.module_name} ${patched}; if there's none yet, ${OVERRIDE[manager](a.module_name, patched)} and run the tests.`,
       url: a.url,
-      ...withCwe(a.cwe),
-      details: [a.cves?.join(', '), a.vulnerable_versions ? `vulnerable: ${a.vulnerable_versions}` : '', paths.slice(0, 3).join(' · ')]
-        .filter(Boolean)
-        .join(' · '),
+      ...withCwe(group.flatMap((g) => [g.cwe ?? []].flat())),
+      details: [cves.join(', '), vulnerable ? `vulnerable: ${vulnerable}` : '', paths.slice(0, 3).join(' · ')].filter(Boolean).join(' · '),
     };
   });
 }
@@ -524,25 +558,29 @@ export function fromBulkAudit(
   graph: { direct: Set<string>; parents: Map<string, Set<string>> },
   manager: 'yarn' | 'bun',
 ): SecurityFinding[] {
-  const byId = new Map<string, SecurityFinding>();
-  for (const a of advisories) {
+  // one line per vulnerable range of a GHSA, each with the versions in that range: one finding of them all
+  return groupsOf(advisories, bulkKey).map((group) => {
+    const [a] = group;
     const key = bulkKey(a);
-    const id = idOf('audit', key);
-    if (byId.has(id)) continue;
     const advisory = key.split('\0')[0];
-    const versions = [...new Set(a.versions)].sort(compareVersions);
-    const patched = fixedFromRange(a.range, versions);
+    const versions = [...new Set(group.flatMap((g) => g.versions))].sort(compareVersions);
+    const range = anyRange(group.map((g) => g.range));
+    const patched = fixedFromRange(range, versions);
     // "<=4.17.23": the last vulnerable release, not the first fixed one
-    const after = patched ? undefined : /<=\s*v?(\d[\w.+-]*)\s*$/.exec(a.range?.split('||').at(-1) ?? '')?.[1];
+    const after = patched ? undefined : /<=\s*v?(\d[\w.+-]*)\s*$/.exec(range?.split('||').at(-1) ?? '')?.[1];
     const target = patched ? `${patched} or later` : after ? `a release after ${after}` : undefined;
     const isDirect = graph.direct.has(a.name);
-    const via = directVia(a.name, a.dependents, graph);
-    const severity = a.severity.toLowerCase() as AuditAdvisory['severity'];
-    byId.set(id, {
-      id,
+    const via = directVia(
+      a.name,
+      group.flatMap((g) => g.dependents),
+      graph,
+    );
+    const cwe = [...new Set(group.flatMap((g) => g.cwe ?? []))];
+    return {
+      id: idOf('audit', key),
       check: 'audit',
-      severity: AUDIT_SEVERITY[severity] ?? 'medium',
-      score: a.cvss || undefined,
+      severity: mostSevere(group.map((g) => AUDIT_SEVERITY[g.severity.toLowerCase() as AuditAdvisory['severity']] ?? 'medium')),
+      score: highest(group.map((g) => g.cvss)),
       area: prodKeys.has(key) ? 'prod-dependency' : 'dev-dependency',
       rule: advisory,
       title: a.title,
@@ -555,11 +593,10 @@ export function fromBulkAudit(
           ? `Upgrade ${a.name} to ${target}, then run the tests.`
           : `Upgrade the dependency that pulls it in (${via.join(', ') || `${manager} why ${a.name}`}) to a release with ${a.name} ${target}; if there's none yet, ${OVERRIDE[manager](a.name, patched ? `^${patched}` : `>${after}`)}. Then run the tests.`,
       url: a.url,
-      ...withCwe(a.cwe),
-      details: [a.range ? `vulnerable: ${a.range}` : '', a.cwe?.join(', ')].filter(Boolean).join(' · '),
-    });
-  }
-  return [...byId.values()];
+      ...withCwe(cwe),
+      details: [range ? `vulnerable: ${range}` : '', cwe.join(', ')].filter(Boolean).join(' · '),
+    };
+  });
 }
 
 /** Up the lockfile's dependents to the project's own dependencies that pull `name` in. */
@@ -585,55 +622,56 @@ function directVia(name: string, dependents: string[], graph: { direct: Set<stri
  * advisories `npm audit --omit=dev` also reports. `lock`: package-lock.json, for the installed versions.
  */
 export function fromNpmAudit(report: NpmAuditReport, prodSources: Set<number>, lock: PackageLock | undefined): SecurityFinding[] {
-  const byId = new Map<string, SecurityFinding>();
-  for (const entry of Object.values(report.vulnerabilities)) {
-    for (const a of entry.via) {
-      if (typeof a !== 'object') continue; // a vulnerable dependency: its own entry has the advisory
-      const v = report.vulnerabilities[a.name] ?? entry;
-      const name = a.name;
-      const advisory = /GHSA-[\w-]+$/.exec(a.url ?? '')?.[0] ?? `npm-${a.source}`;
-      const id = idOf('audit', `${advisory}\0${name}`);
-      if (byId.has(id)) continue;
-      const versions = installedVersions(lock, v.nodes ?? []);
-      const fix = typeof v.fixAvailable === 'object' ? v.fixAvailable : undefined;
-      const patched = fixedFromRange(a.range, versions) ?? (fix?.name === name ? fix.version : undefined);
-      const direct = directDependents(report, name);
-      const via = direct.length || !fix || fix.name === name ? direct : [fix.name];
-      const major = fix?.isSemVerMajor ? ' (a new major version: read its changelog)' : '';
-      const override = patched ? `; if there's none yet, add an override "${name}": "^${patched}" in package.json's "overrides"` : '';
-      byId.set(id, {
-        id,
-        check: 'audit',
-        severity: AUDIT_SEVERITY[a.severity] ?? 'medium',
-        score: a.cvss?.score || undefined,
-        area: prodSources.has(a.source) ? 'prod-dependency' : 'dev-dependency',
-        rule: advisory,
-        title: a.title,
-        location: `${name}@${versions.join(', ') || '?'}`,
-        package: { name, version: versions.join(', '), ecosystem: 'npm', fixedIn: patched, via },
-        fixable: !!patched || !!v.fixAvailable,
-        fix: v.isDirect
-          ? patched
-            ? `Upgrade ${name} to ${patched} or later${fix?.name === name ? major : ''}, then run the tests.`
-            : v.fixAvailable
-              ? `Upgrade ${name} (npm audit fix finds the version), then run the tests.`
-              : `No patched version yet: check whether the vulnerable code is reachable here, or replace ${name}.`
-          : fix && fix.name !== name
-            ? `Upgrade ${fix.name} to ${fix.version}${major}, which brings a fixed ${name}${patched ? ` (${patched} or later)` : ''}. Then run the tests.`
-            : fix || v.fixAvailable === true
-              ? `Run npm audit fix${fix?.isSemVerMajor ? ' --force' : ''}: it updates ${name}${fix ? ` to ${fix.version}` : ''} within the ranges its dependents allow${major}. Then run the tests.`
-              : patched
-                ? `Upgrade the dependency that pulls it in (${via.join(', ') || `npm ls ${name}`}) to a release with ${name} ${patched} or later${override}. Then run the tests.`
-                : `No patched version yet: check whether the vulnerable code is reachable here, or replace ${name}.`,
-        url: a.url,
-        ...withCwe(a.cwe),
-        details: [a.range ? `vulnerable: ${a.range}` : '', a.cwe?.join(', '), (v.nodes ?? []).slice(0, 3).join(' · ')]
-          .filter(Boolean)
-          .join(' · '),
-      });
-    }
-  }
-  return [...byId.values()];
+  const advisoryOf = (a: NpmAdvisory) => /GHSA-[\w-]+$/.exec(a.url ?? '')?.[0] ?? `npm-${a.source}`;
+  // a vulnerable dependency's entry names the package (a string): its own entry has the advisories, one per source
+  const all = Object.values(report.vulnerabilities).flatMap((entry) =>
+    entry.via.filter((a): a is NpmAdvisory => typeof a === 'object').map((a) => ({ a, v: report.vulnerabilities[a.name] ?? entry })),
+  );
+  const unique = groupsOf(all, ({ a }) => `${a.source}\0${a.name}`).map(([x]) => x);
+  // one source per vulnerable range of a GHSA: one finding of them all
+  return groupsOf(unique, ({ a }) => `${advisoryOf(a)}\0${a.name}`).map((group) => {
+    const [{ a, v }] = group;
+    const list = group.map((x) => x.a);
+    const name = a.name;
+    const advisory = advisoryOf(a);
+    const range = anyRange(list.map((x) => x.range));
+    const cwe = [...new Set(list.flatMap((x) => x.cwe ?? []))];
+    const versions = installedVersions(lock, v.nodes ?? []);
+    const fix = typeof v.fixAvailable === 'object' ? v.fixAvailable : undefined;
+    const patched = fixedFromRange(range, versions) ?? (fix?.name === name ? fix.version : undefined);
+    const direct = directDependents(report, name);
+    const via = direct.length || !fix || fix.name === name ? direct : [fix.name];
+    const major = fix?.isSemVerMajor ? ' (a new major version: read its changelog)' : '';
+    const override = patched ? `; if there's none yet, add an override "${name}": "^${patched}" in package.json's "overrides"` : '';
+    return {
+      id: idOf('audit', `${advisory}\0${name}`),
+      check: 'audit',
+      severity: mostSevere(list.map((x) => AUDIT_SEVERITY[x.severity] ?? 'medium')),
+      score: highest(list.map((x) => x.cvss?.score)),
+      area: list.some((x) => prodSources.has(x.source)) ? 'prod-dependency' : 'dev-dependency',
+      rule: advisory,
+      title: a.title,
+      location: `${name}@${versions.join(', ') || '?'}`,
+      package: { name, version: versions.join(', '), ecosystem: 'npm', fixedIn: patched, via },
+      fixable: !!patched || !!v.fixAvailable,
+      fix: v.isDirect
+        ? patched
+          ? `Upgrade ${name} to ${patched} or later${fix?.name === name ? major : ''}, then run the tests.`
+          : v.fixAvailable
+            ? `Upgrade ${name} (npm audit fix finds the version), then run the tests.`
+            : `No patched version yet: check whether the vulnerable code is reachable here, or replace ${name}.`
+        : fix && fix.name !== name
+          ? `Upgrade ${fix.name} to ${fix.version}${major}, which brings a fixed ${name}${patched ? ` (${patched} or later)` : ''}. Then run the tests.`
+          : fix || v.fixAvailable === true
+            ? `Run npm audit fix${fix?.isSemVerMajor ? ' --force' : ''}: it updates ${name}${fix ? ` to ${fix.version}` : ''} within the ranges its dependents allow${major}. Then run the tests.`
+            : patched
+              ? `Upgrade the dependency that pulls it in (${via.join(', ') || `npm ls ${name}`}) to a release with ${name} ${patched} or later${override}. Then run the tests.`
+              : `No patched version yet: check whether the vulnerable code is reachable here, or replace ${name}.`,
+      url: a.url,
+      ...withCwe(cwe),
+      details: [range ? `vulnerable: ${range}` : '', cwe.join(', '), (v.nodes ?? []).slice(0, 3).join(' · ')].filter(Boolean).join(' · '),
+    } satisfies SecurityFinding;
+  });
 }
 
 // ---------- pip-audit (a python project's pinned list), with OSV for what it leaves out
