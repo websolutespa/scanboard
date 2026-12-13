@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Re-run one check from `report.html`.** Under each check's last run in the checks table, "Copy re-run command"
+  copies `npx -y @websolutespa/scanboard@latest <check>`, the latest scanboard whatever ran the report: paste it in a
+  terminal in the repository and reload the page, which then follows the run. Not shown while the check runs.
+
 ## 0.9.2
 
 ### Added

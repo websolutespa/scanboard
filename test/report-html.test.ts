@@ -98,6 +98,17 @@ describe('report.html', () => {
     expect(page).toContain('href="../../.scanboard/codeql/results.md"');
   });
 
+  it("each check's row copies the command that re-runs it alone, with the latest scanboard; not while it runs", () => {
+    const page = renderHtmlReport(result([]), none, { ...ctx, checks: ['codeql', 'semgrep', 'audit'], running: { semgrep: 0 } });
+    expect(page).toContain('data-copy="npx -y @websolutespa/scanboard@latest codeql"'); // run: under its date
+    expect(page).toContain('data-copy="npx -y @websolutespa/scanboard@latest audit"'); // not run yet
+    expect(page).not.toContain('@latest semgrep'); // running: "running since" instead
+    // the copy handler is set up before the script stops on a page without findings
+    const script = ownBlock(page, 'script').inner;
+    expect(script.indexOf('.checks .rerun')).toBeGreaterThan(-1);
+    expect(script.indexOf('.checks .rerun')).toBeLessThan(script.indexOf('if (!boards.length)'));
+  });
+
   it('the same content as report.md: open and suppressed findings, rotate, running and stale checks, problems', () => {
     const open = [f({ id: 'secrets-22222222', check: 'secrets', severity: 'critical', rotate: true })];
     const suppressed = [{ finding: f({ id: 'codeql-33333333' }), suppression: { id: 'codeql-33333333', reason: 'Only our own config' } }];

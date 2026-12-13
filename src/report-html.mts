@@ -2,6 +2,7 @@
  * The HTML report (<dataDir>/security/report.html): the same checks, findings and suppressions as report.md, in one
  * self-contained page to read in a browser, with filters (severity, check, area, text), the details of each finding
  * folded under it, links that open the file at the line in VS Code, and a button that copies a suppression entry.
+ * Each check's row has a button that copies the command to re-run that check alone (with the latest scanboard).
  * Findings new since their check's previous run are marked (and can be filtered); what it fixed is listed. Code quality
  * (QUALITY_CHECKS) has a section of its own after the security findings: the measures, then its findings, filtered the
  * same way; the severity tiles count security findings only.
@@ -106,6 +107,9 @@ function checkResult(r: CheckResult | undefined, open: number): Raw {
     >${suppressed > 0 ? html` <span class="muted">(${suppressed} suppressed)</span>` : ''}${changes}${partial}`;
 }
 
+/** The command a check's row copies, to re-run it alone: always the latest scanboard, whatever ran this report. */
+export const RERUN_COMMAND = 'npx -y @websolutespa/scanboard@latest';
+
 function checksTable(results: Partial<Record<(typeof CHECKS)[number], CheckResult>>, s: SuppressionCheck, ctx: HtmlReportContext): Raw {
   const rows = (ctx.checks ?? CHECKS).map((c) => {
     const r = results[c];
@@ -117,7 +121,20 @@ function checksTable(results: Partial<Record<(typeof CHECKS)[number], CheckResul
       <td>${r ? r.target : html`<span class="muted">—</span>`}</td>
       <td>${checkResult(r, open)}</td>
       <td>
-        ${r ? date(r.ranAt) : html`<span class="muted">—</span>`}${since !== undefined ? html`<div class="running">running since ${time(since)}</div>` : ''}
+        ${r ? date(r.ranAt) : html`<span class="muted">—</span>`}${
+          since !== undefined
+            ? html`<div class="running">running since ${time(since)}</div>`
+            : html`<div>
+                <button
+                  type="button"
+                  class="rerun"
+                  data-copy="${RERUN_COMMAND} ${c}"
+                  title="Paste it in a terminal in the repository, then reload this page: it follows the run"
+                >
+                  Copy re-run command
+                </button>
+              </div>`
+        }
       </td>
       <td>
         ${r?.commit ? html`<code>${r.commit}${r.dirty ? '+' : ''}</code>${stale ? html` <span class="stale" title="Ran on another state of the code than the current one: re-run it before relying on it">stale</span>` : ''}` : html`<span class="muted">—</span>`}
@@ -645,6 +662,8 @@ input[type="search"] { width: 100%; padding: 8px 12px; border: 1px solid var(--b
 button { font: inherit; }
 .toolbar button, .actions button { font-size: 0.85rem; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
 .toolbar button:hover, .actions button:hover, .chip:hover { border-color: var(--accent); }
+.checks .rerun { margin-top: 4px; font-size: 0.8rem; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; white-space: nowrap; }
+.checks .rerun:hover { border-color: var(--accent); }
 .finding { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; }
 .finding > summary { list-style: none; cursor: pointer; padding: 10px 12px; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: baseline; }
 .finding > summary::-webkit-details-marker { display: none; }
@@ -693,7 +712,7 @@ h4 { margin: 16px 0 8px; font-size: 0.92rem; color: var(--muted); font-weight: 6
   h1 { font-size: 16pt; } h2 { font-size: 13pt; margin: 18px 0 8px; } h3 { font-size: 11pt; margin: 14px 0 6px; }
   h2, h3, h4 { break-after: avoid; }
   a { color: inherit; text-decoration: none; }
-  .tabs button[aria-selected="false"], .filters input, .filters .chips, .toolbar button, .grouping, .actions, .empty { display: none !important; }
+  .tabs button[aria-selected="false"], .filters input, .filters .chips, .toolbar button, .grouping, .actions, .empty, .checks .rerun { display: none !important; }
   .tabs { border: 0; margin: 0; }
   .tabs button { padding: 0; border: 0; color: var(--text); }
   .filters { margin-bottom: 6px; }
@@ -723,6 +742,25 @@ h4 { margin: 16px 0 8px; font-size: 0.92rem; color: var(--muted); font-weight: 6
 
 const SCRIPT = `
 (() => {
+  // copy buttons: a finding's or group's ID and suppression entries, a check's re-run command (also without findings)
+  async function copy(text, button) {
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const t = document.createElement('textarea');
+      t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove();
+    }
+    const was = button.textContent;
+    button.textContent = 'Copied';
+    setTimeout(() => (button.textContent = was), 1200);
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('.finding button, .group-actions button, .checks .rerun');
+    if (!b) return;
+    if (b.dataset.copy) copy(b.dataset.copy, b);
+    // an empty reason on purpose: the entry doesn't apply until someone writes why the finding is acceptable
+    if (b.dataset.suppress) copy(JSON.stringify({ id: b.dataset.suppress, reason: '' }, null, 2), b);
+  });
+
   // one board per list (security, quality), each with its own tab, text and chips; its filters live in the URL's
   // #fragment under its name (security's unprefixed), so a reload (or a bookmark) keeps them
   const boards = [...document.querySelectorAll('.board')].map((el) => ({
@@ -823,24 +861,6 @@ const SCRIPT = `
       if (b.grouped) b.rules.forEach((g) => (g.open = false));
     });
   }
-
-  async function copy(text, button) {
-    try { await navigator.clipboard.writeText(text); }
-    catch {
-      const t = document.createElement('textarea');
-      t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove();
-    }
-    const was = button.textContent;
-    button.textContent = 'Copied';
-    setTimeout(() => (button.textContent = was), 1200);
-  }
-  document.addEventListener('click', (e) => {
-    const b = e.target.closest('.finding button, .group-actions button');
-    if (!b) return;
-    if (b.dataset.copy) copy(b.dataset.copy, b);
-    // an empty reason on purpose: the entry doesn't apply until someone writes why the finding is acceptable
-    if (b.dataset.suppress) copy(JSON.stringify({ id: b.dataset.suppress, reason: '' }, null, 2), b);
-  });
 
   // open findings, and groups, stay open across the reloads of a running scan
   const rules = boards.flatMap((b) => b.rules);
