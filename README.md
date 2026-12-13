@@ -438,7 +438,10 @@ never pushes, never weakens a check, never reads a secret.
   by hand: `/plugin marketplace add websolutespa/scanboard`, `/plugin install scanboard@scanboard`.
 - **As a copy:** `scanboard init --skill` copies it to `.claude/skills/scanboard-fix/` (re-run after updating).
 
-Then `/scanboard-fix`, optionally with finding IDs, a check name or a minimum severity.
+Then `/scanboard-fix`, optionally with finding IDs, a check name or a minimum severity, checks to leave out (`-secrets`,
+or `skip secrets`) and instructions in words: `/scanboard-fix critical -secrets`, or `/scanboard-fix resolve only
+critical, skip gitleaks`. They narrow the work, never relax the skill's rules; a secret to rotate that they leave out
+is still listed in its summary.
 
 ## What leaves your machine
 

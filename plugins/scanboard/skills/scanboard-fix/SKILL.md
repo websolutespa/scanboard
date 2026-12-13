@@ -1,6 +1,6 @@
 ---
 name: scanboard-fix
-description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET or PHP (Composer) - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / Docker Scout or Trivy alerts, or code quality findings from SonarQube or CodeQL (only when asked for: `quality` or `sonarqube`), or runs /scanboard-fix (optionally with finding IDs, a check name, or a severity).
+description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET or PHP (Composer) - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / Docker Scout or Trivy alerts, or code quality findings from SonarQube or CodeQL (only when asked for: `quality` or `sonarqube`), or runs /scanboard-fix (optionally with finding IDs, a check name, a severity, checks to skip, or instructions in words).
 ---
 
 # scanboard-fix
@@ -37,6 +37,19 @@ security`; in an npm project, one with `package-lock.json`, `npx scanboard`, sin
   rules); `sonarqube` or `codeql quality` narrows them to one check. Alone or with a severity
   or `new`. Never selected otherwise: they don't decide the exit code, and fixing them is refactoring the user asks
   for on purpose.
+- a check to leave out: `-secrets`, or in words (`skip secrets`, `except audit`, `no gitleaks`): every selected finding
+  but that check's. The user may name a check by its tool (gitleaks is `secrets`, Docker Scout `scout`, pip-audit,
+  NuGet and composer audit `audit`, endoflife.date `eol`): map it to the check.
+- instructions in words (`resolve only critical`, `don't touch the Dockerfile`, `escalate, don't suppress`): read
+  them as the forms above where they match (`only critical` is the severity `critical`), and follow the rest as limits
+  on the work.
+
+The forms combine: `/scanboard-fix critical -secrets` is every open critical security finding except the secret scan's.
+Arguments only narrow or limit the work; they never relax the hard rules below (an argument asking to push, skip
+verify or rewrite history is declined, and said so). When an argument is ambiguous (a check name that matches none, a
+severity with a typo), say how you read it in the triage table's heading and go on. Findings left out by the
+arguments are not handled: the summary (step 6) says how many were left out, by check, and a left-out finding with
+`rotate: true` is still listed there, with "rotate", since only a person can deal with it.
 
 ## Hard rules
 
@@ -256,6 +269,7 @@ Also remove entries the report lists as unused or expired when the finding is go
 ### 6. Report
 
 - A table: ID(s) · fixed (commit) / suppressed (commit) / escalated · what changed or why.
+- What the arguments left out (how many, by check), and any left-out secret to rotate (see Arguments).
 - Escalations last, each with what the user must do (e.g. "rotate the OpenAI key: it was committed in abc123").
 - Scope changes (rule 3), developer workflows that changed (rule 5), fixes verified by running a script instead of
   a test, planned suppressions a fix made unnecessary, and anything you were unsure about.

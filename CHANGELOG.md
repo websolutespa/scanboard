@@ -7,6 +7,10 @@
 - **Re-run one check from `report.html`.** Under each check's last run in the checks table, "Copy re-run command"
   copies `npx -y @websolutespa/scanboard@latest <check>`, the latest scanboard whatever ran the report: paste it in a
   terminal in the repository and reload the page, which then follows the run. Not shown while the check runs.
+- **`/scanboard-fix` takes checks to skip and instructions in words.** `-secrets` or `skip secrets` (a check by its
+  tool's name too: `skip gitleaks`) leaves a check out, and `/scanboard-fix critical -secrets` combines it with a
+  severity; words such as `resolve only critical` or `don't touch the Dockerfile` narrow the work. Arguments never
+  relax the skill's hard rules, and the summary counts what they left out, still listing a secret to rotate.
 
 ## 0.9.2
 
