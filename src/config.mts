@@ -79,6 +79,16 @@ export interface Allowlist {
   rules?: string[];
 }
 
+/** A Docker image the image checks read, and how `scanboard --build` builds it. */
+export interface ImageSpec {
+  /** default (one image only) <folder>:latest, or <folder>:local when only that exists (scannedImages) */
+  name?: string;
+  context: string;
+  dockerfile?: string;
+  /** extra `docker build` arguments, e.g. ["--secret", "id=npm_token,env=NPM_TOKEN"] */
+  buildArgs: string[];
+}
+
 export interface ScanboardConfig {
   /** git-ignored folder for every scanner's output: <dataDir>/security, /codeql, /gitleaks, /semgrep, /sonarqube */
   dataDir: string;
@@ -86,14 +96,8 @@ export interface ScanboardConfig {
   projects?: ProjectSpec[];
   /** the checks `scanboard` runs when none is named */
   checks: (typeof ALL_CHECKS)[number][];
-  image: {
-    /** default <folder>:latest, or <folder>:local when only that exists (scannedImage) */
-    name?: string;
-    context: string;
-    dockerfile?: string;
-    /** extra `docker build` arguments, e.g. ["--secret", "id=npm_token,env=NPM_TOKEN"] */
-    buildArgs: string[];
-  };
+  /** the images Scout (or Trivy) and the image secret scan read: one (the file's object), or several (its list) */
+  image: ImageSpec[];
   /** path prefixes (or, for tests, also file names) that decide a finding's area, hence its urgency */
   areas: { app: string[]; scripts: string[]; tests: string[] };
   /** env files whose secret values gitleaks also looks for elsewhere; default: every .env* but examples */
@@ -121,7 +125,7 @@ export interface ScanboardConfig {
 export const DEFAULTS: ScanboardConfig = {
   dataDir: '.scanboard',
   checks: [...DEFAULT_CHECKS],
-  image: { context: '.', buildArgs: [] },
+  image: [{ context: '.', buildArgs: [] }],
   areas: {
     app: ['src/', 'app/', 'pages/', 'components/', 'lib/', 'middleware.ts', 'middleware.js', 'proxy.ts', 'proxy.js'],
     scripts: ['scripts/'],
@@ -184,20 +188,36 @@ export function parseConfig(raw: unknown): ScanboardConfig {
     else c.checks = ALL_CHECKS.filter((x) => (raw.checks as string[]).includes(x));
   }
   if (raw.image !== undefined) {
-    if (!isObject(raw.image)) problems.push('"image" must be an object');
-    else {
-      known(raw.image, ['name', 'context', 'dockerfile', 'buildArgs'], 'image.');
+    // one image (an object), or several (a list of them, each with its own name: the default one can't be shared)
+    const many = Array.isArray(raw.image);
+    const entries: unknown[] = many ? (raw.image as unknown[]) : [raw.image];
+    if (many && !entries.length) problems.push('"image" must be an image, or a list of images');
+    const images: ImageSpec[] = [];
+    entries.forEach((entry, i) => {
+      const at = many ? `image[${i}]` : 'image';
+      if (!isObject(entry)) {
+        problems.push(`"${at}" must be an object${many ? '' : ', or a list of them'}`);
+        return;
+      }
+      known(entry, ['name', 'context', 'dockerfile', 'buildArgs'], `${at}.`);
+      const image: ImageSpec = { context: '.', buildArgs: [] };
       for (const k of ['name', 'context', 'dockerfile'] as const) {
-        const v = raw.image[k];
+        const v = entry[k];
         if (v === undefined) continue;
-        if (typeof v !== 'string' || !v.trim()) problems.push(`"image.${k}" must be a non-empty string`);
-        else c.image[k] = v;
+        if (typeof v !== 'string' || !v.trim()) problems.push(`"${at}.${k}" must be a non-empty string`);
+        else image[k] = v;
       }
-      if (raw.image.buildArgs !== undefined) {
-        if (!isStrings(raw.image.buildArgs)) problems.push('"image.buildArgs" must be a list of strings');
-        else c.image.buildArgs = raw.image.buildArgs;
+      if (entry.buildArgs !== undefined) {
+        if (!isStrings(entry.buildArgs)) problems.push(`"${at}.buildArgs" must be a list of strings`);
+        else image.buildArgs = entry.buildArgs;
       }
-    }
+      if (many && entry.name === undefined) problems.push(`"${at}.name" is needed: in a list, each image has its own name`);
+      images.push(image);
+    });
+    const names = images.map((x) => x.name).filter(Boolean);
+    const twice = names.find((n, i) => names.indexOf(n) !== i);
+    if (twice) problems.push(`"image" names ${twice} twice: each image once`);
+    if (images.length) c.image = images;
   }
   if (raw.areas !== undefined) {
     if (!isObject(raw.areas)) problems.push('"areas" must be an object');
@@ -525,8 +545,8 @@ export interface Project {
    * or where --data-dir put it. Undefined when --data-dir put it outside the project: nothing in the project changes.
    */
   dataInProject?: string;
-  /** image.name, or <folder>:latest: what --build tags. The image to scan is scannedImage's */
-  imageName: string;
+  /** the images, each with its name (image.name, or <folder>:latest): what --build tags. The ones to scan: scannedImages */
+  images: (ImageSpec & { name: string })[];
 }
 
 /**
@@ -566,15 +586,22 @@ export const defaultImageName = (root: string) => `${imageRepository(root)}:late
 export const legacyImageName = (root: string) => `${imageRepository(root)}:local`;
 
 /**
- * The image to scan: image.name when set; otherwise <folder>:latest, or <folder>:local when only that one exists (an
- * image scanboard built before 0.7). When neither exists, <folder>:latest, for the message saying to build it.
+ * The images to scan: each image's name when set. The one image without a name: <folder>:latest, or <folder>:local
+ * when only that one exists (an image scanboard built before 0.7); when neither exists, <folder>:latest, for the
+ * message saying to build it.
  */
-export function scannedImage(project: Project): string {
-  if (project.config.image.name) return project.config.image.name;
-  const exists = (name: string) => spawnSync('docker', ['image', 'inspect', name, '--format', '{{.Id}}'], { stdio: 'ignore' }).status === 0;
-  const legacy = legacyImageName(project.root);
-  return !exists(project.imageName) && exists(legacy) ? legacy : project.imageName;
+export function scannedImages(project: Project): string[] {
+  return project.images.map((image, i) => {
+    if (project.config.image[i]?.name) return image.name;
+    const exists = (name: string) =>
+      spawnSync('docker', ['image', 'inspect', name, '--format', '{{.Id}}'], { stdio: 'ignore' }).status === 0;
+    const legacy = legacyImageName(project.root);
+    return !exists(image.name) && exists(legacy) ? legacy : image.name;
+  });
 }
+
+/** An image's name as a file name: `web:1` → `web-1`. */
+export const imageSlug = (name: string) => name.replace(/[^\w.-]+/g, '-');
 
 /**
  * The data folder `--data-dir` chose (cli.mts sets it, absolute, for the command and every process it starts): there in
@@ -672,7 +699,7 @@ export function loadProject(root = findRoot()): Project {
       sonarqube: join(data, 'sonarqube'),
     },
     dataInProject: inProject.startsWith('..') || isAbsolute(inProject) ? undefined : inProject.replace(/\\/g, '/'),
-    imageName: config.image.name ?? defaultImageName(root),
+    images: config.image.map((image) => ({ ...image, name: image.name ?? defaultImageName(root) })),
   };
 }
 

@@ -115,6 +115,8 @@ const run = (cwd: string, argv: string[] = [], env: Record<string, string | unde
 
 const report = (repo: string, data = join(repo, '.scanboard')) => readFileSync(join(data, 'gitleaks', 'report.md'), 'utf8');
 const results = (repo: string, data = join(repo, '.scanboard')) => JSON.parse(readFileSync(join(data, 'gitleaks', 'results.json'), 'utf8'));
+/** the image the (first) image scan read */
+const imageOf = (repo: string) => (results(repo).scans as { scan: string; image?: string }[]).find((s) => s.scan === 'image')?.image;
 /** The "Not scanned" section of report.md. */
 const notScanned = (md: string) => md.slice(md.indexOf('## Not scanned'));
 
@@ -222,11 +224,16 @@ describe('scanboard tool gitleaks: a clean run', () => {
 
     expect(results(repo)).toEqual({
       gitleaks: '8.30.1',
-      image,
       scans: [
         { scan: 'history', target: '1 commits on every branch and tag', ms: expect.any(Number), leaks: [] },
         { scan: 'tree', target: 'working tree, git-ignored files included', ms: expect.any(Number), leaks: [] },
-        { scan: 'image', target: `Docker image \`${image}\``, skipped: expect.stringMatching(/^no local image/), ms: expect.any(Number) },
+        {
+          scan: 'image',
+          image,
+          target: `Docker image \`${image}\``,
+          skipped: expect.stringMatching(/^no local image/),
+          ms: expect.any(Number),
+        },
       ],
     });
   });
@@ -243,7 +250,7 @@ describe('scanboard tool gitleaks: a clean run', () => {
     const md = report(repo);
     expect(md).toMatch(/\*\*Commit:\*\* [0-9a-f]+ \+ uncommitted changes/); // .scanboard/ is not git-ignored here
     expect(md).toMatch(/\*\*✅ Clean:\*\* no findings/);
-    expect(results(repo).image).toBe(`${folderOf(repo)}:latest`); // project.imageName: no docker asked
+    expect(results(repo).scans.some((s: { image?: string }) => s.image)).toBe(false); // no image scan, no image
   });
 
   it('the history config: default rules, nothing allowlisted (a committed .env or build output is a finding)', async () => {
@@ -431,7 +438,49 @@ describe('scanboard tool gitleaks: the image', () => {
     const md = report(repo);
     expect(md).toMatch(/\| image \| Docker image `shop:1\.2` \| ✅ clean \|/);
     expect(notScanned(md)).toMatch(/- \*\*image:\*\*\n {2}- third-party packages/);
-    expect(results(repo).image).toBe('shop:1.2');
+    expect(imageOf(repo)).toBe('shop:1.2');
+  });
+
+  it('several images: one scan each, the first in image.tar/json, the others in image-<name>.*; one not built, skipped', async () => {
+    const repo = tempRepo({
+      'scanboard.json': JSON.stringify({ image: [{ name: 'web:1' }, { name: 'worker:1', context: 'worker' }, { name: 'gone:1' }] }),
+    });
+    fakeTools(
+      ...gitleaks(),
+      tool('docker', { status: 0 }, (a) => a[0] === 'image' && a[2] === 'worker:1'),
+      ...docker('web:1'),
+    );
+    const r = await run(repo, []);
+    expect(r.code).toBe(0);
+    const gl = join('.scanboard', 'gitleaks');
+    expect(
+      dockerCalls()
+        .filter((c) => c.args[0] === 'export')
+        .map((c) => c.args[3]),
+    ).toEqual([join(gl, 'image.tar'), join(gl, 'image-worker-1.tar')]);
+    expect(scans().map((c) => flag(c.args, '-r'))).toEqual(
+      ['history', 'tree', 'image', 'image-worker-1'].map((n) => join(gl, `${n}.json`)),
+    );
+    expect(r.out).toMatch(/Secret scan · history, tree, image · images web:1, worker:1, gone:1/);
+    expect(r.out).toMatch(/▶ \[3\/5\] Scan image web:1[\s\S]*▶ \[4\/5\] Scan image worker:1[\s\S]*▶ \[5\/5\] Scan image gone:1/);
+    const imageScans = results(repo).scans.filter((s: { scan: string }) => s.scan === 'image');
+    expect(imageScans.map((s: { image: string; skipped?: string }) => [s.image, !!s.skipped])).toEqual([
+      ['web:1', false],
+      ['worker:1', false],
+      ['gone:1', true],
+    ]);
+    const md = report(repo);
+    expect(md).toMatch(/\| image \| Docker image `web:1` \| ✅ clean \| .* \| \[image\.json\]\(image\.json\) \|/);
+    expect(md).toMatch(/\| image \| Docker image `worker:1` \| ✅ clean \| .* \| \[image-worker-1\.json\]\(image-worker-1\.json\) \|/);
+    expect(md).toMatch(/\| image \| Docker image `gone:1` \| ⏭ skipped: no local image "gone:1"/);
+    expect(notScanned(md).match(/\*\*image:\*\*/g)).toHaveLength(1); // the same allowlists for every image
+
+    // image asked for: every image must be there, checked before anything is scanned
+    fakeTools(...gitleaks(), ...docker('web:1'));
+    const asked = await run(repo, ['history', 'image']);
+    expect(asked.code).toBe(2);
+    expect(asked.err).toMatch(/no local images "worker:1", "gone:1": build them first/);
+    expect(scans()).toEqual([]);
   });
 
   it('only the tag of scanboard before 0.7 there: that image is scanned', async () => {
@@ -441,7 +490,7 @@ describe('scanboard tool gitleaks: the image', () => {
     const r = await run(repo, ['image']);
     expect(r.code).toBe(0);
     expect(dockerCalls().find((c) => c.args[0] === 'create')!.args).toEqual(['create', legacy]);
-    expect(results(repo).image).toBe(legacy);
+    expect(imageOf(repo)).toBe(legacy);
   });
 
   it('`image` asked and no such image: exit 2, nothing scanned', async () => {

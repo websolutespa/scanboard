@@ -61,6 +61,18 @@ describe('scanboard assessment', () => {
     expect(md).toContain('| [F-01](#f-01) | CVE-2099-0001 in musl 1.2.6 | **High** | A03 | container image | 1 |');
   });
 
+  it('several images: each the check read, not the one it says was not built', async () => {
+    const target =
+      'image `web:1` built 01/01/2099; image `worker:1` built 01/01/2099; image `api:1` not built (scanboard --build builds it): not scanned';
+    const several = { ...findings, checks: [{ ...findings.checks[0], target }] };
+    const repo = tempRepo({ '.scanboard/security/findings.json': JSON.stringify(several), 'package.json': '{}' });
+    const r = await assessment(repo);
+    expect(r.code, r.err).toBeUndefined();
+    const page = readFileSync(security(repo, 'assessment.html'), 'utf8');
+    expect(page).toMatch(/<dt>Container images<\/dt>\s*<dd><code>web:1<\/code>, <code>worker:1<\/code><\/dd>/);
+    expect(page).toContain('dependencies, container images and git history');
+  });
+
   it('with them, assessment.cdx.json: the vulnerable components as a CycloneDX VDR, a new serial number each time', async () => {
     const repo = tempRepo({ '.scanboard/security/findings.json': JSON.stringify(findings), 'package.json': '{}' });
     const r = await assessment(repo);

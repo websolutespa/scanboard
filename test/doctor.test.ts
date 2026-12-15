@@ -223,6 +223,34 @@ describe('scanboard doctor', () => {
     expect(line(legacy.out, 'trivy')).toMatch(/database in the Docker volume/);
   });
 
+  it('several images: a line each, built, not built, or without its Dockerfile', async () => {
+    const repo = tempRepo({
+      'scanboard.json': config({
+        checks: ['scout'],
+        image: [
+          { name: 'web:1', dockerfile: 'src/web/Dockerfile' },
+          { name: 'worker:1', context: 'src/worker' },
+          { name: 'api:1', context: 'src/api' },
+        ],
+      }),
+      'src/web/Dockerfile': 'FROM node:24\n',
+      'src/worker/Dockerfile': 'FROM node:24\n',
+      '.gitignore': '/.scanboard/\n',
+    });
+    fakeTools(
+      tool('docker', { stdout: '2026-12-02T10:00:00Z' }, (a) => a[0] === 'image' && a[2] === 'web:1'),
+      tool('docker', { status: 1 }, (a) => a[0] === 'image'),
+      ...allTools(),
+    );
+    const r = await doctor(repo);
+    const lines = r.out.split('\n').filter((l) => l.slice(2).startsWith('image '));
+    expect(lines).toEqual([
+      expect.stringMatching(/^✔ image +web:1 built /),
+      expect.stringMatching(/^⚠ image +worker:1 not built yet: scanboard --build builds it$/),
+      expect.stringMatching(/^⚠ image +api:1: there's no src\/api\/Dockerfile to build it: set its context or dockerfile in "image"$/),
+    ]);
+  });
+
   it('projects configured but changed since: the drift', async () => {
     const repo = tempRepo({
       'scanboard.json': config({ projects: [{ type: 'node', path: 'gone' }] }),

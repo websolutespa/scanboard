@@ -4,13 +4,13 @@
  *
  *   scanboard tool gitleaks                         # history + tree + image
  *   scanboard tool gitleaks history tree            # some of them
- *   scanboard tool gitleaks image --image my-tag    # another local image (default: image.name, or <folder>:latest,
- *                                                   # or <folder>:local when only that exists)
+ *   scanboard tool gitleaks image --image my-tag    # another local image (repeatable; default: the names in "image",
+ *                                                   # or <folder>:latest, or <folder>:local when only that exists)
  *
  *   history  every commit of every branch and tag: also commits made before a hook existed, or with --no-verify
  *   tree     the working tree including git-ignored files: build output (.next), local data, logs, anything that
  *            could be committed, pasted or shipped by mistake (not scanboard's own output folder: copies of the rest)
- *   image    the filesystem of a local Docker image (`docker export`): checks that no secret was baked in
+ *   image    the filesystem of each local Docker image (`docker export`): checks that no secret was baked in
  *
  * Besides gitleaks' default rules, every scan looks for the literal values of the secrets in the project's env files
  * (every .env* in the root but examples, or envFiles in scanboard.json, plus any --env-file): "own secrets",
@@ -18,7 +18,8 @@
  * environment variable (GITLEAKS_CONFIG_TOML), never a file, and every report is redacted.
  *
  * Report: <dataDir>/gitleaks/report.md on every run (all scans, findings with links and fingerprints, what was
- * skipped), plus gitleaks' raw report per scan in <dataDir>/gitleaks/<scan>.json. False positives: add the
+ * skipped), plus gitleaks' raw report per scan in <dataDir>/gitleaks/<scan>.json (image.json for the first image,
+ * image-<name>.json for the others). False positives: add the
  * fingerprint to .gitleaksignore.
  * Exit code: 0 clean · 1 findings · 2 usage error, gitleaks missing, or the image missing when `image` was asked for.
  */
@@ -27,7 +28,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createSteps, fmt } from './cli-steps.mjs';
-import { envFilesOf, globToRegex, loadProjectOrExit, projectDir, scannedImage, type Allowlist } from './config.mjs';
+import { envFilesOf, globToRegex, imageSlug, loadProjectOrExit, projectDir, scannedImages, type Allowlist } from './config.mjs';
 import { cutComment } from './text.mjs';
 
 const project = loadProjectOrExit();
@@ -35,23 +36,23 @@ const project = loadProjectOrExit();
 const SCANS = ['history', 'tree', 'image'] as const;
 type Scan = (typeof SCANS)[number];
 
-const USAGE = `Usage: scanboard tool gitleaks [history] [tree] [image] [--image <name>] [--env-file <path>]...
+const USAGE = `Usage: scanboard tool gitleaks [history] [tree] [image] [--image <name>]... [--env-file <path>]...
 
   history            every commit of every branch and tag
   tree               the working tree, git-ignored files included (.next, .data, logs…)
-  image              the filesystem of a local Docker image
-  (none)             all three; image is skipped with a note when the image isn't built
-  --image <name>     image to scan (default: image.name in scanboard.json, or <folder>:latest,
-                     or <folder>:local when only that exists)
+  image              the filesystem of each local Docker image
+  (none)             all three; an image is skipped with a note when it isn't built
+  --image <name>     an image to scan, in place of the configured ones (repeatable; default: the names in "image"
+                     in scanboard.json, or <folder>:latest, or <folder>:local when only that exists)
   --env-file <path>  another file to read own secrets from, besides the project's env files (repeatable); the tree
                      scan skips all of them, the other scans don't
   -h, --help`;
 
-let parsed: { values: { image?: string; 'env-file'?: string[]; help?: boolean }; positionals: string[] };
+let parsed: { values: { image?: string[]; 'env-file'?: string[]; help?: boolean }; positionals: string[] };
 try {
   parsed = parseArgs({
     options: {
-      image: { type: 'string' },
+      image: { type: 'string', multiple: true },
       'env-file': { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h' },
     },
@@ -74,11 +75,29 @@ const explicit = parsed.positionals.length > 0;
 const scans: Scan[] = explicit ? SCANS.filter((s) => parsed.positionals.includes(s)) : [...SCANS];
 
 const { root } = project;
-const imageName = parsed.values.image ?? (scans.includes('image') ? scannedImage(project) : project.imageName);
+const imageNames: string[] = parsed.values.image ?? (scans.includes('image') ? scannedImages(project) : project.images.map((i) => i.name));
 const out = project.dirs.gitleaks;
 const outRel = relative(root, out);
 
-const { log, step, elapsed } = createSteps(scans.length);
+/** What runs: history and tree once, image once per image. */
+interface Job {
+  scan: Scan;
+  /** for an image scan: the image */
+  image?: string;
+  /**
+   * The name of the scan's files: its raw report (<name>.json) and for an image the export (<name>.tar). The first
+   * image's are image.*, the others' image-<name>.*: gitleaks' fingerprints carry the export's path, so the first
+   * image's findings keep their IDs when another image is added.
+   */
+  name: string;
+}
+const jobs: Job[] = scans.flatMap((scan): Job[] =>
+  scan === 'image'
+    ? imageNames.map((image, i) => ({ scan, image, name: i === 0 ? 'image' : `image-${imageSlug(image)}` }))
+    : [{ scan, name: scan }],
+);
+
+const { log, step, elapsed } = createSteps(jobs.length);
 
 // ---------- own secrets: the values in the project's env files
 
@@ -307,6 +326,9 @@ interface Leak {
 
 interface ScanResult {
   scan: Scan;
+  image?: string;
+  /** the raw report's name (<name>.json) */
+  name: string;
   /** what was scanned, in words */
   target: string;
   leaks?: Leak[];
@@ -317,8 +339,8 @@ interface ScanResult {
 
 const LEAK_EXIT = 3; // distinguishes "found something" from gitleaks' own errors (exit 1)
 
-function gitleaks(scan: Scan, args: string[], config: string): Leak[] {
-  const reportRel = join(outRel, `${scan}.json`);
+function gitleaks(name: string, args: string[], config: string): Leak[] {
+  const reportRel = join(outRel, `${name}.json`);
   const env: NodeJS.ProcessEnv = { ...process.env, GITLEAKS_CONFIG_TOML: config };
   delete env.GITLEAKS_CONFIG; // it would take precedence over GITLEAKS_CONFIG_TOML
   const full = [...args, '--redact', '--no-banner', '--exit-code', String(LEAK_EXIT), '-f', 'json', '-r', reportRel];
@@ -336,43 +358,47 @@ function docker(args: string[]): { ok: boolean; out: string; err: string } {
   return { ok: r.status === 0, out: r.stdout?.trim() ?? '', err: (r.stderr || r.error?.message || '').trim() };
 }
 
-function runScan(scan: Scan, own: OwnSecret[]): ScanResult {
+function runScan({ scan, image, name }: Job, own: OwnSecret[]): ScanResult {
   const start = performance.now();
   const config = gitleaksConfig(own, ALLOWLISTS[scan]);
-  const done = (r: Omit<ScanResult, 'scan' | 'ms'>): ScanResult => ({ scan, ms: performance.now() - start, ...r });
-  const report = join(out, `${scan}.json`);
+  const done = (r: Omit<ScanResult, 'scan' | 'image' | 'name' | 'ms'>): ScanResult => ({
+    scan,
+    ...(image ? { image } : {}),
+    name,
+    ms: performance.now() - start,
+    ...r,
+  });
+  const report = join(out, `${name}.json`);
 
   if (scan === 'history') {
     const commits = spawnSync('git', ['rev-list', '--all', '--count'], { cwd: root, encoding: 'utf8' }).stdout?.trim();
     const target = `${commits || '?'} commits on every branch and tag`;
     log(`  ${target}`);
-    return done({ target, leaks: gitleaks(scan, ['git', '--log-opts=--all', '.'], config), report });
+    return done({ target, leaks: gitleaks(name, ['git', '--log-opts=--all', '.'], config), report });
   }
 
   if (scan === 'tree') {
-    return done({ target: 'working tree, git-ignored files included', leaks: gitleaks(scan, ['dir', '.'], config), report });
+    return done({ target: 'working tree, git-ignored files included', leaks: gitleaks(name, ['dir', '.'], config), report });
   }
 
+  const imageName = image!;
   const target = `Docker image \`${imageName}\``;
 
   // image: export the filesystem of a container created (not started) from it, then scan the tar
-  if (!docker(['image', 'inspect', imageName]).ok) {
+  // asked for by name: every image was found there already (above)
+  if (!explicit && !docker(['image', 'inspect', imageName]).ok) {
     const why = `no local image "${imageName}": build it first (scanboard --build, or docker build)`;
-    if (explicit) {
-      console.error(why);
-      process.exit(2);
-    }
     log(`  skipped: ${why}`);
     return done({ target, skipped: why });
   }
-  const tarRel = join(outRel, 'image.tar'); // a fixed path keeps .gitleaksignore fingerprints stable
+  const tarRel = join(outRel, `${name}.tar`); // a fixed path keeps .gitleaksignore fingerprints stable (see Job)
   const created = docker(['create', imageName]);
   if (!created.ok) throw new Error(`docker create failed: ${created.err}`);
   try {
     log(`  exporting the filesystem of ${imageName}`);
     const exported = docker(['export', created.out, '-o', tarRel]);
     if (!exported.ok) throw new Error(`docker export failed: ${exported.err}`);
-    return done({ target, leaks: gitleaks(scan, ['dir', tarRel, '--max-archive-depth', '1'], config), report });
+    return done({ target, leaks: gitleaks(name, ['dir', tarRel, '--max-archive-depth', '1'], config), report });
   } finally {
     docker(['rm', created.out]);
     rmSync(join(root, tarRel), { force: true }); // about 1 GB
@@ -382,6 +408,8 @@ function runScan(scan: Scan, own: OwnSecret[]): ScanResult {
 // ---------- Markdown report: every run, clean or not. Names and paths only: never a secret value.
 
 const isOwn = (l: Leak) => l.RuleID.startsWith('own-secret-');
+/** A scan's name, and with several images the image it read */
+const labelOf = (r: ScanResult) => (r.image && imageNames.length > 1 ? `${r.scan} ${r.image}` : r.scan);
 const mdEscape = (s: string) =>
   s
     .replace(/([\\`*_[\]|])/g, '\\$1')
@@ -428,14 +456,14 @@ function renderMarkdown(results: ScanResult[], own: OwnSecret[], meta: { gitleak
   md.push('', '| Scan | Scanned | Result | Time | Raw report |', '|---|---|---|---|---|');
   for (const r of results) {
     const result = r.skipped ? `⏭ skipped: ${mdEscape(r.skipped)}` : r.leaks?.length ? `❌ ${r.leaks.length} finding(s)` : '✅ clean';
-    const raw = r.report ? `[${r.scan}.json](${r.scan}.json)` : '—';
+    const raw = r.report ? `[${r.name}.json](${r.name}.json)` : '—';
     md.push(`| ${r.scan} | ${r.target} | ${result} | ${fmt(r.ms)} | ${raw} |`);
   }
 
   if (total) {
     md.push('', '## Findings');
     for (const r of results.filter((x) => x.leaks?.length)) {
-      md.push('', `### ${r.scan} (${r.leaks!.length})`, '');
+      md.push('', `### ${mdEscape(labelOf(r))} (${r.leaks!.length})`, '');
       const commitCol = r.scan === 'history';
       md.push(`| Kind | Rule | Location |${commitCol ? ' Commit |' : ''} Fingerprint |`, `|---|---|---|${commitCol ? '---|' : ''}---|`);
       // own secrets first: they are the ones that certainly need action
@@ -454,7 +482,8 @@ function renderMarkdown(results: ScanResult[], own: OwnSecret[], meta: { gitleak
   }
 
   md.push('', '## Not scanned', '', 'Allowlisted paths, per scan (everything else was scanned):', '');
-  for (const r of results.filter((x) => !x.skipped)) {
+  // the allowlists are per scan, the same for every image
+  for (const r of results.filter((x, i) => !x.skipped && results.findIndex((y) => !y.skipped && y.scan === x.scan) === i)) {
     const lists = ALLOWLISTS[r.scan].filter((a) => a.paths.length || a.files?.length);
     md.push(`- **${r.scan}:**${lists.length ? '' : ' nothing skipped'}`);
     for (const a of lists)
@@ -480,7 +509,22 @@ if (version.status !== 0) {
 }
 mkdirSync(out, { recursive: true });
 
-log(`Secret scan · ${scans.join(', ')}${scans.includes('image') ? ` · image ${imageName}` : ''}`);
+// `image` asked for: every image must be there, checked before anything is scanned
+if (explicit && scans.includes('image')) {
+  const missing = imageNames.filter((n) => !docker(['image', 'inspect', n]).ok);
+  if (missing.length) {
+    console.error(
+      missing.length > 1
+        ? `no local images ${missing.map((n) => `"${n}"`).join(', ')}: build them first (scanboard --build, or docker build)`
+        : `no local image "${missing[0]}": build it first (scanboard --build, or docker build)`,
+    );
+    process.exit(2);
+  }
+}
+
+log(
+  `Secret scan · ${scans.join(', ')}${scans.includes('image') ? ` · ${imageNames.length > 1 ? 'images' : 'image'} ${imageNames.join(', ')}` : ''}`,
+);
 const own = ownSecrets();
 log(
   own.length
@@ -488,7 +532,9 @@ log(
     : `  ${ENV_FILES.length ? `no secret values in ${ENV_FILES.join(' / ')}` : 'no env file'}: default rules only`,
 );
 
-const results = scans.map((scan) => step(`Scan ${scan}`, () => runScan(scan, own)));
+const results = jobs.map((job) =>
+  step(`Scan ${job.scan}${job.image && imageNames.length > 1 ? ` ${job.image}` : ''}`, () => runScan(job, own)),
+);
 
 const reportPath = join(out, 'report.md');
 writeFileSync(reportPath, renderMarkdown(results, own, { gitleaks: version.stdout.trim(), ms: elapsed() }, reportPath));
@@ -499,9 +545,9 @@ writeFileSync(
   JSON.stringify(
     {
       gitleaks: version.stdout.trim(),
-      image: imageName,
       scans: results.map((r) => ({
         scan: r.scan,
+        image: r.image,
         target: r.target,
         skipped: r.skipped,
         ms: Math.round(r.ms),
@@ -523,7 +569,7 @@ writeFileSync(
 
 console.log('\nResults:');
 for (const r of results) {
-  const head = `  ${r.scan.padEnd(8)}`;
+  const head = `  ${labelOf(r).padEnd(8)}`;
   if (r.skipped) {
     console.log(`${head} skipped (${r.skipped})`);
     continue;

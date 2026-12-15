@@ -17,6 +17,7 @@ import {
   fromNpmAudit,
   fromGitleaks,
   fromScout,
+  mergeImageFindings,
   fromSemgrep,
   fromSonarqube,
   fmtDebt,
@@ -123,7 +124,6 @@ const scout: ScoutSarif = {
 
 const gitleaks: GitleaksResults = {
   gitleaks: '8.30.1',
-  image: 'ollama-bench:local',
   scans: [
     {
       scan: 'history',
@@ -164,7 +164,7 @@ const gitleaks: GitleaksResults = {
         },
       ],
     },
-    { scan: 'image', target: 'image', ms: 0, skipped: 'no local image' },
+    { scan: 'image', image: 'ollama-bench:local', target: 'image', ms: 0, skipped: 'no local image' },
   ],
 };
 
@@ -689,6 +689,48 @@ describe('converting each tool', () => {
     expect(rule.fix).toMatch(/\.gitleaksignore/);
     expect(scratch).toMatchObject({ severity: 'critical', rotate: false });
     expect(scratch.fix).toMatch(/never committed/);
+  });
+
+  it('gitleaks: a leak in an image, located in the image its scan read', () => {
+    const leak = {
+      rule: 'generic-api-key',
+      description: 'Generic API Key',
+      own: false,
+      file: 'app/.env',
+      line: 2,
+      fingerprint: 'x.tar!app/.env:generic-api-key:2',
+    };
+    const [web, worker] = fromGitleaks({
+      gitleaks: '8.30.1',
+      scans: [
+        { scan: 'image', image: 'web:1', target: 'web', ms: 0, leaks: [leak] },
+        {
+          scan: 'image',
+          image: 'worker:1',
+          target: 'worker',
+          ms: 0,
+          leaks: [{ ...leak, fingerprint: 'y.tar!app/.env:generic-api-key:2' }],
+        },
+      ],
+    });
+    expect([web.location, web.area, worker.location]).toEqual(['web:1:app/.env:2', 'image', 'worker:1:app/.env:2']);
+    expect(web.id).not.toBe(worker.id);
+  });
+
+  it('images: the same CVE in the same package in several images is one finding naming them all', () => {
+    const web = fromScout(scout, 'web:1');
+    const worker = fromScout(scout, 'worker:1');
+    const merged = mergeImageFindings([
+      { image: 'web:1', findings: web },
+      { image: 'worker:1', findings: worker.slice(0, 1) },
+    ]);
+    expect(merged.map((f) => [f.id, f.location])).toEqual([
+      [web[0].id, 'web:1, worker:1: apk/musl@1.2.6-r3'],
+      [web[1].id, web[1].location],
+    ]);
+    expect(merged[0]).toMatchObject({ ...web[0], location: 'web:1, worker:1: apk/musl@1.2.6-r3' });
+    // one image: as it was
+    expect(mergeImageFindings([{ image: 'web:1', findings: web }])).toEqual(web);
   });
 
   it('SonarQube: the highest impact as severity, the area from the file, the rule page, the effort in the fix', () => {

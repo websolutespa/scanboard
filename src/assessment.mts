@@ -84,8 +84,8 @@ export interface AssessmentContext {
   version: string;
   generatedAt: number;
   projects: { type: string; path: string }[];
-  /** the image Scout, Trivy and the image secret scan read */
-  image?: string;
+  /** the images Scout or Trivy read (the image secret scan reads them too) */
+  images?: string[];
   /** the folder of findings.json, from the repository root: .scanboard/security */
   outDir: string;
 }
@@ -347,7 +347,12 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
       ['Branch', data.branch ?? 'unknown'],
       ['Commit', data.commit ? [code(data.commit.slice(0, 12)), data.dirty ? ', with uncommitted changes' : ''] : 'unknown'],
       ['Projects', ctx.projects.length ? ctx.projects.flatMap((p, i) => [i ? ', ' : '', `${p.type} `, code(p.path)]) : 'none detected'],
-      ...(ctx.image ? ([['Container image', code(ctx.image)]] as [string, Inline][]) : []),
+      ...(ctx.images?.length
+        ? ([[ctx.images.length > 1 ? 'Container images' : 'Container image', ctx.images.flatMap((n, i) => [i ? ', ' : '', code(n)])]] as [
+            string,
+            Inline,
+          ][])
+        : []),
     ],
   });
   b.push({
@@ -389,7 +394,7 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
   // ---- 2. Executive summary
   section('2.', 'Executive summary');
   b.push({
-    p: `This report presents the results of an automated vulnerability assessment of ${where}: ${plural(ran.length, 'check')} on its source code, dependencies${ctx.image ? ', container image' : ''} and git history.`,
+    p: `This report presents the results of an automated vulnerability assessment of ${where}: ${plural(ran.length, 'check')} on its source code, dependencies${ctx.images?.length ? (ctx.images.length > 1 ? ', container images' : ', container image') : ''} and git history.`,
   });
   b.push({
     p: [

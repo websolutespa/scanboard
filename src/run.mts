@@ -3,7 +3,7 @@
  *
  *   scanboard                       # the configured checks (default all seven: audit, eol, scout, secrets, semgrep, codeql, sonarqube)
  *   scanboard audit scout           # some of them (the others keep their last result in the report)
- *   scanboard --build               # rebuild the Docker image first (scout and the image secret scan read it)
+ *   scanboard --build               # rebuild the Docker images first (scout, trivy and the image secret scan read them)
  *   scanboard --report-only         # no scan: rebuild the report from the last results (after editing suppressions)
  *   scanboard --open                # then open report.html in the browser (also with --report-only)
  *   scanboard --fail-on high        # exit 1 only for open findings of that severity or above
@@ -33,7 +33,8 @@
  *   checks/<check>.json   each check's last result: a run of some checks keeps the others' results
  *   checks/<check>.running.json   while a check runs: this run's process ID and the start time
  *   checks/<check>.known.json     what the check found at its previous run: the reports mark new and fixed findings
- *   logs/<check>.log  each check's output, from its last run (and logs/build.log for --build)
+ *   logs/<check>.log  each check's output, from its last run (and logs/build.log for --build; build-<image>.log for
+ *                     each image after the first)
  *
  * Every finding has a stable ID (`codeql-1a2b3c4d`). An accepted finding goes in "suppressions" in scanboard.json with
  * its ID and a reason (and optionally an expiry date): it moves to the report's Suppressed section. A secret that must be
@@ -58,7 +59,16 @@ import { parseArgs } from 'node:util';
 import { fmt, openInBrowser } from './cli-steps.mjs';
 import { CODEQL_LANGUAGES, codeqlLanguages, type CodeqlLanguage } from './codeql-languages.mjs';
 import { loadFindings } from './codeql-report.mjs';
-import { CONFIG_FILE, loadProjectOrExit, projectDir, repositoryFiles, scannedImage, scannerArgs, type ProjectSpec } from './config.mjs';
+import {
+  CONFIG_FILE,
+  imageSlug,
+  loadProjectOrExit,
+  projectDir,
+  repositoryFiles,
+  scannedImages,
+  scannerArgs,
+  type ProjectSpec,
+} from './config.mjs';
 import { collectPins, evaluatePins, loadCatalogue } from './eol.mjs';
 import {
   applySuppressions,
@@ -77,6 +87,7 @@ import {
   fromGitleaks,
   fromScout,
   fromTrivy,
+  mergeImageFindings,
   fromComposerAudit,
   fromDotnetAudit,
   fromEol,
@@ -105,7 +116,7 @@ import { checkNpmReport, npmAdvisories, type NpmAuditReport, type PackageLock } 
 import { lookupOsv } from './osv.mjs';
 import { bunAdvisories, bunLockGraph, checkBunReport, parseBunLock, type BunLock } from './bun.mjs';
 import { yarnBerryAdvisories, yarnBerryGraph, yarnClassicReport, yarnNpm6Report } from './yarn.mjs';
-import { checkTrivyReport, TRIVY_CACHE_VOLUME, TRIVY_IMAGE, TRIVY_VERSION, trivyOs } from './trivy.mjs';
+import { checkTrivyReport, TRIVY_CACHE_VOLUME, TRIVY_IMAGE, TRIVY_VERSION, trivyOs, type TrivyReport } from './trivy.mjs';
 import {
   isDevRequirements,
   normalizeName,
@@ -122,14 +133,15 @@ import type { SonarqubeResults } from './sonarqube-server.mjs';
 import { toSarif } from './sarif.mjs';
 import { byCodeUnit } from './text.mjs';
 
-const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep] [codeql] [sonarqube] [--build] [--image <name>] [--report-only] [--open]
+const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep] [codeql] [sonarqube] [--build] [--image <name>]... [--report-only] [--open]
                  [--fail-on <severity>] [--baseline] [--save-baseline] [--data-dir <folder> | --tmp]
 
   audit | eol | scout | trivy | secrets | semgrep | codeql | sonarqube
                    the checks to run (default: "checks" in scanboard.json, or all but trivy and sonarqube)
-  --build          rebuild the Docker image first (docker build --pull, with image.* from scanboard.json)
-  --image <name>   image for scout, trivy and the image secret scan (default: image.name, or <folder>:latest,
-                   or <folder>:local when only that exists; --build tags <folder>:latest)
+  --build          rebuild the Docker images first (docker build --pull, with "image" from scanboard.json)
+  --image <name>   an image for scout, trivy and the image secret scan, in place of the configured ones (repeatable;
+                   default: the names in "image", or <folder>:latest, or <folder>:local when only that exists);
+                   with --build, the one configured image is tagged with it
   --report-only    run nothing: rebuild the reports and findings.json from the last results
   --open           open report.html in the browser at the end
   --fail-on <sev>  exit 1 only for open findings of this severity or above: critical, high, medium, low, note (default)
@@ -149,7 +161,7 @@ Other commands: scanboard init · scanboard doctor · scanboard sbom · scanboar
 let parsed: {
   values: {
     build?: boolean;
-    image?: string;
+    image?: string[];
     'report-only'?: boolean;
     open?: boolean;
     'fail-on'?: string;
@@ -163,7 +175,7 @@ try {
   parsed = parseArgs({
     options: {
       build: { type: 'boolean' },
-      image: { type: 'string' },
+      image: { type: 'string', multiple: true },
       'report-only': { type: 'boolean' },
       open: { type: 'boolean' },
       'fail-on': { type: 'string' },
@@ -209,8 +221,13 @@ const areas = project.config.areas;
 const rel = (p: string) => relative(root, p).replace(/\\/g, '/');
 
 const needsImage = selected.includes('scout') || selected.includes('trivy') || selected.includes('secrets');
-// --build builds image.name or <folder>:latest; without it, the image there (scannedImage). Changed if the build fails.
-let imageName = opts.image ?? (opts.build || !needsImage ? project.imageName : scannedImage(project));
+if (opts.build && needsImage && opts.image && (opts.image.length > 1 || project.images.length > 1)) {
+  console.error('--build with --image tags the one image in scanboard.json with that name: give one --image, or drop it.');
+  process.exit(2);
+}
+// --build builds each image (named in "image", or <folder>:latest); without it, the images there (scannedImages).
+// Changed if a build fails.
+let imageNames: string[] = opts.image ?? (opts.build || !needsImage ? project.images.map((i) => i.name) : scannedImages(project));
 const t0 = performance.now();
 const elapsed = () => performance.now() - t0;
 function log(msg: string) {
@@ -358,15 +375,43 @@ function readIfThere(path: string): string | undefined {
 const scriptFailed = (what: string, r: { status: number | null; err: string }) =>
   r.status === null ? `the ${what} scan didn't start: ${tail(r.err)}` : `the ${what} scan exited with ${r.status}`;
 
-function imageState(): { ok: true; target: string } | { ok: false; reason: string } {
+/** The image checks' images, in words: what they read before it's known which are there. */
+const imagesNamed = () => imageNames.map((n) => `image \`${n}\``).join('; ');
+
+/**
+ * The images to scan that are there, each with what the target says of it, and the ones that aren't: scanned without
+ * them, as the target says. Not one there: the check can't run.
+ */
+function imagesState(): { ok: true; ready: { name: string; target: string }[]; missing: string[] } | { ok: false; reason: string } {
   if (runSync('docker', ['version', '--format', '{{.Server.Version}}']).status !== 0) return { ok: false, reason: 'Docker is not running' };
-  const created = runSync('docker', ['image', 'inspect', imageName, '--format', '{{.Created}}']);
-  if (created.status !== 0) return { ok: false, reason: `no local image "${imageName}": build it first (scanboard --build)` };
-  const builtAt = Date.parse(created.out);
-  const lastCommit = Number(git(['log', '-1', '--format=%ct'])) * 1000;
-  const old = builtAt < lastCommit ? ', older than the last commit: --build to rebuild it' : '';
-  return { ok: true, target: `image \`${imageName}\` built ${new Date(builtAt).toLocaleString('en-GB')}${old}` };
+  const ready: { name: string; target: string }[] = [];
+  const missing: string[] = [];
+  let lastCommit: number | undefined;
+  for (const name of imageNames) {
+    const created = runSync('docker', ['image', 'inspect', name, '--format', '{{.Created}}']);
+    if (created.status !== 0) {
+      missing.push(name);
+      continue;
+    }
+    const builtAt = Date.parse(created.out);
+    lastCommit ??= Number(git(['log', '-1', '--format=%ct'])) * 1000;
+    const old = builtAt < lastCommit ? ', older than the last commit: --build to rebuild it' : '';
+    ready.push({ name, target: `image \`${name}\` built ${new Date(builtAt).toLocaleString('en-GB')}${old}` });
+  }
+  if (!ready.length)
+    return {
+      ok: false,
+      reason:
+        missing.length > 1
+          ? `no local images ${missing.map((n) => `"${n}"`).join(', ')}: build them first (scanboard --build)`
+          : `no local image "${missing[0]}": build it first (scanboard --build)`,
+    };
+  return { ok: true, ready, missing };
 }
+
+/** An image check's target: each image scanned, as its part says, then the ones that weren't there. */
+const imagesTarget = (parts: string[], missing: string[]) =>
+  [...parts, ...missing.map((n) => `image \`${n}\` not built (scanboard --build builds it): not scanned`)].join('; ');
 
 type Runner = (logFile: WriteStream) => Promise<Outcome>;
 
@@ -838,21 +883,34 @@ async function auditNpm(p: ProjectSpec, lockFile: string, logFile: WriteStream, 
 }
 
 const runScout: Runner = async (logFile) => {
-  const target = `image \`${imageName}\``;
-  const image = imageState();
-  if (!image.ok) return unavailable(image.reason, target);
+  const state = imagesState();
+  if (!state.ok) return unavailable(state.reason, imagesNamed());
   if (runSync('docker', ['scout', 'version']).status !== 0)
-    return unavailable('the docker scout plugin is not installed (or list "trivy" in "checks" instead)', target);
+    return unavailable('the docker scout plugin is not installed (or list "trivy" in "checks" instead)', imagesNamed());
+  const target = imagesTarget(
+    state.ready.map((x) => x.target),
+    state.missing,
+  );
+  const many = state.ready.length > 1;
   const sarifPath = join(out, 'scout.sarif');
-  const r = await run('docker', ['scout', 'cves', imageName, '--format', 'sarif', '--output', sarifPath], { logFile });
-  if (r.status !== 0) return { status: 'error', reason: `docker scout failed: ${tail(r.err)}`, target: image.target, findings: [] };
-  const sarif = JSON.parse(readFileSync(sarifPath, 'utf8')) as ScoutSarif;
-  const driver = sarif.runs[0]?.tool.driver;
+  // one image after the other, each into scout.sarif; with several, the file then keeps them all: a run per image
+  const sarifs: ScoutSarif[] = [];
+  const perImage: { image: string; findings: SecurityFinding[] }[] = [];
+  for (const { name } of state.ready) {
+    const r = await run('docker', ['scout', 'cves', name, '--format', 'sarif', '--output', sarifPath], { logFile });
+    if (r.status !== 0)
+      return { status: 'error', reason: `docker scout failed${many ? ` on ${name}` : ''}: ${tail(r.err)}`, target, findings: [] };
+    const sarif = JSON.parse(readFileSync(sarifPath, 'utf8')) as ScoutSarif;
+    sarifs.push({ ...sarif, runs: sarif.runs.map((x) => ({ ...x, properties: { ...x.properties, image: name } })) });
+    perImage.push({ image: name, findings: fromScout(sarif, name) });
+  }
+  if (many) writeFileSync(sarifPath, JSON.stringify({ ...sarifs[0], runs: sarifs.flatMap((x) => x.runs) }, null, 2));
+  const driver = sarifs[0].runs[0]?.tool.driver;
   return withFindings({
-    target: image.target,
+    target,
     tool: driver ? `${driver.name ?? 'docker scout'} ${driver.version ?? ''}`.trim() : undefined,
     report: rel(sarifPath),
-    findings: fromScout(sarif, imageName),
+    findings: mergeImageFindings(perImage),
   });
 };
 
@@ -861,79 +919,107 @@ const runScout: Runner = async (logFile) => {
  * socket is never handed to a container; the vulnerability database stays in a shared volume between runs.
  */
 const runTrivy: Runner = async (logFile) => {
-  const target = `image \`${imageName}\``;
-  const image = imageState();
-  if (!image.ok) return unavailable(image.reason, target);
+  const state = imagesState();
+  if (!state.ok) return unavailable(state.reason, imagesNamed());
+  const target = imagesTarget(
+    state.ready.map((x) => x.target),
+    state.missing,
+  );
+  const many = state.ready.length > 1;
   const work = join(project.dirs.data, 'trivy');
   mkdirSync(work, { recursive: true });
   const archive = join(work, 'image.tar');
   const resultsPath = join(work, 'results.json');
-  rmSync(resultsPath, { force: true });
-  try {
-    const saved = await run('docker', ['save', '-o', archive, imageName], { logFile, keepOut: false });
-    if (saved.status !== 0)
-      return { status: 'error', reason: `docker save failed: ${tail(saved.err)}`, target: image.target, findings: [] };
-    // trivy exits 0 with findings too (no --exit-code): a failure is a failure
-    const r = await run(
-      'docker',
-      [
-        'run',
-        '--rm',
-        '--mount',
-        `type=bind,source=${work},target=/work`,
-        '--mount',
-        `type=volume,source=${TRIVY_CACHE_VOLUME},target=/root/.cache/trivy`,
-        TRIVY_IMAGE,
-        'image',
-        '--input',
-        '/work/image.tar',
-        '--scanners',
-        'vuln',
-        // nothing but the database download: no telemetry, no version check
-        '--disable-telemetry',
-        '--skip-version-check',
-        '--offline-scan',
-        '--format',
-        'json',
-        '--output',
-        '/work/results.json',
-      ],
-      { logFile, keepOut: false },
-    );
-    if (r.status !== 0) return { status: 'error', reason: `trivy failed: ${tail(r.err)}`, target: image.target, findings: [] };
-  } finally {
-    rmSync(archive, { force: true });
+  const failed = (reason: string, name: string): Outcome => ({
+    status: 'error',
+    reason: many ? reason.replace(/^(.+?): /, `$1 on ${name}: `) : reason,
+    target,
+    findings: [],
+  });
+  // one image after the other: each saved, scanned and removed (about 1 GB each)
+  const reports: TrivyReport[] = [];
+  const parts: string[] = [];
+  const perImage: { image: string; findings: SecurityFinding[] }[] = [];
+  for (const { name, target: built } of state.ready) {
+    rmSync(resultsPath, { force: true });
+    try {
+      const saved = await run('docker', ['save', '-o', archive, name], { logFile, keepOut: false });
+      if (saved.status !== 0) return failed(`docker save failed: ${tail(saved.err)}`, name);
+      // trivy exits 0 with findings too (no --exit-code): a failure is a failure
+      const r = await run(
+        'docker',
+        [
+          'run',
+          '--rm',
+          '--mount',
+          `type=bind,source=${work},target=/work`,
+          '--mount',
+          `type=volume,source=${TRIVY_CACHE_VOLUME},target=/root/.cache/trivy`,
+          TRIVY_IMAGE,
+          'image',
+          '--input',
+          '/work/image.tar',
+          '--scanners',
+          'vuln',
+          // nothing but the database download: no telemetry, no version check
+          '--disable-telemetry',
+          '--skip-version-check',
+          '--offline-scan',
+          '--format',
+          'json',
+          '--output',
+          '/work/results.json',
+        ],
+        { logFile, keepOut: false },
+      );
+      if (r.status !== 0) return failed(`trivy failed: ${tail(r.err)}`, name);
+    } finally {
+      rmSync(archive, { force: true });
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(resultsPath, 'utf8'));
+    } catch (e) {
+      return failed(`trivy wrote no report: ${(e as Error).message}`, name);
+    } finally {
+      rmSync(resultsPath, { force: true }); // kept in trivy.json, next to the other reports
+    }
+    const report = checkTrivyReport(parsed);
+    if (typeof report === 'string') return failed(`trivy: ${report}`, name);
+    // Trivy names the archive it read (/work/image.tar): the image's name says which report this is
+    reports.push({ ...report, ArtifactName: name });
+    const os = trivyOs(report);
+    parts.push(os ? `${built} (${os})` : built);
+    perImage.push({ image: name, findings: fromTrivy(report, name) });
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(resultsPath, 'utf8'));
-  } catch (e) {
-    return { status: 'error', reason: `trivy wrote no report: ${(e as Error).message}`, target: image.target, findings: [] };
-  } finally {
-    rmSync(resultsPath, { force: true }); // kept as trivy.json, next to the other reports
-  }
-  const report = checkTrivyReport(parsed);
-  if (typeof report === 'string') return { status: 'error', reason: `trivy: ${report}`, target: image.target, findings: [] };
+  // Trivy's report of the image; of several, the list of them, each naming its image (ArtifactName)
   const reportPath = join(out, 'trivy.json');
-  writeFileSync(reportPath, JSON.stringify(report, null, 2));
-  const os = trivyOs(report);
+  writeFileSync(reportPath, JSON.stringify(many ? reports : reports[0], null, 2));
   return withFindings({
-    target: os ? `${image.target} (${os})` : image.target,
-    tool: `Trivy ${report.Trivy?.Version ?? TRIVY_VERSION}`,
+    target: imagesTarget(parts, state.missing),
+    tool: `Trivy ${reports[0].Trivy?.Version ?? TRIVY_VERSION}`,
     report: rel(reportPath),
-    findings: fromTrivy(report, imageName),
+    findings: mergeImageFindings(perImage),
   });
 };
 
 const runSecrets: Runner = async (logFile) => {
   const resultsPath = join(project.dirs.gitleaks, 'results.json');
   clearResults(resultsPath);
-  const r = await script('gitleaks', ['--image', imageName], logFile);
+  const r = await script(
+    'gitleaks',
+    imageNames.flatMap((n) => ['--image', n]),
+    logFile,
+  );
   if (r.status !== 0 && r.status !== 1) return { status: 'error', reason: scriptFailed('gitleaks', r), target: 'secrets', findings: [] };
   const text = readIfThere(resultsPath);
   if (text === undefined) return { status: 'error', reason: 'gitleaks wrote no results', target: 'secrets', findings: [] };
   const results = JSON.parse(text) as GitleaksResults;
-  const scanned = results.scans.map((s) => (s.skipped ? `${s.scan} (skipped: ${s.skipped})` : s.scan));
+  const several = results.scans.filter((s) => s.scan === 'image').length > 1;
+  const scanned = results.scans.map((s) => {
+    const what = several && s.image ? `${s.scan} \`${s.image}\`` : s.scan;
+    return s.skipped ? `${what} (skipped: ${s.skipped})` : what;
+  });
   return withFindings({
     target: `git ${scanned.join(', ')}`,
     tool: `gitleaks ${results.gitleaks}`,
@@ -1301,20 +1387,28 @@ let buildFailed = false;
 const imageReady: Promise<void> =
   opts.build && needsImage
     ? (async () => {
-        const { context, dockerfile, buildArgs } = project.config.image;
-        const args = ['build', '--pull', '-t', imageName, ...(dockerfile ? ['-f', dockerfile] : []), ...buildArgs, context];
-        log(`▶ image build: docker ${args.join(' ')} · log ${rel(join(logsDir, 'build.log'))}`);
-        const start = performance.now();
-        const logFile = openLog('build');
-        const r = await run('docker', args, { logFile, keepOut: false });
-        await closeLog(logFile);
-        if (r.status === 0) log(`✔ image build (${fmt(performance.now() - start)})`);
-        else {
-          buildFailed = true;
-          if (!opts.image) imageName = scannedImage(project); // <folder>:local, if :latest was never built
-          log(`✖ image build failed (exit ${r.status}): scout and the image scan use the previous image, if any`);
-          for (const l of lastLines('build')) console.log(`    ${l}`);
+        // one image after the other (in parallel they'd compete for the CPU and the build cache), each in its own log:
+        // build.log, then build-<name>.log
+        const many = project.images.length > 1;
+        for (const [i, image] of project.images.entries()) {
+          const tag = opts.image?.[0] ?? image.name;
+          const { context, dockerfile, buildArgs } = image;
+          const args = ['build', '--pull', '-t', tag, ...(dockerfile ? ['-f', dockerfile] : []), ...buildArgs, context];
+          const logName = i === 0 ? 'build' : `build-${imageSlug(tag)}`;
+          const which = many ? ` ${tag}` : '';
+          log(`▶ image build${which}: docker ${args.join(' ')} · log ${rel(join(logsDir, `${logName}.log`))}`);
+          const start = performance.now();
+          const logFile = openLog(logName);
+          const r = await run('docker', args, { logFile, keepOut: false });
+          await closeLog(logFile);
+          if (r.status === 0) log(`✔ image build${which} (${fmt(performance.now() - start)})`);
+          else {
+            buildFailed = true;
+            log(`✖ image build${which} failed (exit ${r.status}): scout and the image scan use the previous image, if any`);
+            for (const l of lastLines(logName)) console.log(`    ${l}`);
+          }
         }
+        if (buildFailed && !opts.image) imageNames = scannedImages(project); // <folder>:local, if :latest was never built
       })()
     : Promise.resolve();
 

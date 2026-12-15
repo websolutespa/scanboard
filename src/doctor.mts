@@ -16,7 +16,7 @@ import {
   projectDir,
   repositoryFiles,
   SCANBOARD_VERSION,
-  scannedImage,
+  scannedImages,
   schemaAdvice,
   schemaUrl,
   semgrepToken,
@@ -238,9 +238,12 @@ if (phpProjects.length && uses('audit')) {
 if (phpProjects.length && uses('codeql'))
   add('note', 'codeql', 'CodeQL has no PHP analysis: the php projects are covered by Semgrep (p/php)');
 
-// the image: Scout or Trivy reads it, and the secret scan too when the project builds one
-const dockerfile = project && (project.config.image.dockerfile ?? join(project.config.image.context, 'Dockerfile')).replace(/\\/g, '/');
-const hasDockerfile = !!dockerfile && existsSync(join(root, dockerfile));
+// the images: Scout or Trivy reads them, and the secret scan too when the project builds one
+const images = (project?.images ?? []).map((image) => {
+  const dockerfile = (image.dockerfile ?? join(image.context, 'Dockerfile')).replace(/\\/g, '/');
+  return { name: image.name, dockerfile, hasDockerfile: existsSync(join(root, dockerfile)) };
+});
+const hasDockerfile = images.some((i) => i.hasDockerfile);
 const imageUsers: Check[] = (['scout', 'trivy'] as const).filter((c) => uses(c));
 const scanners = imageUsers.join(' and ');
 if (uses('secrets') && hasDockerfile) imageUsers.push('secrets');
@@ -318,24 +321,30 @@ if (docker.ok && uses('sonarqube')) {
 if (uses('scout') && uses('trivy'))
   add('note', 'image', `scout and trivy are both in "checks": they report the image's CVEs twice, keep one of them`);
 if (project) {
-  const scanned = docker.ok ? scannedImage(project) : project.imageName;
-  const image = docker.ok ? run('docker', ['image', 'inspect', scanned, '--format', '{{.Created}}']) : undefined;
-  if (image?.ok)
-    add(
-      'ok',
-      'image',
-      `${scanned} built ${new Date(image.out).toLocaleString('en-GB')}${
-        scanned === project.imageName ? '' : ` (no ${project.imageName}; the next scanboard --build tags that one)`
-      }`,
-    );
-  else if (!imageUsers.length) add('ok', 'image', `not used: no ${dockerfile}, and neither scout nor trivy is in "checks"`);
-  else if (!hasDockerfile)
-    add(
-      'warn',
-      'image',
-      `${scanners} ${imageUsers.length > 1 ? 'are' : 'is'} in "checks" but there's no ${dockerfile} to build ${project.imageName}: set image.context or image.dockerfile, or take ${scanners} out of "checks"`,
-    );
-  else if (docker.ok) add('warn', 'image', `${project.imageName} not built yet: scanboard --build builds it`);
+  const scanned = docker.ok ? scannedImages(project) : images.map((i) => i.name);
+  const many = images.length > 1;
+  for (const [i, { name, dockerfile, hasDockerfile: buildable }] of images.entries()) {
+    const image = docker.ok ? run('docker', ['image', 'inspect', scanned[i], '--format', '{{.Created}}']) : undefined;
+    if (image?.ok)
+      add(
+        'ok',
+        'image',
+        `${scanned[i]} built ${new Date(image.out).toLocaleString('en-GB')}${
+          scanned[i] === name ? '' : ` (no ${name}; the next scanboard --build tags that one)`
+        }`,
+      );
+    else if (!imageUsers.length)
+      add('ok', 'image', `${many ? `${name}: ` : ''}not used: no ${dockerfile}, and neither scout nor trivy is in "checks"`);
+    else if (!buildable)
+      add(
+        'warn',
+        'image',
+        many
+          ? `${name}: there's no ${dockerfile} to build it: set its context or dockerfile in "image"`
+          : `${scanners} ${imageUsers.length > 1 ? 'are' : 'is'} in "checks" but there's no ${dockerfile} to build ${name}: set image.context or image.dockerfile, or take ${scanners} out of "checks"`,
+      );
+    else if (docker.ok) add('warn', 'image', `${name} not built yet: scanboard --build builds it`);
+  }
 }
 
 const gitleaks = run('gitleaks', ['version']);

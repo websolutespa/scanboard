@@ -9,7 +9,8 @@
  *   `python_version`, Poetry's `python`; `TargetFramework(s)`; composer.json's `require.php` and `config.platform.php`.
  * - frameworks: the project's direct dependencies the catalogue knows (endoflife.date's own package identifiers, plus
  *   PACKAGE_PRODUCTS for the metapackages it lacks: drupal/core-recommended, symfony/framework-bundle…), at the
- *   version the lockfile has.
+ *   version the lockfile has. A node project's workspace packages are read too (`workspaces` in package.json,
+ *   `packages` in pnpm-workspace.yaml): Next.js is often in `apps/web/package.json`, not in the root's.
  * - base images: every Dockerfile's `FROM` (node:18-alpine, php:7.4-fpm, mcr.microsoft.com/dotnet/aspnet:6.0), and
  *   the Alpine, Debian or Ubuntu release a tag names (node:18-bullseye).
  *
@@ -423,13 +424,17 @@ function parseJson<T>(text: string | undefined): T | undefined {
   }
 }
 
-/** pnpm-lock.yaml: the version of each direct dependency of the project at its root (importer "."; v5's top level). */
-export function pnpmDirectVersions(text: string): Map<string, string> {
+/**
+ * pnpm-lock.yaml: the version of each direct dependency of one importer: the project at its root (".", v5's top level
+ * without importers) or a workspace package ("packages/ui", relative to the lockfile).
+ */
+export function pnpmDirectVersions(text: string, importer = '.'): Map<string, string> {
   const out = new Map<string, string>();
   const lines = text.split(/\r?\n/);
   const importers = lines.findIndex((l) => /^importers:\s*$/.test(l));
   if (importers >= 0) {
-    const start = lines.findIndex((l, i) => i > importers && /^ {2}(['"]?)\.\1:\s*$/.test(l));
+    const key = new RegExp(`^ {2}(['"]?)${escapeRegex(importer)}\\1:\\s*$`);
+    const start = lines.findIndex((l, i) => i > importers && key.test(l));
     if (start < 0) return out;
     let name: string | undefined;
     for (let i = start + 1; i < lines.length; i++) {
@@ -442,6 +447,7 @@ export function pnpmDirectVersions(text: string): Map<string, string> {
     }
     return out;
   }
+  if (importer !== '.') return out;
   let inDeps = false;
   for (const l of lines) {
     if (/^\S/.test(l)) inDeps = /^(dependencies|devDependencies|optionalDependencies):\s*$/.test(l);
@@ -449,6 +455,52 @@ export function pnpmDirectVersions(text: string): Map<string, string> {
     if (dep) out.set(dep[2], dep[3]);
   }
   return out;
+}
+
+/** A workspace pattern ("packages/*", "apps/**", "apps/web") as a regular expression on a folder path. */
+const workspacePattern = (pattern: string) =>
+  new RegExp(
+    `^${pattern
+      .replace(/^\.\//, '')
+      .replace(/\/+$/, '')
+      .split('/')
+      .map((part) => (part === '**' ? '.*' : part.split('*').map(escapeRegex).join('[^/]*')))
+      .join('/')
+      .replace(/\.\*\//g, '(?:.*/)?')}$`,
+  );
+
+/**
+ * The workspace packages of the node project in `dir`: the folders, repository-relative, of the package.json files git
+ * sees that `workspaces` in its package.json (a list, or yarn's `{ packages }`) or `packages` in its
+ * pnpm-workspace.yaml match; `!` patterns leave folders out. The project's own folder is never one.
+ */
+export function nodeWorkspaces(dir: string, files: string[], read: (file: string) => string | undefined): string[] {
+  const inDir = (name: string) => (dir === '.' ? name : `${dir}/${name}`);
+  const patterns: string[] = [];
+  const manifest = parseJson<{ workspaces?: unknown }>(read(inDir('package.json')));
+  const ws = manifest?.workspaces;
+  const listed = Array.isArray(ws) ? ws : isObject(ws) && Array.isArray(ws.packages) ? ws.packages : [];
+  patterns.push(...listed.filter((p): p is string => typeof p === 'string'));
+  const pnpm = read(inDir('pnpm-workspace.yaml'));
+  if (pnpm !== undefined) {
+    let inPackages = false;
+    for (const l of pnpm.split(/\r?\n/)) {
+      if (/^\S/.test(l)) inPackages = /^packages:\s*$/.test(l);
+      const item = inPackages && /^\s+-\s*(['"]?)(.+?)\1\s*(#.*)?$/.exec(l);
+      if (item) patterns.push(item[2]);
+    }
+  }
+  const include = patterns.filter((p) => !p.startsWith('!')).map(workspacePattern);
+  const exclude = patterns.filter((p) => p.startsWith('!')).map((p) => workspacePattern(p.slice(1)));
+  const found = new Set<string>();
+  for (const f of files) {
+    if (!/(^|\/)package\.json$/.test(f)) continue;
+    const folder = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '.';
+    const rel = dir === '.' ? folder : folder.startsWith(`${dir}/`) ? folder.slice(dir.length + 1) : undefined;
+    if (!rel || rel === '.' || rel.split('/').includes('node_modules')) continue;
+    if (include.some((re) => re.test(rel)) && !exclude.some((re) => re.test(rel))) found.add(folder);
+  }
+  return [...found].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /** uv.lock: each package's version (normalized name). */
@@ -639,37 +691,45 @@ export function collectPins(
         if (version)
           add({ product: 'nodejs', version, file: inDir(dir, f), line: 1, what: f, kind: 'runtime', secondary: false, project: label });
       }
-      const manifestFile = inDir(dir, 'package.json');
-      const text = read(manifestFile);
-      const pkg = parseJson<{
-        engines?: { node?: string };
-        dependencies?: Record<string, string>;
-        devDependencies?: Record<string, string>;
-      }>(text);
-      if (!pkg || text === undefined) continue;
-      if (typeof pkg.engines?.node === 'string')
-        add({
-          product: 'nodejs',
-          range: { text: pkg.engines.node, dialect: 'npm' },
-          file: manifestFile,
-          line: jsonKeyLine(text, 'node', 'engines'),
-          what: 'engines.node',
-          kind: 'runtime',
-          secondary: false,
-          project: label,
-        });
+      // the lockfiles are the root's; a workspace package (`member`, relative to it) has its own importer in pnpm's, and
+      // in npm's the copies installed under its folder, else the hoisted ones
       const npmLock = parseJson<{ packages?: Record<string, { version?: string }>; dependencies?: Record<string, { version?: string }> }>(
         read(inDir(dir, 'package-lock.json')) ?? read(inDir(dir, 'npm-shrinkwrap.json')),
       );
       const pnpm = read(inDir(dir, 'pnpm-lock.yaml'));
-      const pnpmVersions = pnpm !== undefined ? pnpmDirectVersions(pnpm) : undefined;
-      const versionOf = (name: string) =>
-        npmLock?.packages?.[`node_modules/${name}`]?.version ?? npmLock?.dependencies?.[name]?.version ?? pnpmVersions?.get(name);
-      for (const [deps, dev] of [
-        [pkg.dependencies, false],
-        [pkg.devDependencies, true],
-      ] as const)
-        for (const name of Object.keys(deps ?? {})) framework('npm', name, versionOf(name), dev, manifestFile, text, label);
+      const members = nodeWorkspaces(dir, files, read).map((f) => (dir === '.' ? f : f.slice(dir.length + 1)));
+      for (const member of ['.', ...members]) {
+        const manifestFile = inDir(dir, member === '.' ? 'package.json' : `${member}/package.json`);
+        const text = read(manifestFile);
+        const pkg = parseJson<{
+          engines?: { node?: string };
+          dependencies?: Record<string, string>;
+          devDependencies?: Record<string, string>;
+        }>(text);
+        if (!pkg || text === undefined) continue;
+        if (typeof pkg.engines?.node === 'string')
+          add({
+            product: 'nodejs',
+            range: { text: pkg.engines.node, dialect: 'npm' },
+            file: manifestFile,
+            line: jsonKeyLine(text, 'node', 'engines'),
+            what: 'engines.node',
+            kind: 'runtime',
+            secondary: false,
+            project: label,
+          });
+        const pnpmVersions = pnpm !== undefined ? pnpmDirectVersions(pnpm, member) : undefined;
+        const versionOf = (name: string) =>
+          (member !== '.' ? npmLock?.packages?.[`${member}/node_modules/${name}`]?.version : undefined) ??
+          npmLock?.packages?.[`node_modules/${name}`]?.version ??
+          (member === '.' ? npmLock?.dependencies?.[name]?.version : undefined) ??
+          pnpmVersions?.get(name);
+        for (const [deps, dev] of [
+          [pkg.dependencies, false],
+          [pkg.devDependencies, true],
+        ] as const)
+          for (const name of Object.keys(deps ?? {})) framework('npm', name, versionOf(name), dev, manifestFile, text, label);
+      }
     } else if (p.type === 'php') {
       const manifestFile = inDir(dir, 'composer.json');
       const text = read(manifestFile);

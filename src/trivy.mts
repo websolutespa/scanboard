@@ -43,6 +43,8 @@ export interface TrivyResult {
 }
 export interface TrivyReport {
   SchemaVersion: number;
+  /** what Trivy read: the archive's path in its container; scanboard puts the image's name there */
+  ArtifactName?: string;
   Trivy?: { Version?: string };
   Metadata?: { OS?: { Family?: string; Name?: string; EOSL?: boolean } };
   Results?: TrivyResult[] | null;

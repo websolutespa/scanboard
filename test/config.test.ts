@@ -56,12 +56,14 @@ describe('scanboard.json', () => {
     });
     expect(c.dataDir).toBe('.data');
     expect(c.checks).toEqual(['audit', 'codeql']);
-    expect(c.image).toEqual({
-      name: 'web:local',
-      context: 'apps/web',
-      dockerfile: 'apps/web/Dockerfile',
-      buildArgs: ['--secret', 'id=npm_token,env=NPM_TOKEN'],
-    });
+    expect(c.image).toEqual([
+      {
+        name: 'web:local',
+        context: 'apps/web',
+        dockerfile: 'apps/web/Dockerfile',
+        buildArgs: ['--secret', 'id=npm_token,env=NPM_TOKEN'],
+      },
+    ]);
     expect(c.areas).toEqual({ app: ['src/'], scripts: DEFAULTS.areas.scripts, tests: ['spec/'] });
     expect(c.gitleaks.allowlists).toHaveLength(1);
     expect(c.semgrep.configs).toEqual(['p/javascript']);
@@ -90,6 +92,28 @@ describe('scanboard.json', () => {
     expect(() => parseConfig({ sonarqube: [] })).toThrow(/^scanboard\.json: "sonarqube" must be an object$/);
     for (const exclusions of ['x/**', [''], ['  '], [1]])
       expect(() => parseConfig({ sonarqube: { exclusions } })).toThrow(/"sonarqube\.exclusions" must be a list of globs/);
+  });
+
+  it('image: one (an object, its name optional) or several (a list, each named once)', () => {
+    expect(parseConfig({ image: { context: 'web' } }).image).toEqual([{ context: 'web', buildArgs: [] }]);
+    expect(
+      parseConfig({
+        image: [
+          { name: 'web:1', dockerfile: 'web/Dockerfile' },
+          { name: 'worker:1', context: 'worker' },
+        ],
+      }).image,
+    ).toEqual([
+      { name: 'web:1', context: '.', dockerfile: 'web/Dockerfile', buildArgs: [] },
+      { name: 'worker:1', context: 'worker', buildArgs: [] },
+    ]);
+    expect(() =>
+      parseConfig({ image: [{ name: 'web:1' }, { context: 'worker', tag: 'x' }, 'api', { name: 'web:1', buildArgs: 'x' }] }),
+    ).toThrow(
+      /unknown setting "image\[1\]\.tag".*"image\[1\]\.name" is needed: in a list, each image has its own name.*"image\[2\]" must be an object.*"image\[3\]\.buildArgs" must be a list of strings.*"image" names web:1 twice/,
+    );
+    expect(() => parseConfig({ image: [] })).toThrow(/"image" must be an image, or a list of images/);
+    expect(() => parseConfig({ image: 'web:1' })).toThrow(/"image" must be an object, or a list of them/);
   });
 
   it('suppressions: kept as written, an entry checked only by the report; not a list of entries, refused', () => {

@@ -59,18 +59,25 @@ if (typeof data === 'string') {
   process.exit(2);
 }
 
-// the image the image checks read, as their target names it: image `shop:latest` (no docker needed)
-const image = data.checks
+// the images the image checks read, as their target names them: image `shop:latest` built …; image `worker:1` built …
+// (no docker needed); not the ones it says weren't built
+const images = data.checks
   .filter((c) => (c.check === 'scout' || c.check === 'trivy') && (c.status === 'clean' || c.status === 'findings'))
-  .map((c) => /`([^`]+)`/.exec(c.target ?? '')?.[1])
-  .find(Boolean);
+  .map((c) =>
+    (c.target ?? '')
+      .split('; ')
+      .filter((part) => !/ not built /.test(part))
+      .map((part) => /`([^`]+)`/.exec(part)?.[1])
+      .filter((n): n is string => !!n),
+  )
+  .find((names) => names.length);
 const generatedAt = Date.now();
 const assessment = buildAssessment(data, {
   project: basename(root),
   version: SCANBOARD_VERSION,
   generatedAt,
   projects: project.projects,
-  image,
+  images,
   outDir: relative(root, out).replace(/\\/g, '/') || '.',
 });
 

@@ -398,9 +398,10 @@ export function fromSonarqube(r: SonarqubeResults, areas?: Areas): SecurityFindi
 
 export interface GitleaksResults {
   gitleaks: string;
-  image: string;
   scans: {
     scan: 'history' | 'tree' | 'image';
+    /** the image an image scan read (one scan per image) */
+    image?: string;
     target: string;
     skipped?: string;
     ms: number;
@@ -421,7 +422,7 @@ export function fromGitleaks(r: GitleaksResults, areas?: Areas): SecurityFinding
         area: s.scan === 'history' ? 'git-history' : s.scan === 'image' ? 'image' : areaOfFile(l.file, areas),
         rule: l.rule,
         title: l.own ? `Own secret outside its env file: ${l.description}` : `Possible secret: ${l.description}`,
-        location: s.scan === 'image' ? `${r.image}:${where}` : where,
+        location: s.scan === 'image' ? `${s.image}:${where}` : where,
         file: s.scan === 'tree' ? l.file : undefined,
         line: s.scan === 'tree' ? l.line : undefined,
         rotate: l.own && exposed,
@@ -1134,6 +1135,8 @@ export interface ScoutSarif {
       message?: { text?: string };
       locations?: { physicalLocation?: { artifactLocation?: { uri?: string } } }[];
     }[];
+    /** SARIF's property bag: scanboard's scout.sarif of several images names each run's (`image`) */
+    properties?: Record<string, unknown>;
   }[];
 }
 
@@ -1167,6 +1170,23 @@ function scoutMessage(text: string | undefined): Record<string, string> {
  * qualifiers), whatever the number of places it was found: Scout reports each copy (npm's own glob and pnpm's, in an
  * image with both), and the copies' paths are merged into one finding.
  */
+/**
+ * Scout's or Trivy's findings of several images as one list: the same CVE in the same package (one ID) is one finding,
+ * its location naming every image that ships it (`web:1, worker:1: npm/x@1.0.0`), as an advisory in two projects is.
+ */
+export function mergeImageFindings(perImage: { image: string; findings: SecurityFinding[] }[]): SecurityFinding[] {
+  const byId = new Map<string, { f: SecurityFinding; images: string[]; rest: string }>();
+  for (const { image, findings } of perImage)
+    for (const f of findings) {
+      const rest = f.location.startsWith(`${image}: `) ? f.location.slice(image.length + 2) : f.location;
+      const seen = byId.get(f.id);
+      if (seen) {
+        if (!seen.images.includes(image)) seen.images.push(image);
+      } else byId.set(f.id, { f, images: [image], rest });
+    }
+  return [...byId.values()].map(({ f, images, rest }) => (images.length > 1 ? { ...f, location: `${images.join(', ')}: ${rest}` } : f));
+}
+
 export function fromScout(sarif: ScoutSarif, image: string): SecurityFinding[] {
   const byId = new Map<string, { f: SecurityFinding; affected?: string; paths: Set<string> }>();
   for (const run of sarif.runs) {

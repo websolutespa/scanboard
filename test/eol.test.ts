@@ -14,6 +14,7 @@ import {
   evaluatePins,
   frameworkRuntime,
   loadCatalogue,
+  nodeWorkspaces,
   packageProducts,
   parseRange,
   pnpmDirectVersions,
@@ -419,5 +420,91 @@ describe('a repository checked', () => {
       ['eol/php', 'low', 'PHP 8.2 reaches its end of life on 2026-12-31'],
       ['eol/drupal', 'note', 'Drupal 11.3 reaches its end of life on 2026-12-09'],
     ]);
+  });
+});
+
+describe('workspace packages', () => {
+  const json = (v: unknown) => JSON.stringify(v, null, 2);
+  const read = (files: Record<string, string>) => (f: string) => files[f];
+  const frameworks = (pins: Pin[]) =>
+    pins.filter((p) => p.kind === 'framework').map((p) => `${p.product} ${p.version} ${p.file}:${p.line}`);
+
+  it("which folders: the patterns of package.json's workspaces or pnpm-workspace.yaml, less the ! ones", () => {
+    const files = [
+      'package.json',
+      'apps/web/package.json',
+      'apps/docs/package.json',
+      'packages/ui/package.json',
+      'packages/legacy/package.json',
+      'tools/deep/cli/package.json',
+      'examples/demo/package.json',
+    ];
+    const npm = { 'package.json': json({ workspaces: ['apps/*', './packages/*', 'tools/**', '!packages/legacy'] }) };
+    expect(nodeWorkspaces('.', files, read(npm))).toEqual(['apps/docs', 'apps/web', 'packages/ui', 'tools/deep/cli']);
+    // yarn's object form
+    const yarn = { 'package.json': json({ workspaces: { packages: ['apps/web'] } }) };
+    expect(nodeWorkspaces('.', files, read(yarn))).toEqual(['apps/web']);
+    const pnpm = {
+      'package.json': json({ name: 'root' }),
+      'pnpm-workspace.yaml': 'packages:\n  - \'apps/*\'   # the apps\n  - "!apps/docs"\ncatalog:\n  next: ^16.0.0\n',
+    };
+    expect(nodeWorkspaces('.', files, read(pnpm))).toEqual(['apps/web']);
+    // a project in a folder: patterns relative to it, folders repository-relative
+    const nested = { 'site/package.json': json({ workspaces: ['apps/*'] }) };
+    expect(nodeWorkspaces('site', ['site/package.json', 'site/apps/web/package.json', 'apps/web/package.json'], read(nested))).toEqual([
+      'site/apps/web',
+    ]);
+    expect(nodeWorkspaces('.', files, read({ 'package.json': json({ name: 'single' }) }))).toEqual([]);
+  });
+
+  it('npm: each package.json read, at the version installed under its folder, else the hoisted one', () => {
+    const repo = {
+      'package.json': json({ workspaces: ['src/web', 'src/packages/*'], devDependencies: { typescript: '5.9.0' } }),
+      'package-lock.json': json({
+        packages: {
+          '': {},
+          'node_modules/next': { version: '13.5.6' },
+          'src/packages/ui/node_modules/next': { version: '12.3.4' },
+        },
+      }),
+      'src/web/package.json': json({ name: 'web', engines: { node: '16.x' }, dependencies: { next: '^13.5.0' } }),
+      'src/packages/ui/package.json': json({ name: 'ui', devDependencies: { next: '^12.3.0' } }),
+    };
+    const pins = collectPins([{ type: 'node', path: '.' }], Object.keys(repo), read(repo), catalogue);
+    expect(frameworks(pins)).toEqual(['nextjs 12.3.4 src/packages/ui/package.json:4', 'nextjs 13.5.6 src/web/package.json:7']);
+    expect(pins.find((p) => p.what === 'engines.node')?.file).toBe('src/web/package.json');
+    const found = fromEol(evaluatePins(pins, catalogue, TODAY));
+    expect(found.map((f) => [f.rule, f.location, f.area])).toEqual([
+      ['eol/nextjs', 'src/packages/ui/package.json:4', 'dev-dependency'],
+      ['eol/nodejs', 'src/web/package.json:4', 'prod-dependency'],
+      ['eol/nextjs', 'src/web/package.json:7', 'prod-dependency'],
+    ]);
+  });
+
+  it("pnpm: each workspace package's importer", () => {
+    const repo = {
+      'package.json': json({ name: 'root' }),
+      'pnpm-workspace.yaml': 'packages:\n  - apps/*\n',
+      'pnpm-lock.yaml': [
+        "lockfileVersion: '9.0'",
+        'importers:',
+        '  .:',
+        '    devDependencies:',
+        '      turbo:',
+        '        specifier: ^2.0.0',
+        '        version: 2.5.0',
+        '  apps/web:',
+        '    dependencies:',
+        '      next:',
+        '        specifier: ^13.5.0',
+        '        version: 13.5.6(react@18.2.0)',
+        'packages:',
+      ].join('\n'),
+      'apps/web/package.json': json({ name: 'web', dependencies: { next: '^13.5.0' } }),
+    };
+    expect([...pnpmDirectVersions(repo['pnpm-lock.yaml'], 'apps/web')]).toEqual([['next', '13.5.6']]);
+    expect([...pnpmDirectVersions(repo['pnpm-lock.yaml'], 'apps/none')]).toEqual([]);
+    const pins = collectPins([{ type: 'node', path: '.' }], Object.keys(repo), read(repo), catalogue);
+    expect(frameworks(pins)).toEqual(['nextjs 13.5.6 apps/web/package.json:4']);
   });
 });

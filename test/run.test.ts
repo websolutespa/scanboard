@@ -50,7 +50,6 @@ const scoutSarif: ScoutSarif = {
 
 const gitleaksResults = (image: string): GitleaksResults => ({
   gitleaks: '8.30.1',
-  image,
   scans: [
     {
       scan: 'history',
@@ -83,7 +82,7 @@ const gitleaksResults = (image: string): GitleaksResults => ({
         },
       ],
     },
-    { scan: 'image', target: 'image', ms: 0, skipped: 'no local image' },
+    { scan: 'image', image: image, target: 'image', ms: 0, skipped: 'no local image' },
   ],
 });
 
@@ -1090,5 +1089,121 @@ describe('a check running in another process', () => {
     } finally {
       exit.mockRestore();
     }
+  });
+});
+
+describe('several images', () => {
+  const images = [
+    { name: 'web:1', context: '.', dockerfile: 'src/web/Dockerfile' },
+    { name: 'worker:1', context: 'src/worker' },
+  ];
+  /** `worker:1` not there: its inspect fails, the others answer */
+  const workerMissing = tool('docker', { status: 1 }, (a) => a[0] === 'image' && a[2] === 'worker:1');
+
+  it('scout reads each: one finding per CVE and package, naming every image; scout.sarif a run per image', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['scout'], image: images }) });
+    fakeTools(...docker());
+    const r = await scan(repo, []);
+    expect(r.code).toBe(1);
+    expect(ran(/^docker scout cves/).map((c) => c.args[2])).toEqual(['web:1', 'worker:1']);
+    const result = json(security(repo, 'checks', 'scout.json'));
+    expect(result.target).toMatch(/^image `web:1` built [^;]+; image `worker:1` built [^;]+$/);
+    expect(result.report).toBe('.scanboard/security/scout.sarif');
+    const open = json(security(repo, 'findings.json')).open as { rule: string; location: string }[];
+    expect(open.map((f) => f.rule)).toEqual(['CVE-2026-107891', 'CVE-2026-2']);
+    expect(open.every((f) => f.location.startsWith('web:1, worker:1: '))).toBe(true);
+    const sarif = json(security(repo, 'scout.sarif')) as ScoutSarif;
+    expect(sarif.runs.map((x) => x.properties?.image)).toEqual(['web:1', 'worker:1']);
+  });
+
+  it('an image not built: the others scanned, the target says which; none built: skipped', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['scout'], image: images }) });
+    fakeTools(workerMissing, ...docker());
+    expect((await scan(repo, [])).code).toBe(1);
+    expect(ran(/^docker scout cves/).map((c) => c.args[2])).toEqual(['web:1']);
+    const result = json(security(repo, 'checks', 'scout.json'));
+    expect(result.target).toMatch(/^image `web:1` built [^;]+; image `worker:1` not built \(scanboard --build builds it\): not scanned$/);
+    expect(json(security(repo, 'findings.json')).open[0].location).toMatch(/^web:1: /);
+
+    fakeTools(
+      tool('docker', { status: 1 }, (a) => a[0] === 'image'),
+      ...docker(),
+    );
+    expect((await scan(repo, [])).code).toBe(0);
+    expect(json(security(repo, 'checks', 'scout.json'))).toMatchObject({
+      status: 'skipped',
+      reason: 'no local images "web:1", "worker:1": build them first (scanboard --build)',
+      target: 'image `web:1`; image `worker:1`',
+    });
+  });
+
+  it("trivy reads each: trivy.json the list of Trivy's reports", async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['trivy'], image: images }) });
+    fakeTools(
+      ...docker().slice(0, 2),
+      tool(
+        'docker',
+        (c) => ({ effect: () => writeFileSync(argAfter(c, '-o'), 'tar') }),
+        (a) => a[0] === 'save',
+      ),
+      tool(
+        'docker',
+        { effect: () => writeFileSync(data(repo, 'trivy', 'results.json'), sample('trivy-image.json')) },
+        (a) => a[0] === 'run',
+      ),
+    );
+    expect((await scan(repo, [])).code).toBe(1);
+    expect(ran(/^docker save/).map((c) => c.args.at(-1))).toEqual(['web:1', 'worker:1']);
+    const reports = json(security(repo, 'trivy.json'));
+    expect(Array.isArray(reports) && reports.map((x: { SchemaVersion: number }) => x.SchemaVersion)).toEqual([2, 2]);
+    expect(reports.map((x: { ArtifactName: string }) => x.ArtifactName)).toEqual(['web:1', 'worker:1']); // not the archive's path
+    const result = json(security(repo, 'checks', 'trivy.json'));
+    expect(result.target).toMatch(/^image `web:1` built .* \(alpine [^)]+\); image `worker:1` built .* \(alpine [^)]+\)$/);
+    const open = json(security(repo, 'findings.json')).open as { location: string }[];
+    expect(open.length).toBeGreaterThan(0);
+    expect(open.every((f) => f.location.startsWith('web:1, worker:1: '))).toBe(true);
+  });
+
+  it('the secret scan is given each image; its target names them', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['secrets'], image: images }) });
+    fakeTools(
+      scanner('gitleaks', {
+        status: 0,
+        effect: () => {
+          const r = gitleaksResults('web:1');
+          r.scans.push({ scan: 'image', image: 'worker:1', target: 'image', ms: 0, leaks: [] });
+          write(data(repo, 'gitleaks', 'results.json'), JSON.stringify(r));
+        },
+      }),
+    );
+    await scan(repo, []);
+    expect(ran(/gitleaks\.m[jt]s/)[0].args.slice(-4)).toEqual(['--image', 'web:1', '--image', 'worker:1']);
+    expect(json(security(repo, 'checks', 'secrets.json')).target).toBe(
+      'git history, tree, image `web:1` (skipped: no local image), image `worker:1`',
+    );
+  });
+
+  it('--build builds each, one log apiece; --image with --build needs a single image', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['scout'], image: images }) });
+    fakeTools(
+      tool('docker', { stdout: 'built\n' }, (a) => a[0] === 'build'),
+      ...docker(),
+    );
+    expect((await scan(repo, ['--build'])).code).toBe(1);
+    expect(ran(/^docker build/).map((c) => c.args)).toEqual([
+      ['build', '--pull', '-t', 'web:1', '-f', 'src/web/Dockerfile', '.'],
+      ['build', '--pull', '-t', 'worker:1', 'src/worker'],
+    ]);
+    expect(existsSync(security(repo, 'logs', 'build.log'))).toBe(true);
+    expect(existsSync(security(repo, 'logs', 'build-worker-1.log'))).toBe(true);
+
+    fakeTools(
+      tool('docker', {}, (a) => a[0] === 'build'),
+      ...docker(),
+    );
+    const r = await scan(repo, ['--build', '--image', 'x:1']);
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/--build with --image tags the one image/);
+    expect(ran(/^docker build/)).toEqual([]);
   });
 });

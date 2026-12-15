@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.9.4
+
+### Added
+
+- **Several images.** `image` takes a list, each image with its own `name` and, as for one, its `context`,
+  `dockerfile` and `buildArgs`: a repository with an image per app (a Next.js front end and a .NET API, each with its
+  Dockerfile) has them all scanned. Nothing finds them: scanboard reads the images listed. `--build` builds them one
+  after the other (`logs/build.log`, then `build-<name>.log`); Scout or Trivy and the image secret scan read each.
+  The same CVE in the same package of two images is one finding whose location names both, with the ID it had, as an
+  advisory in two projects is. An image not built is left out, which the check's target says; none built, the check
+  is skipped as before. `scout.sarif` holds a run per image (`properties.image`), and `trivy.json` the list of
+  Trivy's reports when there are several. `--image` can be repeated, for `scanboard` and `scanboard tool gitleaks`;
+  with `--build` it still takes one, for a config with one image. `doctor` has a line per image. The assessment's
+  scope lists every image scanned.
+- **The image secret scan, per image.** The first image is exported to `image.tar` as before, so its findings keep
+  their IDs, the others to `image-<name>.tar`; gitleaks' raw reports are `image.json` and `image-<name>.json`.
+  `scanboard tool gitleaks image` checks that every image is there before scanning anything (exit 2 otherwise).
+
+### Fixed
+
+- **eol reads a node project's workspace packages.** Frameworks were read from the root `package.json` only, which
+  in a monorepo holds the tooling: Next.js in `apps/web/package.json` was never checked. Now each workspace package
+  (`workspaces` in package.json, `packages` in pnpm-workspace.yaml, `!` patterns left out) is read like the root, at
+  the version the lockfile has for it: npm's copy under the package's folder, else the hoisted one; pnpm's importer.
+  A package past its end of life is a finding at its line in that package.json.
+
+### Changed
+
+- `gitleaks/results.json` names the image on each image scan (`scans[].image`), no longer at the top.
+
 ## 0.9.3
 
 ### Added
