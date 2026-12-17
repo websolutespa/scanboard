@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding as CodeqlFinding } from '../src/codeql-report.mjs';
 import {
+  applyEscalations,
   applySuppressions,
   areaOfFile,
   byPriority,
@@ -908,6 +909,81 @@ describe('suppressions', () => {
     const gone = { id: 'audit-0000beef', reason };
     expect(applySuppressions(findings, [gone], '2026-11-28', all).unused).toEqual([]);
     expect(applySuppressions(findings, [gone], '2026-11-28', new Set(['audit'] as const)).unused).toEqual([gone]);
+  });
+});
+
+describe('escalations', () => {
+  const findings = [...fromCodeql([codeqlFinding()]), ...fromGitleaks(gitleaks)];
+  const [codeqlId, rotateId] = [findings[0].id, findings[1].id];
+  const all = new Set(['codeql', 'secrets'] as const);
+  const rotate = { id: rotateId, action: 'rotate the API key: it was committed in abc1234', owner: 'platform team', since: '2026-12-17' };
+
+  it('an entry for a current finding applies, whether the finding is open or suppressed; the finding stays where it was', () => {
+    const e = applyEscalations(findings, [rotate, { id: codeqlId, action: 'decide on the upgrade', since: '2026-12-01' }], all);
+    expect([...e.byId.keys()]).toEqual([rotateId, codeqlId]);
+    expect(e.unused).toEqual([]);
+    expect(e.invalid).toEqual([]);
+    // escalating changes neither list: the rotate finding stays open, the suppressed one suppressed
+    const s = applySuppressions(
+      findings,
+      [{ id: codeqlId, reason: 'no fixed version yet: accepted until the release' }],
+      '2026-12-17',
+      all,
+    );
+    expect(s.open.map((f) => f.id)).toContain(rotateId);
+    expect(s.suppressed.map((x) => x.finding.id)).toEqual([codeqlId]);
+  });
+
+  it('a bad ID, no action, a bad date or an empty owner: ignored and reported', () => {
+    const e = applyEscalations(
+      findings,
+      [
+        { id: 'whatever', action: 'rotate the key now', since: '2026-12-17' },
+        { id: rotateId, action: 'rotate', since: '2026-12-17' },
+        { id: rotateId, action: 'rotate the key now', since: 'today' },
+        { id: rotateId, action: 'rotate the key now', owner: ' ', since: '2026-12-17' },
+      ],
+      all,
+    );
+    expect(e.byId.size).toBe(0);
+    expect(e.invalid.map((x) => x.problem)).toEqual([
+      'not a finding ID',
+      expect.stringMatching(/action must say what a person has to do/),
+      'since must be YYYY-MM-DD',
+      expect.stringMatching(/owner/),
+    ]);
+  });
+
+  it('an entry matching nothing is unused, unless its check has not run', () => {
+    const gone = { id: 'audit-0000beef', action: 'accept the risk or replace the package', since: '2026-12-17' };
+    expect(applyEscalations(findings, [gone], all).unused).toEqual([]);
+    expect(applyEscalations(findings, [gone], new Set(['audit'] as const)).unused).toEqual([gone]);
+  });
+
+  it('the report: a mark on the finding, its line in the details, the Escalated section, and the problems', () => {
+    const s = applySuppressions(findings, [], '2026-12-17', all);
+    s.escalations = applyEscalations(
+      findings,
+      [rotate, { id: 'secrets-0000beef', action: 'rotate the old key', since: '2026-12-01' }, { id: 'x', action: 'y', since: 'z' }],
+      all,
+    );
+    const md = renderReport({}, s, { generatedAt: 0, rootFromReport: '../..', checks: ['codeql', 'secrets'] });
+    expect(md).toContain(`| [${rotateId}](#${rotateId}) 👤 |`);
+    expect(md).toContain('**👤 1 escalated**, waiting for a person');
+    expect(md).toContain('- **Escalated:** on 2026-12-17, waiting for platform team: rotate the API key: it was committed in abc1234');
+    expect(md).toContain('## Escalated (1)');
+    expect(md).toMatch(
+      new RegExp(
+        `\\| ${rotateId} \\| .* \\| platform team \\| 2026-12-17 \\| rotate the API key: it was committed in abc1234 \\| open \\|`,
+      ),
+    );
+    expect(md).toContain('## Problems in scanboard.json');
+    expect(md).toContain('- `secrets-0000beef` (escalation): matches no current finding (fixed, or the code changed): remove it');
+    expect(md).toContain('- `x` (escalation): ignored, not a finding ID');
+    // none: no section, no mark
+    const plain = renderReport({}, applySuppressions(findings, [], '2026-12-17', all), { generatedAt: 0, rootFromReport: '../..' });
+    expect(plain).not.toContain('Escalated');
+    expect(plain).not.toContain('👤');
   });
 });
 

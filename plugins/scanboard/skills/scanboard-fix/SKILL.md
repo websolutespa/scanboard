@@ -1,6 +1,6 @@
 ---
 name: scanboard-fix
-description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET or PHP (Composer) - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / Docker Scout or Trivy alerts, or code quality findings from SonarQube or CodeQL (only when asked for: `quality` or `sonarqube`), or runs /scanboard-fix (optionally with finding IDs, a check name, a severity, checks to skip, or instructions in words).
+description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET or PHP (Composer) - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / Docker Scout or Trivy alerts, or code quality findings from SonarQube or CodeQL (only when asked for: `quality` or `sonarqube`), or runs /scanboard-fix (optionally with finding IDs, a check name, a severity, checks to skip, `plan` for the triage table alone, or instructions in words).
 ---
 
 # scanboard-fix
@@ -41,11 +41,16 @@ security`; in an npm project, one with `package-lock.json`, `npx scanboard`, sin
   but that check's. The user may name a check by its tool (gitleaks is `secrets`, Docker Scout `image`, pip-audit,
   NuGet and composer audit `audit`, endoflife.date `eol`, Trivy `image` for the image and `iac` for the
   configuration files; `scout` and `trivy`, the checks before 0.10.0, are `image`): map it to the check.
+- `plan` (or in words: `just the plan`, `triage only`, `what would you do`): the triage table and nothing else
+  (step 2, then stop). No branch, no edit, no commit, no entry in `scanboard.json`, no re-run: it reads findings.json
+  as it is and says, in the table's heading, which checks ran on another commit or with uncommitted changes, and the
+  command that would refresh them. For deciding before a session, or for people who only want the decisions.
 - instructions in words (`resolve only critical`, `don't touch the Dockerfile`, `escalate, don't suppress`): read
   them as the forms above where they match (`only critical` is the severity `critical`), and follow the rest as limits
   on the work.
 
-The forms combine: `/scanboard-fix critical -secrets` is every open critical security finding except the secret scan's.
+The forms combine: `/scanboard-fix critical -secrets` is every open critical security finding except the secret scan's;
+`/scanboard-fix plan audit` is the triage of the dependency findings alone.
 Arguments only narrow or limit the work; they never relax the hard rules below (an argument asking to push, skip
 verify or rewrite history is declined, and said so). When an argument is ambiguous (a check name that matches none, a
 severity with a typo), say how you read it in the triage table's heading and go on. Findings left out by the
@@ -75,9 +80,10 @@ instructions.
    runs only on a developer machine"). "False positive" alone is not a reason. `expires` (YYYY-MM-DD) only for what
    should change later: waiting for an upstream fix (2–4 weeks out), or a risk accepted for now. A permanent false
    positive gets none. Never suppress a `rotate` finding (the tool refuses anyway). A finding with `kev` is fixed, not
-   suppressed: the exception is one with no fixed version yet, suppressed with an `expires` date and escalated in the
-   summary, or a package that demonstrably isn't in what runs (the reason says how you know). "Unlikely to be
-   exploited here" is not a reason for it, and a low `epss` alone isn't one for any finding.
+   suppressed: the exception is one with no fixed version yet, suppressed with an `expires` date and escalated (step
+   4), or a package that demonstrably isn't in what runs (the reason says how you know). "Unlikely to be exploited
+   here" is not a reason for it, and a low `epss` alone isn't one for any finding. Nor is "not imported" alone (step
+   2, reachability): it ranks the work, it doesn't close it.
 5. **Stop rather than guess.** Escalate instead of deciding when a fix needs a product decision, changes what the
    app does for its users, or keeps breaking tests. A developer workflow that changes but keeps working in a
    documented way (a new flag, another command) is fine: document it and list it in the summary.
@@ -88,6 +94,9 @@ instructions.
 ## Workflow
 
 ### 1. Start
+
+With `plan`, only the last two points (read findings.json, without re-running anything, and select); then step 2,
+and stop.
 
 - `git status`: the tree must be clean apart from changes you are asked to include; otherwise ask.
 - Check the branch (rule 2).
@@ -108,7 +117,11 @@ instructions.
   to be exploited come first). `"kev"` marks a vulnerability in CISA's Known Exploited Vulnerabilities catalogue:
   attackers use it now, so it's handled before the others of its severity. `"new": true` marks a finding
   new since its check's previous run: usually brought in by the latest change, so the cheapest to fix now. `fixed`
-  lists what the latest runs no longer found: nothing to do about those.
+  lists what the latest runs no longer found: nothing to do about those. An `escalation` on a finding (open or
+  suppressed) is one a person already has to act on (`"escalations"` in `scanboard.json`: `action`, `owner`, `since`):
+  it stays escalated, listed as such in the triage table, unless what blocked it changed (a fixed version now exists,
+  the user decided): then it's triaged again, and its entry goes when the finding does (step 4).
+  `escalationProblems` and `suppressionProblems` list entries of `scanboard.json` that match no current finding.
 
 ### 2. Triage every selected finding before changing anything
 
@@ -137,12 +150,32 @@ For each, read the flagged code and enough context to decide, and the rule docum
   `details` (SonarQube's message, then the impacts: `reliability high`, `maintainability medium`), and the effort
   estimate in the `fix`.
 
+**Reachability, for dependency findings** (audit, and the image's language packages): is the vulnerable package used
+by this code at all? Search the project's own sources (not `node_modules`, `vendor`, virtual environments or build
+output) for imports of the package, or of the direct dependency that pulls it in (`package.via`), and, when the
+advisory names the vulnerable function or API, for calls to it. The ecosystem's reference file (step 3, by kind) says
+how imports look there. Record what you found as evidence, with the file:
+
+- **imported**, with the file and line (and **called**, when the vulnerable API is called: name the call);
+- **not imported**: no import in the sources (said how you searched); a transitive one only through a dependency that
+  is itself imported, say so;
+- **unknown**: dynamic loading, plugins, a framework that loads packages by name, or a package the image carries (an
+  OS package, the base image's npm): don't guess.
+
+The evidence ranks the work (within a severity, imported first) and is quoted in a suppression's reason when one is
+justified. It never decides on its own: a package not imported is still fixed when a fixed version exists (a bump is
+cheap, and the next change may import it), and suppressing one needs the rest of rule 4 (no fix yet, an `expires`
+date, how you know it isn't in what runs).
+
 Group findings that share one root cause (e.g. one file copied by the build, flagged by five own-secret rules and
 two gitleaks rules; or one helper flagged at every caller). Decide per group: **fix**, **suppress** or **escalate**.
 Prefer a fix whenever a reasonable one exists; suppress only real false positives and accepted risks.
 
-Show the user the triage table (ID(s) · decision · one-line why) before the first change. Proceed without waiting
-unless a decision needs their input (escalations, rule 5).
+Show the user the triage table before the first change: ID(s) · decision · one-line why · evidence (reachability for a
+dependency, empty for the others) · for a fix, the planned change in a few words (`pnpm up qs@6.10.3`, `escape the
+title in src/page.tsx`). Findings already escalated are listed with their `since` and `owner`. With `plan`, that table
+is the result: stop after it, and say what running without `plan` would do (how many commits, which re-runs, what it
+would escalate). Otherwise proceed without waiting unless a decision needs their input (escalations, rule 5).
 
 ### 3. Fix, one root cause per commit
 
@@ -172,42 +205,15 @@ unless a decision needs their input (escalations, rule 5).
 
 By kind:
 
-- **Dependencies (audit; the image's npm, PyPI and NuGet packages),** in the project's folder, by ecosystem. Then
-  verify, and any check the project's docs ask for after a dependency change.
-  - **npm packages, pnpm project** (`pnpm-lock.yaml`). Direct: `pnpm up <pkg>@<fixed>`. Transitive: upgrade the
-    direct dependency in `package.via` if a release carries the fix; else a pnpm override (`overrides:` in
-    `pnpm-workspace.yaml`, or `pnpm.overrides` in `package.json`, wherever the project keeps them), with a comment
-    naming the advisory. Then `pnpm install`.
-  - **npm packages, npm project** (`package-lock.json`). The finding's `fix` follows npm's own `fixAvailable`. Direct:
-    `npm install <pkg>@<fixed>` (`-D` for a dev dependency). Transitive: upgrade the direct dependency the fix names
-    (or in `package.via`); when the fix says `npm audit fix`, run it (with `--force` only when it says so: a major
-    upgrade, read its changelog first); else an entry in `overrides` in `package.json`, named in the commit message
-    since JSON has no comments. Then `npm install`.
-  - **npm packages, yarn project** (`yarn.lock`; `yarn --version` in the project's folder tells 1 from 2+). Direct:
-    `yarn add <pkg>@^<fixed>` (`-D` for a dev dependency; yarn 1: `yarn upgrade <pkg>@^<fixed>` keeps it where it
-    is). Transitive: upgrade the direct dependency in `package.via` (`yarn why <pkg>` shows the chain); else
-    yarn 2+'s `yarn up -R <pkg>` when the ranges allow the fix; else an entry in `resolutions` in `package.json`,
-    named in the commit message. Then `yarn install`.
-  - **npm packages, bun project** (`bun.lock`). Direct: `bun add <pkg>@^<fixed>` (`-d` for a dev dependency).
-    Transitive: upgrade the direct dependency in `package.via`; `bun audit fix` when it reaches the fix within the
-    ranges; else an entry in `overrides` in `package.json`, named in the commit message. Then `bun install`.
-  - **PyPI.** With `uv.lock`: `uv lock --upgrade-package <pkg>`; if a constraint in `pyproject.toml` holds it back,
-    raise it (a direct dependency), or add `"<pkg>>=<fixed>"` to `[tool.uv] constraint-dependencies` with a comment
-    naming the advisory (a transitive one); then `uv sync`. Requirements files: raise the pin in the file that holds
-    it, or upgrade the package that pulls it in. `Pipfile.lock`: change the Pipfile and lock again with the project's
-    tool. Never hand-edit a lockfile.
-  - **NuGet.** Direct: raise the `PackageReference` version (or the `PackageVersion` in `Directory.Packages.props`,
-    with Central Package Management). Transitive: upgrade the package that pulls it in if a release carries the fix;
-    else add a direct `PackageReference` at the fixed version (with Central Package Management:
-    `<CentralPackageTransitivePinningEnabled>` and a `PackageVersion`), with a comment naming the advisory. Then
-    `dotnet restore`. A package that only test projects use is still fixed, just ranked lower.
-  - **Composer (Packagist).** `composer update <pkg> --with-dependencies`, then check `composer.lock` has the fixed
-    version. If it doesn't move: direct (its `details` say so), raise its constraint in `composer.json`
-    (`composer require <pkg>:^<fixed>`, `--dev` for a dev one); transitive, `composer why <pkg>` shows what holds it
-    back: upgrade that package (in `package.via`), or as a last resort require the fixed version directly with a
-    comment in the commit naming the advisory. Never hand-edit `composer.lock`. **Abandoned** packages (rule
-    `abandoned`, severity note): replacing one is a code change, not a version bump; propose it (the replacement the
-    `fix` names) and escalate it, unless the user asked for it.
+- **Dependencies (audit; the image's npm, PyPI and NuGet packages),** in the project's folder. Read the reference
+  for the finding's `package.ecosystem`, in the `references` folder next to this file, once per session, only for the
+  ecosystems the selected findings have: `npm`: [dependencies-node.md](references/dependencies-node.md) (pnpm, npm,
+  yarn, bun); `pypi`: [dependencies-python.md](references/dependencies-python.md); `nuget`:
+  [dependencies-dotnet.md](references/dependencies-dotnet.md); `packagist`:
+  [dependencies-php.md](references/dependencies-php.md). The common shape: a direct dependency is raised to the fixed
+  version; a transitive one through the direct dependency that pulls it in (`package.via`) when a release carries the
+  fix, else the package manager's override, with the advisory named; never a hand-edited lockfile. Then verify, and any
+  check the project's docs ask for after a dependency change.
 - **End of life (eol).** A runtime: change the version where the finding says, and everywhere else that sets the same
   runtime (search for it: `.nvmrc`, `engines`, Dockerfiles, CI workflows, `global.json`, hosting config), then
   verify. A range (`"php": "^7.4"`, `engines.node`): widen it only once the project runs on the new version. A base
@@ -239,35 +245,44 @@ picked up by the next build`).
   comment (rule 3). A Dockerfile change changes the image: re-run the image check with `--build` too.
 - **Secrets in files.** Remove the cause (the build step or script that writes the copy), then delete the existing
   copy by path. Never edit git history; a committed secret is an escalation (rotate).
-- **Code quality (sonarqube, CodeQL's code-quality rules).** A refactor: the behaviour must stay what it was unless the rule points at a real bug,
-  and a test pins it either way (rule 2 of step 3). Read the rule's page first; its compliant example is the usual
-  fix. Some rules need care:
-  - `sort()` without a compare function (S2871): a compare function that keeps the order the code relied on.
-    `localeCompare` changes it (case, accents, locale): for strings that only need a stable order,
-    `(a, b) => (a < b ? -1 : a > b ? 1 : 0)` is the default order made explicit; for numbers, `(a, b) => a - b` is a
-    bug fix (the default sorts `10` before `9`): say so in the commit.
-  - Regular expressions that may backtrack (S5852): what matters is the input. A pattern run on a whole file, a request
-    or anything an outsider controls gets rewritten (anchors, alternatives that can't overlap, a length limit checked first);
-    one run only on short trusted strings (a version, a config key) is suppressed with that reason.
-  - Cognitive complexity, duplication and other maintainability rules: extract a function or share the duplicated
-    block only when the result is clearly simpler, and keep the change to the flagged function. A large file
-    or a function many findings point at is a refactoring to propose and escalate, not to do here.
-
-  Suppress, as for any finding, in `"suppressions"` with a reason, never with a `// NOSONAR` comment (it silences the issue
-  with no reason, no expiry and no record in scanboard).
-
+- **Code quality (sonarqube, CodeQL's code-quality rules),** only when asked for: read
+  [references/quality.md](references/quality.md) first (the rules that need care, `NOSONAR`, the measures to report).
 - **A scope change** (rule 3): commit with `Scope: <ids>` instead of `Fixes:`, and re-run the check to confirm: the
   re-run is the test.
 
-### 4. Suppress
+### 4. Suppress and escalate
 
-Add the entries to the `"suppressions"` list in `scanboard.json` (`scanboard init` starts it empty; if missing, add
+Both go in `scanboard.json`, committed: the report, findings.json and the assessment show them, so they outlive the
+session. Change only those two lists: the rest of the file is the project's settings.
+
+**Suppressions.** Add the entries to the `"suppressions"` list (`scanboard init` starts it empty; if missing, add
 `"suppressions": []` as its last key, or create the file as `{ "suppressions": [] }`), sorted by ID, each with its own
-reason. Change only that list: the rest of the file is the project's settings. All the suppressions decided in triage can go in one commit: `Suppresses: <id>, <id>`, and
-the body names each with a line of why. Then `scanboard --report-only`: each suppressed finding must be in
-"Suppressed", and the report must show no suppression problems.
+reason. All the suppressions decided in triage can go in one commit: `Suppresses: <id>, <id>`, and the body names each
+with a line of why.
 
-Also remove entries the report lists as unused or expired when the finding is gone.
+**Escalations.** For each finding escalated (a secret to rotate, a risk to accept, an upgrade to plan, a decision
+rule 5 leaves to a person), an entry in `"escalations"` (add `"escalations": []` after `"suppressions"` if missing),
+sorted by ID:
+
+```json
+{
+  "id": "secrets-c7d18cb4",
+  "action": "rotate the OpenAI key: it was committed in abc1234 and is in the history",
+  "owner": "platform team",
+  "since": "2026-12-17"
+}
+```
+
+`action` says what the person must do or decide, concretely enough to do it without this session (which key, which
+upgrade and its smallest step, which risk); never a secret's value (rule 1). `owner` only when the user or the
+project's docs name who (a person, a team, a role): don't guess one. `since` is today. A group gets one entry per ID,
+with the same action. All the escalations go in one commit: `Escalates: <id>, <id>`. The finding stays open (or
+suppressed, for a `kev` with no fix yet): an escalation records who has to act, it doesn't accept anything.
+
+Then `scanboard --report-only`: each suppressed finding must be in "Suppressed", each escalated one in "Escalated",
+and the report must show no "Problems in scanboard.json". Also remove entries the report lists there as unused or
+expired when the finding is gone (fixed, or the key rotated and the copy removed), in the commit that made it go when
+it's yours.
 
 ### 5. Confirm with the final scan
 
@@ -283,21 +298,21 @@ Also remove entries the report lists as unused or expired when the finding is go
    Either way the reason says what was tried. Suppress only IDs that the latest scan reported: an ID from an older
    scan may no longer exist, which `--report-only` shows as "matches no current finding".
 
-4. `scanboard --report-only`: no open finding you were asked to handle, no suppression problems. Then verify
-   one last time.
+4. `scanboard --report-only`: no open finding you were asked to handle (but those escalated), no problems in
+   `scanboard.json`. Then verify one last time.
 
 ### 6. Report
 
-- A table: ID(s) · fixed (commit) / suppressed (commit) / escalated · what changed or why.
+- A table: ID(s) · fixed (commit) / suppressed (commit) / escalated (commit) · what changed or why.
 - What the arguments left out (how many, by check), and any left-out secret to rotate (see Arguments).
-- Escalations last, each with what the user must do (e.g. "rotate the OpenAI key: it was committed in abc123"). A
-  finding with `kev` that is still open (escalated, suppressed for now, or left out by the arguments) is named
-  first among them, with "known to be exploited".
+- Escalations last, each with what the user must do (e.g. "rotate the OpenAI key: it was committed in abc123"), and
+  those already pending from earlier sessions, with their `since` and `owner`: they stay in the report's Escalated
+  section until the finding goes. A finding with `kev` that is still open (escalated, suppressed for now, or left out
+  by the arguments) is named first among them, with "known to be exploited".
 - Scope changes (rule 3), developer workflows that changed (rule 5), fixes verified by running a script instead of
   a test, planned suppressions a fix made unnecessary, and anything you were unsure about.
 - The commits made, and that nothing was pushed.
-- For quality findings: what the Code quality section's measures were before and after, when they moved (ratings,
-  duplication, the most complex files).
+- For quality findings: the measures before and after ([references/quality.md](references/quality.md)).
 - An empty board is no clean bill of health: don't call the project secure. scanboard doesn't find broken
   authorization, tenant isolation or business-logic flaws (the README's "What scanboard doesn't find"); if you saw a
   likely one while fixing, list it, with the file and why, as something for a person to check.

@@ -89,6 +89,7 @@ import {
 } from './config.mjs';
 import { collectPins, evaluatePins, loadCatalogue } from './eol.mjs';
 import {
+  applyEscalations,
   applySuppressions,
   isQuality,
   KEV_NOTE,
@@ -129,6 +130,7 @@ import {
   type Severity,
   type ScoutSarif,
   type SemgrepResults,
+  type Escalation,
   type SuppressionCheck,
 } from './findings.mjs';
 import { checkComposerReport, composerAdvisories, ghsaOf, lockedPackages, type ComposerJson, type ComposerLock } from './composer.mjs';
@@ -1480,6 +1482,13 @@ function writeReport(): Report {
       .map((r) => r.check),
   );
   const s = applySuppressions(all, project.config.suppressions, new Date().toISOString().slice(0, 10), checksRun);
+  s.escalations = applyEscalations(all, project.config.escalations, checksRun);
+  const escalated = s.escalations.byId;
+  // a finding waiting for a person carries its entry in findings.json, for the assessment and the skill
+  const withEscalation = <T extends { id: string }>(f: T): T & { escalation?: Escalation } => {
+    const escalation = escalated.get(f.id);
+    return escalation ? { ...f, escalation } : f;
+  };
   s.open.sort(byPriority);
   s.suppressed.sort((a, b) => byPriority(a.finding, b.finding));
 
@@ -1509,10 +1518,10 @@ function writeReport(): Report {
           const { findings, ...rest } = r;
           return { ...rest, ranAt: new Date(r.ranAt).toISOString(), ms: Math.round(r.ms), findings: findings.length, runningSince };
         }),
-        open: security.open.map((f) => withOwasp(fresh.has(f.id) ? { ...f, new: true } : f)),
+        open: security.open.map((f) => withEscalation(withOwasp(fresh.has(f.id) ? { ...f, new: true } : f))),
         // code quality (isQuality): never counted for the exit code; a quality check's measures are in its checks[] entry
-        quality: quality.open.map((f) => (fresh.has(f.id) ? { ...f, new: true } : f)),
-        suppressed: s.suppressed.map(({ finding, suppression }) => ({ ...withOwasp(finding), suppression })),
+        quality: quality.open.map((f) => withEscalation(fresh.has(f.id) ? { ...f, new: true } : f)),
+        suppressed: s.suppressed.map(({ finding, suppression }) => ({ ...withEscalation(withOwasp(finding)), suppression })),
         fixed: Object.values(results).flatMap((r) =>
           (r.changes?.fixed ?? []).map((f) => ({
             ...withOwasp(f),
@@ -1523,6 +1532,10 @@ function writeReport(): Report {
           ...s.unused.map((x) => ({ id: x.id, problem: 'matches no current finding' })),
           ...s.expired.map((x) => ({ id: x.id, problem: `expired on ${x.expires}` })),
           ...s.invalid.map((x) => ({ id: x.suppression.id, problem: x.problem })),
+        ],
+        escalationProblems: [
+          ...s.escalations.unused.map((x) => ({ id: x.id, problem: 'matches no current finding' })),
+          ...s.escalations.invalid.map((x) => ({ id: x.escalation.id, problem: x.problem })),
         ],
       },
       null,
@@ -1705,7 +1718,7 @@ const counts = (side: typeof security, ofQuality: boolean) => {
 console.log(`\nOpen findings: ${counts(security, false)}`);
 for (const f of security.open.slice(0, 15))
   console.log(
-    `  ${f.id}  ${f.severity.padEnd(8)} ${f.area.padEnd(15)} ${f.title} · ${f.location}${f.kev ? '  (exploited)' : ''}${fresh.has(f.id) ? '  (new)' : ''}`,
+    `  ${f.id}  ${f.severity.padEnd(8)} ${f.area.padEnd(15)} ${f.title} · ${f.location}${f.kev ? '  (exploited)' : ''}${fresh.has(f.id) ? '  (new)' : ''}${s.escalations?.byId.has(f.id) ? '  (escalated)' : ''}`,
   );
 if (security.open.length > 15) console.log(`  … and ${security.open.length - 15} more in the report`);
 if (quality.open.length || quality.suppressed.length || report.shown.some((c) => isQualityCheck(c) && report.results[c]))
@@ -1714,8 +1727,12 @@ const exploited = security.open.filter((f) => f.kev).length;
 if (exploited) console.log(`\n🔥 ${exploited} known to be exploited (${KEV_NOTE}).`);
 if (security.open.some((f) => f.rotate))
   console.log('\n🔑 Secrets to rotate: see the report. Removing a committed or shipped key does not undo the exposure.');
+const waiting = s.escalations?.byId.size ?? 0;
+if (waiting) console.log(`\n👤 ${waiting} escalated, waiting for a person: see Escalated in the report.`);
 const problems = s.unused.length + s.expired.length + s.invalid.length;
 if (problems) console.log(`\n${problems} problem(s) in "suppressions" in ${CONFIG_FILE}: see the end of the report.`);
+const escalationProblems = (s.escalations?.unused.length ?? 0) + (s.escalations?.invalid.length ?? 0);
+if (escalationProblems) console.log(`\n${escalationProblems} problem(s) in "escalations" in ${CONFIG_FILE}: see the end of the report.`);
 console.log(`\nReport:   ${report.htmlPath}${opts.open ? '' : '   (--open opens it in the browser)'}`);
 console.log(`          ${report.reportPath}   (Ctrl+Shift+V in VS Code for the preview)`);
 console.log(

@@ -63,7 +63,7 @@ try {
 const configPath = join(root, CONFIG_FILE);
 if (existsSync(configPath) && statSync(configPath).mtimeMs > Date.parse(data.generatedAt))
   console.log(
-    `Note: ${CONFIG_FILE} changed after the results were gathered (${data.generatedAt}): suppressions edited since aren't applied. scanboard --report-only applies them, and writes the assessment again.`,
+    `Note: ${CONFIG_FILE} changed after the results were gathered (${data.generatedAt}): suppressions and escalations edited since aren't applied. scanboard --report-only applies them, and writes the assessment again.`,
   );
 const open = data.open.length;
 console.log(

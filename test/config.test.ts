@@ -142,7 +142,20 @@ describe('scanboard.json', () => {
       );
   });
 
-  it('the schema: every setting parseConfig knows, suppressions included', () => {
+  it('escalations: kept as written, an entry checked only by the report; not a list of entries, refused', () => {
+    const entries = [
+      { id: 'secrets-1a2b3c4d', action: 'rotate the API key', owner: 'ops', since: '2026-12-17' },
+      { id: 'nope', action: '' },
+    ];
+    expect(parseConfig({ escalations: entries }).escalations).toEqual(entries);
+    expect(parseConfig({}).escalations).toEqual([]);
+    for (const bad of [{}, 'all', ['secrets-1a2b3c4d'], [null]])
+      expect(() => parseConfig({ escalations: bad })).toThrow(
+        /^scanboard\.json: "escalations" must be a list of entries \(\{ "id", "action", "owner", "since" \}\)$/,
+      );
+  });
+
+  it('the schema: every setting parseConfig knows, suppressions and escalations included', () => {
     const schema = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'scanboard.schema.json'), 'utf8')) as {
       title: string;
       properties: Record<string, { items?: { required?: string[] } }>;
@@ -150,6 +163,7 @@ describe('scanboard.json', () => {
     expect(schema.title).toBe('scanboard.json');
     expect(Object.keys(schema.properties).sort()).toEqual(['$schema', ...Object.keys(DEFAULTS), 'envFiles', 'projects'].sort());
     expect(schema.properties.suppressions.items?.required).toEqual(['id', 'reason']);
+    expect(schema.properties.escalations.items?.required).toEqual(['id', 'action', 'since']);
   });
 
   it('env files: every .env* in the root but examples, unless configured', () => {

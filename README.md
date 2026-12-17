@@ -175,7 +175,8 @@ In `<dataDir>/security/` (default `.scanboard/security/`), four views of the sam
   `"A05:2025"`; every dependency, image and end-of-life finding is `A03:2025`, a leaked secret `A07:2025`, an infrastructure
   misconfiguration `A02:2025`). A
   vulnerability in a package has its CVEs (`cve`), and for them `kev` when it's known to be exploited and `epss`, how
-  likely an exploit is ([Known to be exploited](#known-to-be-exploited-kev-and-epss)).
+  likely an exploit is ([Known to be exploited](#known-to-be-exploited-kev-and-epss)). A finding waiting for a
+  person has its `escalation` ([Escalations](#escalations)).
 - **`findings.sarif`**, SARIF 2.1.0 for GitHub code scanning or a SARIF viewer: open and suppressed findings (with
   the reason), the finding ID as the fingerprint. Findings with a file have a location; dependency and image findings
   don't, and GitHub shows only results with one. Code quality findings are a run of their own (tool SonarQube, rules
@@ -275,9 +276,37 @@ stopping the scan (`scanboard.schema.json` flags it in your editor first); a `su
 entries stops it, as any setting would. A gitleaks false positive can also go in
 `.gitleaksignore` (its fingerprint), as usual.
 
+### Escalations
+
+`"escalations"` in `scanboard.json`, committed: a finding only a person can resolve, what they must do, and who.
+
+```json
+{
+  "escalations": [
+    {
+      "id": "secrets-c7d18cb4",
+      "action": "Rotate the OpenAI key: it was committed in abc1234.",
+      "owner": "platform team",
+      "since": "2026-12-17"
+    }
+  ]
+}
+```
+
+`action` (at least a few words) and `since` (YYYY-MM-DD) are required, `owner` (a person, a team or a role) is
+optional. An escalation accepts nothing: the finding stays open (or suppressed: a vulnerability with no fixed version
+yet, accepted for now and escalated to whoever decides), and keeps counting for the exit code. It makes a pending
+action visible after the session that found it: `report.html` and `report.md` mark the finding "escalated", show the
+action in its details, and list every escalated finding with its owner, date and action in an Escalated section; the
+terminal's summary counts them; `findings.json` gives the finding its `escalation`; the assessment lists them in
+"Waiting for a person" (section 3.3); `assessment.cdx.json` puts the action in the vulnerability's analysis. An entry
+whose finding is gone (fixed, or the key rotated and the copy removed) is listed in the report for cleanup, as are
+invalid ones; `findings.json` has them in `escalationProblems`. The scanboard-fix skill writes them.
+
 ## Configuration
 
-`scanboard.json` at the repository root: the settings, every one optional, and the [suppressions](#suppressions), one
+`scanboard.json` at the repository root: the settings, every one optional, the [suppressions](#suppressions) and the
+[escalations](#escalations), one
 file for all scanboard keeps in a repository (`scanboard.schema.json` gives your editor completion). The defaults
 marked † follow the projects: below, those of a node project at the root.
 
@@ -622,8 +651,8 @@ suggests for reports:
    exploited (KEV) and how likely an exploit is (EPSS), OWASP Top 10:2025 category, weakness (CWE), where,
    description, remediation, and each finding with its scanboard ID. A vulnerability
    is one component and its advisories, or one rule and the places it matched; its reference (`F-01`) is the
-   document's. Then the accepted risks (the suppressions, with their reason and expiry) and what was resolved since the
-   previous scan.
+   document's. Then what waits for a person (the escalations: action, owner, since), the accepted risks (the
+   suppressions, with their reason and expiry) and what was resolved since the previous scan.
 4. **Code quality,** when it was measured: SonarQube's measures and the count of quality findings.
 5. **Appendices:** methodology (each check), the risk scale, OWASP Top 10:2025 coverage, the result files.
 
@@ -640,7 +669,7 @@ version installed; each finding a vulnerability with its advisory (its CVEs as r
 score, CWEs, the fix and the component it affects (and scanboard's ID, check, area, OWASP category, KEV listing and
 EPSS as properties). Its analysis says what was
 done about it: an open finding is `in_triage` (response `update` when a fixed version exists), an accepted one
-`will_not_fix` with the suppression's reason and expiry. Findings in the code aren't components: they're in
+`will_not_fix` with the suppression's reason and expiry; an escalated one has the action, owner and date in its detail. Findings in the code aren't components: they're in
 `findings.sarif`. It describes only what's vulnerable; `scanboard sbom` lists every component.
 
 ## SBOM
@@ -679,12 +708,20 @@ never pushes, never weakens a check, never reads a secret.
 - **As a plugin** (updates with this repository): `scanboard init --plugin` declares it in the project's
   `.claude/settings.json`; then, once per machine, `claude plugin install scanboard@scanboard --scope project`. Or
   by hand: `/plugin marketplace add websolutespa/scanboard`, `/plugin install scanboard@scanboard`.
-- **As a copy:** `scanboard init --skill` copies it to `.claude/skills/scanboard-fix/` (re-run after updating).
+- **As a copy:** `scanboard init --skill` copies it, with its reference files, to `.claude/skills/scanboard-fix/`
+  (re-run after updating).
 
 Then `/scanboard-fix`, optionally with finding IDs, a check name or a minimum severity, checks to leave out (`-secrets`,
 or `skip secrets`) and instructions in words: `/scanboard-fix critical -secrets`, or `/scanboard-fix resolve only
 critical, skip gitleaks`. They narrow the work, never relax the skill's rules; a secret to rotate that they leave out
-is still listed in its summary.
+is still listed in its summary. `/scanboard-fix plan` (with the others, or alone) stops at the triage table: each
+finding's decision, why, and the change it would make, with no branch, edit, commit or re-run.
+
+For a dependency finding, the triage records whether the package is imported by the project's code at all (and the
+vulnerable function called, when the advisory names one): that ranks the work and is quoted in a suppression's reason,
+but never closes a finding alone. What it escalates goes in [`"escalations"`](#escalations), so the report and the
+assessment keep showing it until someone acts. The per-ecosystem recipes (pnpm, npm, yarn, bun, PyPI, NuGet,
+Composer) and the code quality ones are reference files the skill reads only when a finding needs them.
 
 ## What leaves your machine
 

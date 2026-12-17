@@ -128,6 +128,30 @@ describe('the VDR', () => {
     ]);
   });
 
+  it('an escalated finding: its action, owner and date in the analysis, open or accepted', () => {
+    const escalation = { id: 'audit-2', action: 'plan the upgrade to qs 7', owner: 'web team', since: '2026-12-09' };
+    const { vulnerabilities } = vdrOf(
+      data({
+        open: [pkg({ id: 'audit-2', rule: 'CVE-2026-0002', escalation })],
+        suppressed: [
+          {
+            ...pkg({ id: 'audit-3', rule: 'GHSA-dddd-eeee-ffff', escalation: { ...escalation, id: 'audit-3', owner: undefined } }),
+            suppression: { id: 'audit-3', reason: 'no fixed version yet: accepted for now', expires: '2027-03-01' },
+          },
+        ],
+      }),
+      ctx,
+    );
+    expect(vulnerabilities.map((x) => x.analysis)).toEqual([
+      { state: 'in_triage', response: ['update'], detail: 'Escalated: on 2026-12-09, waiting for web team: plan the upgrade to qs 7' },
+      {
+        response: ['will_not_fix'],
+        detail:
+          'Accepted: no fixed version yet: accepted for now (until 2027-03-01). Escalated: on 2026-12-09, waiting for a person: plan the upgrade to qs 7',
+      },
+    ]);
+  });
+
   it("each component once, each version it's installed at; the tool's package URL when it gave one; code findings aren't components", () => {
     const v = vdrOf(
       data({

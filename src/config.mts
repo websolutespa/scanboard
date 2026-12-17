@@ -1,6 +1,7 @@
 /**
  * Where a repository's settings live: scanboard.json at its root (optional), merged over defaults, with the findings
- * accepted on purpose (its "suppressions"): one file, so scanboard adds one file to a repository. The projects
+ * accepted on purpose (its "suppressions") and those waiting for a person ("escalations"): one file, so scanboard adds one
+ * file to a repository. The projects
  * in the repository (node, python, dotnet, php: `projects`, else detected from the files git sees) decide the defaults that
  * depend on them: areas, the paths CodeQL skips, the Semgrep rulesets. Every scanner reads it, so a repository changes
  * behaviour here, never in the code.
@@ -14,7 +15,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { isTestProject } from './dotnet.mjs';
-import type { Suppression } from './findings.mjs';
+import type { Escalation, Suppression } from './findings.mjs';
 import { byCodeUnit, cutComment, trimEnd } from './text.mjs';
 
 /** settings and suppressions, at the repository root */
@@ -127,6 +128,8 @@ export interface ScanboardConfig {
   };
   /** findings accepted on purpose, as written: applySuppressions (findings.mts) reports an invalid entry, doesn't stop */
   suppressions: Suppression[];
+  /** findings waiting for a person (rotate a key, accept a risk), as written: applyEscalations reports an invalid entry */
+  escalations: Escalation[];
 }
 
 export const DEFAULTS: ScanboardConfig = {
@@ -144,6 +147,7 @@ export const DEFAULTS: ScanboardConfig = {
   codeql: { pathsIgnore: ['node_modules', '.next'], packCheckDays: 14, quality: true },
   sonarqube: { exclusions: [], keepServer: false, coverage: ['coverage/lcov.info'] },
   suppressions: [],
+  escalations: [],
 };
 
 type Json = Record<string, unknown>;
@@ -172,6 +176,7 @@ export function parseConfig(raw: unknown): ScanboardConfig {
       'codeql',
       'sonarqube',
       'suppressions',
+      'escalations',
     ],
     '',
   );
@@ -368,6 +373,11 @@ export function parseConfig(raw: unknown): ScanboardConfig {
     if (!Array.isArray(raw.suppressions) || !raw.suppressions.every(isObject))
       problems.push('"suppressions" must be a list of entries ({ "id", "reason", "expires" })');
     else c.suppressions = raw.suppressions as unknown as Suppression[];
+  }
+  if (raw.escalations !== undefined) {
+    if (!Array.isArray(raw.escalations) || !raw.escalations.every(isObject))
+      problems.push('"escalations" must be a list of entries ({ "id", "action", "owner", "since" })');
+    else c.escalations = raw.escalations as unknown as Escalation[];
   }
   if (problems.length) throw new Error(`${CONFIG_FILE}: ${problems.join('; ')}`);
   return c;

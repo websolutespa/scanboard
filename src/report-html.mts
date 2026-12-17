@@ -33,6 +33,8 @@ import {
   SEVERITIES,
   sides,
   type CheckResult,
+  type Escalation,
+  escalationText,
   type ReportContext,
   type SecurityFinding,
   type Side,
@@ -45,6 +47,8 @@ import { trimEnd } from './text.mjs';
 export interface HtmlReportContext extends ReportContext {
   /** the repository root, absolute: file links open in VS Code at vscode://file/<root>/<file>:<line> */
   root: string;
+  /** the findings waiting for a person ("escalations"), by ID: set by renderHtmlReport */
+  escalated?: Map<string, Escalation>;
 }
 
 // ---------- escaping: a value goes into the page only through `html`
@@ -174,6 +178,7 @@ function checksTable(results: Partial<Record<(typeof CHECKS)[number], CheckResul
 function finding(f: SecurityFinding, ctx: HtmlReportContext, isNew: boolean, suppression?: Suppression, groupTitle?: string): Raw {
   const status = suppression ? 'suppressed' : 'open';
   const pkg = f.package;
+  const escalation = ctx.escalated?.get(f.id);
   return html`<details
     class="finding${f.title === groupTitle ? ' as-group' : ''}"
     id="${f.id}"
@@ -187,7 +192,7 @@ function finding(f: SecurityFinding, ctx: HtmlReportContext, isNew: boolean, sup
     <summary>
       <span class="sev sev-${f.severity}">${SEVERITY_LABEL[f.severity]}${f.score !== undefined ? ` ${f.score.toFixed(1)}` : ''}</span>
       <span class="title"
-        >${f.title}${isNew ? html` <span class="new" title="New since its check's previous run">new</span>` : ''}${f.kev ? html` <span class="exploited" title="In CISA's catalogue of Known Exploited Vulnerabilities">exploited</span>` : ''}${f.rotate ? html` <span class="rotate">rotate</span>` : ''}</span
+        >${f.title}${isNew ? html` <span class="new" title="New since its check's previous run">new</span>` : ''}${f.kev ? html` <span class="exploited" title="In CISA's catalogue of Known Exploited Vulnerabilities">exploited</span>` : ''}${f.rotate ? html` <span class="rotate">rotate</span>` : ''}${escalation ? html` <span class="escalated" title="Waiting for a person: see Escalated">escalated</span>` : ''}</span
       >
       <span class="meta"><code>${f.id}</code> · ${CHECK_LABEL[f.check]} · ${f.area} · <span class="loc">${f.location}</span></span>
     </summary>
@@ -213,6 +218,12 @@ function finding(f: SecurityFinding, ctx: HtmlReportContext, isNew: boolean, sup
                 <dd>
                   ${f.kev ? html`<strong>${kevText(f.kev)}</strong>` : ''}${f.kev && f.epss ? ' · ' : ''}${f.epss ? html`${epssText(f.epss)}<span class="muted">: the probability of an exploit in the next 30 days</span>` : ''}
                 </dd>`
+            : ''
+        }
+        ${
+          escalation
+            ? html`<dt>Escalated</dt>
+                <dd>${escalationText(escalation).replace(/^escalated /, '')}</dd>`
             : ''
         }
         ${
@@ -499,6 +510,8 @@ export function renderHtmlReport(
   ctx: HtmlReportContext,
 ): string {
   const { security, quality } = sides(s);
+  ctx = { ...ctx, escalated: s.escalations?.byId ?? new Map() };
+  const waiting = [...s.open, ...s.suppressed.map((x) => x.finding)].filter((f) => ctx.escalated!.has(f.id));
   const running = CHECKS.filter((c) => ctx.running?.[c] !== undefined);
   const rotate = security.open.filter((f) => f.rotate).length;
   const exploited = security.open.filter((f) => f.kev).length;
@@ -508,6 +521,12 @@ export function renderHtmlReport(
     ...s.unused.map((x) => html`<li><code>${x.id}</code>: matches no current finding (fixed, or the code changed): remove it</li>`),
     ...s.expired.map((x) => html`<li><code>${x.id}</code>: expired on ${x.expires}: the finding is open again</li>`),
     ...s.invalid.map((x) => html`<li><code>${String(x.suppression.id)}</code>: ignored, ${x.problem}</li>`),
+    ...(s.escalations?.unused ?? []).map(
+      (x) => html`<li><code>${x.id}</code> (escalation): matches no current finding (fixed, or the code changed): remove it</li>`,
+    ),
+    ...(s.escalations?.invalid ?? []).map(
+      (x) => html`<li><code>${String(x.escalation.id)}</code> (escalation): ignored, ${x.problem}</li>`,
+    ),
   ];
 
   const body = html`<header>
@@ -520,6 +539,7 @@ export function renderHtmlReport(
     </header>
     ${running.length ? html`<p class="banner running-banner" role="status">Running: ${running.map((c) => CHECK_LABEL[c]).join(', ')}. This page reloads until they finish; until then their rows show the previous result.</p>` : ''}
     ${rotate ? html`<p class="banner rotate-banner"><strong>${rotate} secret(s) to rotate:</strong> the key's owner must revoke and replace it; deleting the copy is not enough.</p>` : ''}
+    ${waiting.length ? html`<p class="banner escalated-banner"><strong>${waiting.length} escalated:</strong> waiting for a person (<a href="#escalated">see who and what</a>).</p>` : ''}
     ${exploited ? html`<p class="banner exploited-banner"><strong>${exploited} known to be exploited:</strong> ${KEV_NOTE}.</p>` : ''}
     <section class="tiles" aria-label="Open security findings by severity">
       ${SEVERITIES.map((sev) => html`<div class="tile sev-${sev}"><span class="n">${security.open.filter((f) => f.severity === sev).length}</span><span>${SEVERITY_LABEL[sev]}</span></div>`)}
@@ -533,6 +553,43 @@ export function renderHtmlReport(
       ${board('security', security, results, ctx)}
     </section>
     ${qualityHtml}
+    ${
+      waiting.length
+        ? html`<section id="escalated">
+            <h2>Escalated <span class="muted">${waiting.length}</span></h2>
+            <p class="muted">Waiting for a person, in <code>"escalations"</code> in scanboard.json.</p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">ID</th>
+                    <th scope="col">Issue</th>
+                    <th scope="col">Owner</th>
+                    <th scope="col">Since</th>
+                    <th scope="col">Action</th>
+                    <th scope="col">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${waiting.map((f) => {
+                    const e = ctx.escalated!.get(f.id)!;
+                    return html`<tr>
+                      <td class="id">
+                        <a href="#${f.id}"><code>${f.id}</code></a>
+                      </td>
+                      <td>${f.title}</td>
+                      <td>${e.owner ?? '—'}</td>
+                      <td>${e.since}</td>
+                      <td>${e.action}</td>
+                      <td>${s.suppressed.some((x) => x.finding.id === f.id) ? 'suppressed' : 'open'}</td>
+                    </tr>`;
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>`
+        : ''
+    }
     ${
       fixed.length
         ? html`<section>
@@ -570,7 +627,7 @@ export function renderHtmlReport(
     ${
       problems.length
         ? html`<section>
-            <h2>Suppression file problems</h2>
+            <h2>Problems in scanboard.json</h2>
             <ul class="problems">
               ${problems}
             </ul>
@@ -631,6 +688,7 @@ td.id code { white-space: nowrap; overflow-wrap: normal; }
 .banner { margin: 16px 0 0; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border); }
 .running-banner { background: var(--warn-bg); }
 .rotate-banner, .exploited-banner { background: var(--danger-bg); }
+.escalated-banner { background: var(--warn-bg); }
 .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 20px; }
 .tile { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; }
 .tile .n { font-size: 1.6rem; font-weight: 650; line-height: 1.2; }
@@ -695,6 +753,7 @@ button { font: inherit; }
 .sev-critical.sev { color: var(--critical); background: var(--critical-bg); } .sev-high.sev { color: var(--high); background: var(--high-bg); }
 .sev-medium.sev { color: var(--medium); background: var(--medium-bg); } .sev-low.sev { color: var(--low); background: var(--low-bg); }
 .sev-note.sev { color: var(--note); background: var(--note-bg); }
+.escalated { font-size: 0.72rem; font-weight: 650; text-transform: uppercase; padding: 1px 6px; border-radius: 4px; color: var(--medium); background: var(--medium-bg); }
 .rotate, .exploited { font-size: 0.72rem; font-weight: 650; text-transform: uppercase; padding: 1px 6px; border-radius: 4px; color: var(--critical); background: var(--critical-bg); }
 .body { padding: 10px 12px 12px; }
 dl { display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; margin: 0; }

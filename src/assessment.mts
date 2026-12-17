@@ -31,6 +31,7 @@ import {
   type QualityMeasures,
   type SecurityFinding,
   type Severity,
+  type Escalation,
   type Suppression,
 } from './findings.mjs';
 import { epssText, kevText, type Epss } from './exploit.mjs';
@@ -41,7 +42,8 @@ import { esc, html, Raw, webUrl } from './report-html.mjs';
 
 // ---------- what it reads: findings.json (run.mts writes it)
 
-export type Entry = SecurityFinding & { new?: boolean };
+/** a finding as findings.json has it: `escalation` when it waits for a person ("escalations" in scanboard.json) */
+export type Entry = SecurityFinding & { new?: boolean; escalation?: Escalation };
 
 export interface CheckEntry {
   check: Check;
@@ -433,6 +435,8 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
   const exploited = open.filter((f) => f.kev).length;
   const fixable = open.filter((f) => f.fixable).length;
   const fresh = open.filter((f) => f.new).length;
+  // open or accepted for now, waiting for someone: a key to rotate, a risk to accept, an upgrade to plan
+  const waiting = [...open, ...suppressed].filter((f) => f.escalation);
   b.push({
     ul: [
       ...(open.length ? [] : ['No open security findings.']),
@@ -451,8 +455,11 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
         ? [`${plural(rotate, 'secret was', 'secrets were')} exposed: removing them is not enough, their owners must rotate them.`]
         : []),
       `Since the previous scan: ${fresh} new, ${fixed.length} resolved.`,
+      ...(waiting.length
+        ? [`${plural(waiting.length, 'finding waits', 'findings wait')} for a person’s action or decision (section 3.3).`]
+        : []),
       ...(suppressed.length
-        ? [`${plural(suppressed.length, 'finding is', 'findings are')} accepted as risks, each with a documented reason (section 3.3).`]
+        ? [`${plural(suppressed.length, 'finding is', 'findings are')} accepted as risks, each with a documented reason (section 3.4).`]
         : []),
     ],
   });
@@ -475,7 +482,12 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
         head: ['Ref.', 'Title', 'Risk', 'OWASP Top 10', 'Where', 'Count'],
         rows: issues.map((x) => [
           link(x.ref, `#${x.ref}`),
-          [x.title, x.exploited.length ? [' ', { tag: 'exploited' }] : '', x.fresh ? [' ', { tag: 'new' }] : ''],
+          [
+            x.title,
+            x.exploited.length ? [' ', { tag: 'exploited' }] : '',
+            x.fresh ? [' ', { tag: 'new' }] : '',
+            x.findings.some((f) => f.escalation) ? [' ', { tag: 'escalated' }] : '',
+          ],
           risk(x.risk),
           x.category ? x.category.slice(0, 3) : '',
           x.areas.map((a) => AREA_LABEL[a]).join(', '),
@@ -488,7 +500,29 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
   section('3.2', 'Details', 3);
   if (!issues.length) b.push({ p: 'None.' });
   for (const x of issues) b.push(...issueBlocks(x));
-  section('3.3', 'Accepted risks', 3);
+  section('3.3', 'Waiting for a person', 3);
+  b.push({
+    p: 'Findings that only a person can resolve, and who: rotating a key, accepting a risk, planning an upgrade. They stay counted above until resolved.',
+    muted: true,
+  });
+  b.push(
+    waiting.length
+      ? {
+          table: {
+            head: ['ID', 'Title', 'Risk', 'Action', 'Owner', 'Since'],
+            rows: waiting.map((f) => [
+              code(f.id),
+              f.title,
+              risk(f.severity),
+              f.escalation!.action,
+              f.escalation!.owner ?? '',
+              f.escalation!.since,
+            ]),
+          },
+        }
+      : { p: 'None.' },
+  );
+  section('3.4', 'Accepted risks', 3);
   b.push({
     p: 'Findings the project accepted, each with its reason (and an expiry date, when set): they are not counted above.',
     muted: true,
@@ -510,7 +544,7 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
         }
       : { p: 'None.' },
   );
-  section('3.4', 'Resolved since the previous scan', 3);
+  section('3.5', 'Resolved since the previous scan', 3);
   b.push(
     fixed.length
       ? {
@@ -712,7 +746,12 @@ function issueBlocks(x: Issue): Block[] {
             head: ['Advisory', 'Title', 'Risk', 'Fixed in', 'ID'],
             rows: x.findings.map((f) => [
               f.url ? link(f.rule, webUrl(f.url)) : f.rule,
-              [f.title, f.kev ? [' ', { tag: 'exploited' }] : '', f.new ? [' ', { tag: 'new' }] : ''],
+              [
+                f.title,
+                f.kev ? [' ', { tag: 'exploited' }] : '',
+                f.new ? [' ', { tag: 'new' }] : '',
+                f.escalation ? [' ', { tag: 'escalated' }] : '',
+              ],
               risk(f.severity),
               f.package?.fixedIn ?? 'no fix yet',
               code(f.id),
@@ -723,7 +762,12 @@ function issueBlocks(x: Issue): Block[] {
           table: {
             head: ['Location', 'Risk', 'ID'],
             rows: x.findings.map((f) => [
-              [code(f.location), f.new ? [' ', { tag: 'new' }] : '', f.rotate ? [' ', { tag: 'rotate' }] : ''],
+              [
+                code(f.location),
+                f.new ? [' ', { tag: 'new' }] : '',
+                f.rotate ? [' ', { tag: 'rotate' }] : '',
+                f.escalation ? [' ', { tag: 'escalated' }] : '',
+              ],
               risk(f.severity),
               code(f.id),
             ]),

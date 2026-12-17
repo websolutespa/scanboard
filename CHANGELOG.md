@@ -8,6 +8,21 @@ must be written again (below, under Changed).
 
 ### Added
 
+- **Escalations: what waits for a person stays on the board.** `"escalations"` in `scanboard.json` records a finding
+  only a person can resolve: the `action`, the `owner` (optional) and `since`. The finding stays open (or
+  suppressed) and still counts; the reports mark it "escalated" with the action in its details and list every one in an
+  Escalated section, the terminal's summary counts them, `findings.json` gives the finding its `escalation` (and
+  `escalationProblems`, for entries whose finding is gone or invalid ones), the assessment has a new section 3.3,
+  "Waiting for a person" (accepted risks are now 3.4, resolved 3.5), and `assessment.cdx.json` puts the action in the
+  vulnerability's analysis. The report's "Suppression file problems" is now "Problems in scanboard.json", for both
+  lists. A key to rotate no longer lives only in the summary of the session that found it.
+- **scanboard-fix: `plan`, reachability, escalations recorded.** `/scanboard-fix plan` stops at the triage table
+  (decision, why, evidence, the planned change), with no branch, edit, commit or re-run. Dependency findings get
+  reachability as triage evidence: whether the package (or the direct dependency that pulls it in) is imported by the
+  project's code, and the vulnerable function called when the advisory names one; it ranks the work and backs a
+  suppression's reason, never closes a finding alone. Escalations are written to `"escalations"` and committed
+  (`Escalates:`), and the skill leaves an already escalated finding escalated unless what blocked it changed.
+
 - **Known to be exploited: KEV and EPSS.** A severity says what an attack could do, not whether anyone attacks.
   `audit` and `image` now add to each vulnerability its CVEs (`cve` in `findings.json`) and, for them:
   `kev`, when it's in CISA's Known Exploited Vulnerabilities catalogue (the CVE, the day it was listed, whether
@@ -55,6 +70,10 @@ must be written again (below, under Changed).
   reads the Dockerfiles too, so a missing `USER` can be reported by both, each with its own ID.
 
 ### Changed
+
+- **scanboard-fix loads less.** The dependency recipes per ecosystem (pnpm, npm, yarn and bun; PyPI; NuGet; Composer)
+  and the code quality ones moved from SKILL.md to reference files the skill reads only for the findings it has, with
+  how to tell whether a package is imported in each ecosystem. `scanboard init --skill` copies the whole folder.
 
 - **One image check: `image` runs Docker Scout and Trivy, both, at the same time.** They were two checks a project
   chose between (`scout`, or `trivy` without the Scout plugin or a Docker account), and the two find different

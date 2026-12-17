@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "scanboard.json",
-  "description": "scanboard settings and the findings accepted on purpose (suppressions). Every setting is optional: the defaults follow the projects in the repository (node, python, dotnet, php).",
+  "description": "scanboard settings, the findings accepted on purpose (suppressions) and those waiting for a person (escalations). Every setting is optional: the defaults follow the projects in the repository (node, python, dotnet, php).",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -253,6 +253,38 @@
           },
           "expires": {
             "description": "YYYY-MM-DD: after this date the finding opens again.",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          }
+        }
+      }
+    },
+    "escalations": {
+      "description": "Findings waiting for a person: what only they can do or decide (rotate a key, accept a risk, plan an upgrade). The finding stays open (or suppressed); the report and the assessment show who and what. An invalid entry, or one whose finding is gone, is listed in the report, without stopping the scan.",
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "action", "since"],
+        "properties": {
+          "id": {
+            "description": "The finding's stable ID, as the report shows it, e.g. secrets-1a2b3c4d.",
+            "type": "string",
+            "pattern": "^[a-z]+-[0-9a-f]{8}$"
+          },
+          "action": {
+            "description": "What the person must do or decide, e.g. \"rotate the OpenAI key: it was committed in abc1234\".",
+            "type": "string",
+            "minLength": 10
+          },
+          "owner": {
+            "description": "Who: a person, a team or a role.",
+            "type": "string",
+            "minLength": 1
+          },
+          "since": {
+            "description": "YYYY-MM-DD: when it was escalated.",
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           }

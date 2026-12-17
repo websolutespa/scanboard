@@ -133,6 +133,32 @@ describe('report.html', () => {
     expect(renderHtmlReport(result([]), none, { ...ctx, checks: ['codeql'] })).not.toContain('Docker Scout');
   });
 
+  it('escalations: a tag on the card, its line, a banner, the Escalated section, and the problems', () => {
+    const open = [f({ id: 'secrets-22222222', check: 'secrets', severity: 'critical', rotate: true, title: 'API key' })];
+    const escalation = { id: 'secrets-22222222', action: 'rotate the <b>API</b> key', owner: 'ops', since: '2026-12-17' };
+    const page = renderHtmlReport(
+      result(open),
+      {
+        ...none,
+        open,
+        escalations: { byId: new Map([[escalation.id, escalation]]), unused: [{ ...escalation, id: 'secrets-0000beef' }], invalid: [] },
+      },
+      ctx,
+    );
+    expect(page).toContain('<span class="escalated" title="Waiting for a person: see Escalated">escalated</span>');
+    expect(page).toContain('<dt>Escalated</dt>');
+    expect(page).toContain('on 2026-12-17, waiting for ops: rotate the &lt;b&gt;API&lt;/b&gt; key');
+    expect(page).toContain('<strong>1 escalated:</strong> waiting for a person');
+    expect(page).toMatch(
+      /<section id="escalated">[^]*?<code>secrets-22222222<\/code>[^]*?<td>ops<\/td>\s*<td>2026-12-17<\/td>\s*<td>rotate the &lt;b&gt;API&lt;\/b&gt; key<\/td>\s*<td>open<\/td>/,
+    );
+    expect(page).toContain('<h2>Problems in scanboard.json</h2>');
+    expect(page).toContain('<code>secrets-0000beef</code> (escalation): matches no current finding');
+    const plain = renderHtmlReport(result(open), { ...none, open }, ctx);
+    expect(plain).not.toContain('id="escalated"');
+    expect(plain).not.toContain('class="escalated"');
+  });
+
   it('code quality: tiles and the findings board count security only; a section with the measures and a board of its own', () => {
     const sec = f({ id: 'semgrep-11111111', check: 'semgrep', severity: 'high' });
     const bug = f({ id: 'sonarqube-22222222', check: 'sonarqube', severity: 'high', title: '<b>sort</b>', quality: true });

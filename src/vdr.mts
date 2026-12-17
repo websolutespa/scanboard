@@ -12,7 +12,7 @@
  * components: they're in findings.sarif. Pure: tested in test/vdr.test.ts.
  */
 import type { CheckEntry, Entry, FindingsFile } from './assessment.mjs';
-import { CHECK_LABEL, isQuality, type Severity, type Suppression } from './findings.mjs';
+import { CHECK_LABEL, escalationText, isQuality, type Severity, type Suppression } from './findings.mjs';
 import { owaspOf } from './owasp.mjs';
 import { purlOf, SPEC_VERSION } from './sbom.mjs';
 
@@ -124,9 +124,18 @@ export function vdrOf(data: FindingsFile, ctx: VdrContext): Vdr {
       analysis: suppression
         ? {
             response: ['will_not_fix'],
-            detail: `Accepted: ${suppression.reason}${suppression.expires ? ` (until ${suppression.expires})` : ''}`,
+            detail: [
+              `Accepted: ${suppression.reason}${suppression.expires ? ` (until ${suppression.expires})` : ''}`,
+              f.escalation ? `Escalated: ${escalationText(f.escalation).replace(/^escalated /, '')}` : '',
+            ]
+              .filter(Boolean)
+              .join('. '),
           }
-        : { state: 'in_triage', ...(f.fixable ? { response: ['update'] } : {}) },
+        : {
+            state: 'in_triage',
+            ...(f.fixable ? { response: ['update'] } : {}),
+            ...(f.escalation ? { detail: `Escalated: ${escalationText(f.escalation).replace(/^escalated /, '')}` } : {}),
+          },
       affects,
       properties: [
         { name: 'scanboard:id', value: f.id },

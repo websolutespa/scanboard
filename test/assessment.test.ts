@@ -181,8 +181,9 @@ describe('the document', () => {
       '3. Findings',
       '3.1 Summary',
       '3.2 Details',
-      '3.3 Accepted risks',
-      '3.4 Resolved since the previous scan',
+      '3.3 Waiting for a person',
+      '3.4 Accepted risks',
+      '3.5 Resolved since the previous scan',
       '4. Code quality',
       'A. Appendix: methodology',
       'B. Appendix: risk rating',
@@ -226,6 +227,25 @@ describe('the document', () => {
     expect(page).toMatch(/A03:2025 Software Supply Chain Failures<\/a><\/td><td><a href="#F-02">F-02<\/a><\/td><td class="num">1<\/td>/);
     expect(page).toContain('Not mapped (no CWE, or none in the list)');
     expect(page).toContain('<code>.scanboard/security/audit.json</code>: the tool');
+  });
+
+  it('what waits for a person: a section with the action, owner and date, a tag on the finding; none: said so', () => {
+    const escalation = {
+      id: 'semgrep-1',
+      action: 'decide whether the custom rule matches user input',
+      owner: 'web team',
+      since: '2026-12-09',
+    };
+    const open = data.open.map((x) => (x.id === 'semgrep-1' ? { ...x, escalation } : x));
+    const escalated = renderAssessmentMarkdown(buildAssessment({ ...data, open }, ctx));
+    expect(escalated).toContain('1 finding waits for a person’s action or decision (section 3.3).');
+    expect(escalated).toContain('accepted as risks, each with a documented reason (section 3.4).');
+    expect(escalated).toMatch(
+      /\| `semgrep-1` \| Custom rule \| \*\*Low\*\* \| decide whether the custom rule matches user input \| web team \| 2026-12-09 \|/,
+    );
+    expect(escalated).toContain('Custom rule _escalated_');
+    expect(md).toMatch(/3\.3 Waiting for a person[^]*?None\./);
+    expect(md).not.toContain('_escalated_');
   });
 
   it('one self-contained page: no script, its own style only', () => {

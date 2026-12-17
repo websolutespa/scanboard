@@ -376,6 +376,27 @@ leaves unfixed). Running both and showing one list keeps both and drops the choi
   package (Scout files express's CVE-2022-24999 under express, Trivy under qs): two findings, each saying who found it.
   Grype as a third scanner.
 
+### 14. The skill: plan, reachability, references; escalations on the board
+
+**Status:** done 2026-12-17. In the skill: `/scanboard-fix plan` (the triage table alone: no branch, edit, commit or
+re-run), reachability as triage evidence for dependency findings, and the per-ecosystem recipes (and the code quality
+ones) moved to `references/`, read only for the findings at hand; `init --skill` copies the folder. In scanboard:
+`"escalations"` in `scanboard.json` (`applyEscalations` in `src/findings.mts`), shown by the reports, the terminal,
+`findings.json`, the assessment (section 3.3) and the VDR. Rule 2 holds: a new optional key; the assessment's sections
+3.3 and 3.4 are now 3.4 and 3.5.
+
+**What was settled.**
+
+- An escalation accepts nothing: the finding keeps its place (open, or suppressed for a `kev` with no fix yet) and
+  its weight in the exit code. It records who has to act, so a key to rotate doesn't live only in a session's summary.
+- `owner` is optional, and the skill writes one only when the user or the project's docs name who: a guessed owner
+  is worse than none. An entry whose finding is gone is listed for cleanup, as an unused suppression is.
+- Reachability is evidence, never a decision: a package not imported is still upgraded when a fix exists, and it
+  backs a suppression only with the rest of the rules (no fix yet, an expiry, how it's known not to run). It's the
+  skill's search through the sources, not a check: no call graph, and `unknown` when packages load by name.
+- Not done: the other per-check recipes (eol, image OS packages, iac) stay in SKILL.md, short and common to most
+  runs; SARIF doesn't carry escalations.
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |

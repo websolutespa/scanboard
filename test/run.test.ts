@@ -1311,6 +1311,44 @@ describe('the exit code, suppressions, the baseline, what changed', () => {
     ]);
   });
 
+  it('escalations: the finding stays open and carries its entry in findings.json; the unused and invalid entries reported', async () => {
+    const repo = tempRepo({});
+    fakeTools(semgrepWrites(repo, semgrepResults(two)));
+    await scan(repo, ['semgrep']);
+    const [first, second] = json(security(repo, 'findings.json')).open.map((f: { id: string }) => f.id);
+    const entry = { id: first, action: 'decide whether the format string may come from a user', owner: 'web team', since: '2026-12-17' };
+    writeFileSync(
+      join(repo, 'scanboard.json'),
+      JSON.stringify({
+        suppressions: [{ id: second, reason: 'no fixed version yet: accepted until the next release' }],
+        escalations: [
+          entry,
+          { id: second, action: 'replace the package when a release fixes it', since: '2026-12-10' },
+          { id: 'semgrep-00000000', action: 'a finding fixed since, entry left behind', since: '2026-12-01' },
+          { id: 'nope', action: 'x', since: '2026-12-01' },
+        ],
+      }),
+    );
+    fakeTools();
+    const r = await scan(repo, ['--report-only']);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(new RegExp(`${first} .*  \\(escalated\\)`));
+    expect(r.out).toContain('👤 2 escalated, waiting for a person: see Escalated in the report.');
+    expect(r.out).toContain('2 problem(s) in "escalations" in scanboard.json: see the end of the report.');
+    const findings = json(security(repo, 'findings.json'));
+    expect(findings.open).toEqual([expect.objectContaining({ id: first, escalation: entry })]);
+    expect(findings.suppressed).toEqual([
+      expect.objectContaining({ id: second, escalation: expect.objectContaining({ since: '2026-12-10' }), suppression: expect.anything() }),
+    ]);
+    expect(findings.escalationProblems).toEqual([
+      { id: 'semgrep-00000000', problem: 'matches no current finding' },
+      { id: 'nope', problem: 'not a finding ID' },
+    ]);
+    const md = readFileSync(security(repo, 'report.md'), 'utf8');
+    expect(md).toContain('## Escalated (2)');
+    expect(readFileSync(security(repo, 'assessment.md'), 'utf8')).toContain('decide whether the format string may come from a user');
+  });
+
   it('the baseline: none yet, nothing to save, saved, then only findings outside it count', async () => {
     const repo = tempRepo({});
     fakeTools();

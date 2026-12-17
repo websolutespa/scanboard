@@ -15,7 +15,7 @@
  *   --plugin                     declares the scanboard plugin in .claude/settings.json instead (updates with it)
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { codeqlLanguages } from './codeql-languages.mjs';
@@ -213,12 +213,11 @@ if (launch === undefined) {
 }
 
 // ---------- the skill
-const pluginSkill = join(import.meta.dirname, '..', 'plugins', 'scanboard', 'skills', 'scanboard-fix', 'SKILL.md');
+// the whole folder: SKILL.md and the references it reads when it needs them
+const pluginSkill = join(import.meta.dirname, '..', 'plugins', 'scanboard', 'skills', 'scanboard-fix');
 if (opts.skill) {
-  const target = join(root, '.claude', 'skills', 'scanboard-fix', 'SKILL.md');
-  mkdirSync(dirname(target), { recursive: true });
-  copyFileSync(pluginSkill, target);
-  done.push('.claude/skills/scanboard-fix/SKILL.md: the skill, copied (re-run init --skill after updating scanboard)');
+  cpSync(pluginSkill, join(root, '.claude', 'skills', 'scanboard-fix'), { recursive: true, force: true });
+  done.push('.claude/skills/scanboard-fix/: the skill and its references, copied (re-run init --skill after updating scanboard)');
 } else if (opts.plugin) {
   const settingsPath = join(root, '.claude', 'settings.json');
   const text = read('.claude/settings.json');

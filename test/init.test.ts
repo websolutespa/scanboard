@@ -372,14 +372,19 @@ describe('scanboard init: package.json and the package manager', () => {
 });
 
 describe('scanboard init: the Claude Code skill', () => {
-  it('--skill: the skill copied from the package, overwritten on the next run', async () => {
+  it('--skill: the skill and its references copied from the package, overwritten on the next run', async () => {
     const repo = tempRepo();
     fakeTools();
-    const skill = readFileSync(join(import.meta.dirname, '..', 'plugins', 'scanboard', 'skills', 'scanboard-fix', 'SKILL.md'), 'utf8');
+    const folder = join(import.meta.dirname, '..', 'plugins', 'scanboard', 'skills', 'scanboard-fix');
+    const skill = readFileSync(join(folder, 'SKILL.md'), 'utf8');
     const r = await init(repo, '--skill');
     const target = '.claude/skills/scanboard-fix/SKILL.md';
     expect(text(repo, target)).toBe(skill);
-    expect(r.out).toMatch(/✔ \.claude\/skills\/scanboard-fix\/SKILL\.md: the skill, copied/);
+    // every reference SKILL.md links to is there
+    const links = [...skill.matchAll(/\]\((references\/[\w.-]+\.md)\)/g)].map((m) => m[1]);
+    expect(new Set(links).size).toBe(5);
+    for (const l of links) expect(text(repo, `.claude/skills/scanboard-fix/${l}`)).toBe(readFileSync(join(folder, l), 'utf8'));
+    expect(r.out).toMatch(/✔ \.claude\/skills\/scanboard-fix\/: the skill and its references, copied/);
     expect(r.out).not.toMatch(/The scanboard-fix skill \(Claude Code\)/);
 
     writeFileSync(join(repo, target), 'old copy');

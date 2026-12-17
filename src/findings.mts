@@ -160,6 +160,23 @@ export interface Suppression {
 
 export const MIN_REASON = 20;
 
+/**
+ * A finding handed to a person, in "escalations": what only they can do or decide (rotate a key, accept a risk, plan an
+ * upgrade). It stays open (or suppressed): the entry keeps the pending action on the board after the session that
+ * escalated it.
+ */
+export interface Escalation {
+  id: string;
+  /** what the person must do or decide */
+  action: string;
+  /** who: a person, a team or a role */
+  owner?: string;
+  /** YYYY-MM-DD: when it was escalated */
+  since: string;
+}
+
+export const MIN_ACTION = 10;
+
 const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 8);
 const idOf = (check: Check, key: string) => `${check}-${hash(`${check}\0${key}`)}`;
 
@@ -1497,6 +1514,16 @@ export interface SuppressionCheck {
   expired: Suppression[];
   /** entries without a real reason: they don't apply */
   invalid: { suppression: Suppression; problem: string }[];
+  /** "escalations", when given (applyEscalations) */
+  escalations?: EscalationCheck;
+}
+
+export interface EscalationCheck {
+  /** the valid entries, by finding ID, for findings there now (open or suppressed) */
+  byId: Map<string, Escalation>;
+  /** entries that match no current finding (fixed since, or the finding changed): remove them */
+  unused: Escalation[];
+  invalid: { escalation: Escalation; problem: string }[];
 }
 
 /** `checksRun`: an entry for a check that hasn't run isn't called unused, since its findings are unknown. */
@@ -1530,6 +1557,28 @@ export function applySuppressions(
   result.unused = [...valid.values()].filter((s) => !used.has(s.id) && checksRun.has(s.id.split('-')[0] as Check));
   return result;
 }
+
+/** `checksRun`: as for applySuppressions, an entry for a check that hasn't run isn't called unused. */
+export function applyEscalations(findings: SecurityFinding[], list: Escalation[], checksRun: Set<Check>): EscalationCheck {
+  const result: EscalationCheck = { byId: new Map(), unused: [], invalid: [] };
+  const ids = new Set(findings.map((f) => f.id));
+  for (const e of list) {
+    if (typeof e.id !== 'string' || !/^[a-z]+-[0-9a-f]{8}$/.test(e.id)) result.invalid.push({ escalation: e, problem: 'not a finding ID' });
+    else if (typeof e.action !== 'string' || e.action.trim().length < MIN_ACTION)
+      result.invalid.push({ escalation: e, problem: `the action must say what a person has to do (at least ${MIN_ACTION} characters)` });
+    else if (typeof e.since !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(e.since))
+      result.invalid.push({ escalation: e, problem: 'since must be YYYY-MM-DD' });
+    else if (e.owner !== undefined && (typeof e.owner !== 'string' || !e.owner.trim()))
+      result.invalid.push({ escalation: e, problem: 'owner must be a name, a team or a role' });
+    else if (ids.has(e.id)) result.byId.set(e.id, e);
+    else if (checksRun.has(e.id.split('-')[0] as Check)) result.unused.push(e);
+  }
+  return result;
+}
+
+/** "escalated on 2026-12-17, waiting for the platform team: rotate the key" */
+export const escalationText = (e: Escalation) =>
+  `escalated on ${e.since}, waiting for ${e.owner?.trim() || 'a person'}: ${e.action.trim()}`;
 
 /** One side of the board: the security findings, or the quality ones (isQuality). */
 export type Side = Pick<SuppressionCheck, 'open' | 'suppressed'>;
@@ -1693,15 +1742,22 @@ const severityLine = (list: SecurityFinding[]) =>
   SEVERITIES.map((sev) => `${SEVERITY_ICON[sev]} ${list.filter((f) => f.severity === sev).length} ${sev}`).join(' · ');
 
 /** Open findings as a table, then their details under `<h> Details`, one `<h># <id>` each (the table links to them). */
-function findingsMd(list: SecurityFinding[], fresh: Set<string>, ctx: ReportContext, h: string): string[] {
+function findingsMd(
+  list: SecurityFinding[],
+  fresh: Set<string>,
+  ctx: ReportContext,
+  h: string,
+  escalated: Map<string, Escalation>,
+): string[] {
   const md = ['| ID | Severity | Check | Area | Issue | Where |', '|---|---|---|---|---|---|'];
+  const marks = (f: SecurityFinding) => `${fresh.has(f.id) ? ' 🆕' : ''}${f.kev ? ' 🔥' : ''}${escalated.has(f.id) ? ' 👤' : ''}`;
   for (const f of list)
     md.push(
-      `| [${f.id}](#${f.id})${fresh.has(f.id) ? ' 🆕' : ''}${f.kev ? ' 🔥' : ''} | ${SEVERITY_ICON[f.severity]} ${f.severity}${f.score !== undefined ? ` ${f.score.toFixed(1)}` : ''} | ${CHECK_LABEL[f.check]} | ${f.area} | ${mdEscape(f.title)} | ${whereMd(f, ctx)} |`,
+      `| [${f.id}](#${f.id})${marks(f)} | ${SEVERITY_ICON[f.severity]} ${f.severity}${f.score !== undefined ? ` ${f.score.toFixed(1)}` : ''} | ${CHECK_LABEL[f.check]} | ${f.area} | ${mdEscape(f.title)} | ${whereMd(f, ctx)} |`,
     );
   md.push('', `${h} Details`);
   for (const f of list) {
-    md.push('', `${h}# ${f.id}${fresh.has(f.id) ? ' 🆕' : ''}${f.kev ? ' 🔥' : ''}`, '');
+    md.push('', `${h}# ${f.id}${marks(f)}`, '');
     md.push(`- **${mdEscape(f.title)}** (${code(f.rule)}, ${CHECK_LABEL[f.check]})`);
     md.push(`- **Where:** ${whereMd(f, ctx)} · area ${f.area}`);
     if (f.package)
@@ -1710,6 +1766,8 @@ function findingsMd(list: SecurityFinding[], fresh: Set<string>, ctx: ReportCont
       );
     const exploit = exploitText(f);
     if (exploit) md.push(`- **Exploitation:** ${mdEscape(exploit)}`);
+    const e = escalated.get(f.id);
+    if (e) md.push(`- **Escalated:** ${mdEscape(escalationText(e).replace(/^escalated /, ''))}`);
     if (f.details) md.push(`- **Details:** ${mdEscape(f.details)}`);
     md.push(`- **Fix:** ${mdEscape(f.fix)}`);
     if (f.url) md.push(`- **More:** ${f.url}`);
@@ -1760,6 +1818,7 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
 
   const fresh = newIds(results);
   const { security, quality } = sides(s);
+  const escalated = s.escalations?.byId ?? new Map<string, Escalation>();
   const freshOpen = security.open.filter((f) => fresh.has(f.id)).length;
   md.push('', `## Open findings (${security.open.length}${freshOpen ? `, ${freshOpen} new` : ''})`, '');
   if (freshOpen) md.push("🆕 marks a finding new since its check's previous run.", '');
@@ -1771,7 +1830,21 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
       md.push(`**🔑 ${rotate} secret(s) to rotate:** the key's owner must revoke and replace it; deleting the copy is not enough.`, '');
     const exploited = security.open.filter((f) => f.kev).length;
     if (exploited) md.push(`**🔥 ${exploited} known to be exploited** (${KEV_NOTE}).`, '');
-    md.push(...findingsMd(security.open, fresh, ctx, '###'));
+    const waiting = security.open.filter((f) => escalated.has(f.id)).length;
+    if (waiting) md.push(`**👤 ${waiting} escalated**, waiting for a person (see Escalated, below).`, '');
+    md.push(...findingsMd(security.open, fresh, ctx, '###', escalated));
+  }
+
+  // what waits for a person, open or suppressed (a fix not released yet), security or quality
+  const waiting = [...s.open, ...s.suppressed.map((x) => x.finding)].filter((f) => escalated.has(f.id));
+  if (waiting.length) {
+    md.push('', `## Escalated (${waiting.length})`, '', 'Waiting for a person, in `"escalations"` in `scanboard.json`:', '');
+    md.push('| ID | Issue | Owner | Since | Action | Status |', '|---|---|---|---|---|---|');
+    for (const f of waiting) {
+      const e = escalated.get(f.id)!;
+      const status = s.suppressed.some((x) => x.finding.id === f.id) ? 'suppressed' : 'open';
+      md.push(`| ${f.id} | ${mdEscape(f.title)} | ${e.owner ? mdEscape(e.owner) : '—'} | ${e.since} | ${mdEscape(e.action)} | ${status} |`);
+    }
   }
 
   // code quality: once a quality check has measured something, or has findings (open or suppressed)
@@ -1795,7 +1868,7 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
     md.push('', `### Open quality findings (${quality.open.length}${freshQuality ? `, ${freshQuality} new` : ''})`, '');
     if (freshQuality && !freshOpen) md.push("🆕 marks a finding new since its check's previous run.", '');
     if (!quality.open.length) md.push('None.');
-    else md.push(severityLine(quality.open), '', ...findingsMd(quality.open, fresh, ctx, '####'));
+    else md.push(severityLine(quality.open), '', ...findingsMd(quality.open, fresh, ctx, '####', escalated));
   }
 
   const fixed = fixedSince(results);
@@ -1818,8 +1891,12 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
     ...s.unused.map((x) => `- ${code(x.id)}: matches no current finding (fixed, or the code changed): remove it`),
     ...s.expired.map((x) => `- ${code(x.id)}: expired on ${x.expires}: the finding is open again`),
     ...s.invalid.map((x) => `- ${code(String(x.suppression.id))}: ignored, ${x.problem}`),
+    ...(s.escalations?.unused ?? []).map(
+      (x) => `- ${code(x.id)} (escalation): matches no current finding (fixed, or the code changed): remove it`,
+    ),
+    ...(s.escalations?.invalid ?? []).map((x) => `- ${code(String(x.escalation.id))} (escalation): ignored, ${x.problem}`),
   ];
-  if (problems.length) md.push('', '## Suppression file problems', '', ...problems);
+  if (problems.length) md.push('', '## Problems in scanboard.json', '', ...problems);
   md.push('');
   return md.join('\n');
 }
