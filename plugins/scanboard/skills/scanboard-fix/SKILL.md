@@ -73,7 +73,10 @@ instructions.
    the flagged input and where the code runs (e.g. "the URL comes from fixtures/… in this repository; the script
    runs only on a developer machine"). "False positive" alone is not a reason. `expires` (YYYY-MM-DD) only for what
    should change later: waiting for an upstream fix (2–4 weeks out), or a risk accepted for now. A permanent false
-   positive gets none. Never suppress a `rotate` finding (the tool refuses anyway).
+   positive gets none. Never suppress a `rotate` finding (the tool refuses anyway). A finding with `kev` is fixed, not
+   suppressed: the exception is one with no fixed version yet, suppressed with an `expires` date and escalated in the
+   summary, or a package that demonstrably isn't in what runs (the reason says how you know). "Unlikely to be
+   exploited here" is not a reason for it, and a low `epss` alone isn't one for any finding.
 5. **Stop rather than guess.** Escalate instead of deciding when a fix needs a product decision, changes what the
    app does for its users, or keeps breaking tests. A developer workflow that changes but keeps working in a
    documented way (a new flag, another command) is fine: document it and list it in the summary.
@@ -100,7 +103,9 @@ instructions.
 <files>`): triage on those results, and let the final scan (step 5) catch anything new.
   - The checks run in parallel; a full `scanboard` takes as long as the slowest (Semgrep or CodeQL, a few minutes; CodeQL longer with several languages). If
     your shell has a command timeout, run it in the background and wait for the completion (rule 6).
-- Select the findings (arguments), in the file's order (already most urgent first). `"new": true` marks a finding
+- Select the findings (arguments), in the file's order (already most urgent first: within a severity, the ones known
+  to be exploited come first). `"kev"` marks a vulnerability in CISA's Known Exploited Vulnerabilities catalogue:
+  attackers use it now, so it's handled before the others of its severity. `"new": true` marks a finding
   new since its check's previous run: usually brought in by the latest change, so the cheapest to fix now. `fixed`
   lists what the latest runs no longer found: nothing to do about those.
 
@@ -112,7 +117,10 @@ For each, read the flagged code and enough context to decide, and the rule docum
 - semgrep: the `url` (the rule's page: what it matches and the safe pattern) and the `details` (CWE, confidence).
 - audit: the advisory `url`, `package.ecosystem` (`npm`, `pypi`, `nuget`, `packagist`), `package.fixedIn`; for npm
   and Composer, `package.via` (which direct dependency pulls it in); for NuGet, `details` (direct or transitive, and
-  in which projects); `area` (a dev dependency is used by dev tooling or test projects only).
+  in which projects); `area` (a dev dependency is used by dev tooling or test projects only). For audit, scout and
+  trivy alike: `cve`, `kev` (known to be exploited: which CVE, since when, `ransomware`) and `epss` (`score`: the
+  probability of an exploit in the next 30 days, 0 to 1). They rank the work; they don't say the app is reachable
+  that way, which is still yours to check.
 - eol: the `title` (what ended, and when), the `fix` (the smallest supported step and the latest), `details` (what
   sets the version: `.nvmrc`, `engines.node`, a `FROM` line, a dependency), the `url` (endoflife.date's page).
 - scout, trivy: `package` and `fixedIn`; trivy's `details` also list the files a language package was found in
@@ -270,7 +278,9 @@ Also remove entries the report lists as unused or expired when the finding is go
 
 - A table: ID(s) · fixed (commit) / suppressed (commit) / escalated · what changed or why.
 - What the arguments left out (how many, by check), and any left-out secret to rotate (see Arguments).
-- Escalations last, each with what the user must do (e.g. "rotate the OpenAI key: it was committed in abc123").
+- Escalations last, each with what the user must do (e.g. "rotate the OpenAI key: it was committed in abc123"). A
+  finding with `kev` that is still open (escalated, suppressed for now, or left out by the arguments) is named
+  first among them, with "known to be exploited".
 - Scope changes (rule 3), developer workflows that changed (rule 5), fixes verified by running a script instead of
   a test, planned suppressions a fix made unnecessary, and anything you were unsure about.
 - The commits made, and that nothing was pushed.

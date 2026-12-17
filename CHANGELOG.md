@@ -2,8 +2,32 @@
 
 ## Unreleased
 
+### Added
+
+- **Known to be exploited: KEV and EPSS.** A severity says what an attack could do, not whether anyone attacks.
+  `audit`, `scout` and `trivy` now add to each vulnerability its CVEs (`cve` in `findings.json`) and, for them:
+  `kev`, when it's in CISA's Known Exploited Vulnerabilities catalogue (the CVE, the day it was listed, whether
+  ransomware campaigns use it), and `epss`, FIRST's probability that it's exploited in the next 30 days, with its
+  percentile. A listed finding is marked "exploited" in `report.html` (with a banner and a filter), 🔥 in `report.md`,
+  and in the terminal's summary; both are in each finding's details, in `findings.sarif` (the result's properties) and
+  in `assessment.cdx.json` (properties, and a GHSA's CVEs as its references). `scanboard assessment` counts the
+  exploited ones in the executive summary, marks them in its tables, says which CVE and since when in each
+  vulnerability's details, and explains both in the risk appendix. The scanboard-fix skill fixes them first and
+  doesn't suppress one as unlikely.
+- **Where they come from.** Both catalogues are downloaded whole, so nothing about the project leaves the machine (KEV
+  about 2 MB from cisa.gov, or its copy in CISA's GitHub repository; EPSS about 3 MB), only when a check found a
+  vulnerability with a CVE, and cached for a day in `<dataDir>/security/` (`kev.json`, `epss.csv.gz`). Offline, an
+  older copy is used and the check's target says so; without one, the findings go without. npm, yarn 4 and bun report
+  advisories without their CVE: OSV is asked for it by the GHSA alone, as it already is for the severities of Python,
+  .NET and PHP advisories (new in "What leaves your machine": advisory IDs for node projects and image packages too).
+  A check's result has what was known when it ran: run `audit` (and `scout` or `trivy`) again to get them on findings
+  from an earlier version.
+
 ### Changed
 
+- **The order of the board** is now: severity, then known to be exploited, then area, then EPSS, then score (it was
+  severity, area, score): `findings.json`'s order too, which the scanboard-fix skill follows. Severities, finding IDs
+  and the exit code are unchanged.
 - **Semgrep's image is pinned by digest** (`semgrep/semgrep:1.188.0@sha256:…`), as Trivy's, syft's and SonarQube's
   are: it was the latest, pulled at each run, into a container that has the sources mounted and the network on. It's
   pulled once; a scan with the image there no longer asks Docker Hub. When it's missing and can't be pulled, the check

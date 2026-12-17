@@ -144,6 +144,9 @@ function run(all: Entry[], driver: { name: string; version?: string; information
       location: f.location,
       ...(f.package ? { package: f.package } : {}),
       ...(f.rotate ? { rotate: true } : {}),
+      ...(f.cve ? { cve: f.cve } : {}),
+      ...(f.kev ? { kev: f.kev } : {}),
+      ...(f.epss ? { epss: f.epss } : {}),
     },
   }));
   return {

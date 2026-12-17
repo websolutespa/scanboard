@@ -15,6 +15,7 @@
  * Kept free of side effects so it can be tested (test/report-html.test.ts).
  */
 import { createHash } from 'node:crypto';
+import { epssText, kevText } from './exploit.mjs';
 import { ICON_DATA_URL } from './icon.mjs';
 import {
   changesLine,
@@ -24,6 +25,7 @@ import {
   fmtMs,
   isQuality,
   isQualityCheck,
+  KEV_NOTE,
   MEASURES_NOTE,
   measureRows,
   newIds,
@@ -180,11 +182,12 @@ function finding(f: SecurityFinding, ctx: HtmlReportContext, isNew: boolean, sup
     data-check="${f.check}"
     data-area="${f.area}"
     data-new="${isNew ? 'new' : 'seen'}"
+    data-exploited="${f.kev ? 'kev' : 'no'}"
   >
     <summary>
       <span class="sev sev-${f.severity}">${SEVERITY_LABEL[f.severity]}${f.score !== undefined ? ` ${f.score.toFixed(1)}` : ''}</span>
       <span class="title"
-        >${f.title}${isNew ? html` <span class="new" title="New since its check's previous run">new</span>` : ''}${f.rotate ? html` <span class="rotate">rotate</span>` : ''}</span
+        >${f.title}${isNew ? html` <span class="new" title="New since its check's previous run">new</span>` : ''}${f.kev ? html` <span class="exploited" title="In CISA's catalogue of Known Exploited Vulnerabilities">exploited</span>` : ''}${f.rotate ? html` <span class="rotate">rotate</span>` : ''}</span
       >
       <span class="meta"><code>${f.id}</code> · ${CHECK_LABEL[f.check]} · ${f.area} · <span class="loc">${f.location}</span></span>
     </summary>
@@ -201,6 +204,14 @@ function finding(f: SecurityFinding, ctx: HtmlReportContext, isNew: boolean, sup
                   ${pkg.ecosystem}
                   <code>${pkg.name}@${pkg.version}</code
                   >${pkg.fixedIn ? html`, fixed in <code>${pkg.fixedIn}</code>` : ', no fix yet'}${pkg.via?.length ? html`<div class="muted">via ${pkg.via.join(' › ')}</div>` : ''}
+                </dd>`
+            : ''
+        }
+        ${
+          f.kev || f.epss
+            ? html`<dt>Exploitation</dt>
+                <dd>
+                  ${f.kev ? html`<strong>${kevText(f.kev)}</strong>` : ''}${f.kev && f.epss ? ' · ' : ''}${f.epss ? html`${epssText(f.epss)}<span class="muted">: the probability of an exploit in the next 30 days</span>` : ''}
                 </dd>`
             : ''
         }
@@ -291,7 +302,7 @@ function ruleGroup(cards: Card[], status: 'open' | 'suppressed', fresh: Set<stri
       <span class="title"
         >${first.title}
         <span class="times">×${fs.length}</span
-        >${news ? html` <span class="new" title="New since their check's previous run">${news} new</span>` : ''}${fs.some((f) => f.rotate) ? html` <span class="rotate">rotate</span>` : ''}</span
+        >${news ? html` <span class="new" title="New since their check's previous run">${news} new</span>` : ''}${fs.some((f) => f.kev) ? html` <span class="exploited" title="In CISA's catalogue of Known Exploited Vulnerabilities">exploited</span>` : ''}${fs.some((f) => f.rotate) ? html` <span class="rotate">rotate</span>` : ''}</span
       >
       <span class="meta">${CHECK_LABEL[first.check]} · <code>${first.rule}</code> · ${groupCount(fs)}</span>
     </summary>
@@ -380,6 +391,14 @@ function board(
           ? chips('new', 'Previous run', [
               { value: 'new', text: 'New' },
               { value: 'seen', text: 'Seen before' },
+            ])
+          : ''
+      }
+      ${
+        all.some((f) => f.kev)
+          ? chips('exploited', 'Exploitation', [
+              { value: 'kev', text: 'Known exploited' },
+              { value: 'no', text: 'Not known' },
             ])
           : ''
       }
@@ -482,6 +501,7 @@ export function renderHtmlReport(
   const { security, quality } = sides(s);
   const running = CHECKS.filter((c) => ctx.running?.[c] !== undefined);
   const rotate = security.open.filter((f) => f.rotate).length;
+  const exploited = security.open.filter((f) => f.kev).length;
   const qualityHtml = qualitySection(results, quality, ctx);
   const fixed = fixedSince(results);
   const problems = [
@@ -500,6 +520,7 @@ export function renderHtmlReport(
     </header>
     ${running.length ? html`<p class="banner running-banner" role="status">Running: ${running.map((c) => CHECK_LABEL[c]).join(', ')}. This page reloads until they finish; until then their rows show the previous result.</p>` : ''}
     ${rotate ? html`<p class="banner rotate-banner"><strong>${rotate} secret(s) to rotate:</strong> the key's owner must revoke and replace it; deleting the copy is not enough.</p>` : ''}
+    ${exploited ? html`<p class="banner exploited-banner"><strong>${exploited} known to be exploited:</strong> ${KEV_NOTE}.</p>` : ''}
     <section class="tiles" aria-label="Open security findings by severity">
       ${SEVERITIES.map((sev) => html`<div class="tile sev-${sev}"><span class="n">${security.open.filter((f) => f.severity === sev).length}</span><span>${SEVERITY_LABEL[sev]}</span></div>`)}
     </section>
@@ -609,7 +630,7 @@ td.id code { white-space: nowrap; overflow-wrap: normal; }
 .muted { color: var(--muted); }
 .banner { margin: 16px 0 0; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border); }
 .running-banner { background: var(--warn-bg); }
-.rotate-banner { background: var(--danger-bg); }
+.rotate-banner, .exploited-banner { background: var(--danger-bg); }
 .tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 20px; }
 .tile { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; }
 .tile .n { font-size: 1.6rem; font-weight: 650; line-height: 1.2; }
@@ -674,7 +695,7 @@ button { font: inherit; }
 .sev-critical.sev { color: var(--critical); background: var(--critical-bg); } .sev-high.sev { color: var(--high); background: var(--high-bg); }
 .sev-medium.sev { color: var(--medium); background: var(--medium-bg); } .sev-low.sev { color: var(--low); background: var(--low-bg); }
 .sev-note.sev { color: var(--note); background: var(--note-bg); }
-.rotate { font-size: 0.72rem; font-weight: 650; text-transform: uppercase; padding: 1px 6px; border-radius: 4px; color: var(--critical); background: var(--critical-bg); }
+.rotate, .exploited { font-size: 0.72rem; font-weight: 650; text-transform: uppercase; padding: 1px 6px; border-radius: 4px; color: var(--critical); background: var(--critical-bg); }
 .body { padding: 10px 12px 12px; }
 dl { display: grid; grid-template-columns: 90px 1fr; gap: 6px 12px; margin: 0; }
 dt { color: var(--muted); font-size: 0.85rem; padding-top: 2px; }

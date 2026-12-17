@@ -1,6 +1,7 @@
 /**
  * OSV (https://osv.dev), to fill what an ecosystem's own audit tool leaves out: the severity of a Python advisory
- * (pip-audit gives none), the fixed version of a NuGet one (`dotnet list package --vulnerable` gives none).
+ * (pip-audit gives none), the fixed version of a NuGet one (`dotnet list package --vulnerable` gives none), the CVEs
+ * of a GHSA whose tool names none (npm, yarn 4, bun: exploit.mts looks KEV and EPSS up by them).
  *
  * Only advisory IDs leave the machine (GET /v1/vulns/<id>), never a package list. Answers are cached for 7 days in
  * <dataDir>/security/osv-cache.json; unreachable, a lookup gives nothing and the finding says so, never an error.

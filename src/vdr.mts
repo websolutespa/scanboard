@@ -5,7 +5,8 @@
  *
  * Each component once, by its package URL (the tool's, for an image's packages; built from the ecosystem otherwise),
  * each version it's installed at; each finding a vulnerability: its advisory as the ID, the tool's rating and score,
- * its CWEs, the fix as the recommendation, the component and version it affects. Its analysis says what the project
+ * its CWEs, the fix as the recommendation, the component and version it affects; the CVEs it's also known by as its
+ * references, and what is known of its exploitation (CISA's KEV, FIRST's EPSS) as properties. Its analysis says what the project
  * did about it, VEX-style: an open finding is in triage (with "update" as the response when a fixed version exists);
  * an accepted one (a suppression) is "will not fix", its reason as the detail. Findings in the code aren't
  * components: they're in findings.sarif. Pure: tested in test/vdr.test.ts.
@@ -27,6 +28,8 @@ export interface VdrVulnerability {
   'bom-ref': string;
   id: string;
   source?: { name: string; url?: string };
+  /** the same vulnerability under its other IDs: the CVEs of a GHSA */
+  references?: { id: string; source: { name: string; url?: string } }[];
   ratings: { source?: { name: string }; score?: number; severity: 'critical' | 'high' | 'medium' | 'low' | 'info' }[];
   cwes?: number[];
   description: string;
@@ -106,10 +109,12 @@ export function vdrOf(data: FindingsFile, ctx: VdrContext): Vdr {
     });
     const owasp = owaspOf(f);
     const url = webUrl(f.url);
+    const others = (f.cve ?? []).filter((c) => c.toUpperCase() !== f.rule.toUpperCase());
     return {
       'bom-ref': f.id,
       id: f.rule,
       source: sourceOf(f.rule) ?? (url ? { name: CHECK_LABEL[f.check], url } : undefined),
+      ...(others.length ? { references: others.map((id) => ({ id, source: sourceOf(id)! })) } : {}),
       ratings: [{ source: { name: tools.get(f.check) ?? CHECK_LABEL[f.check] }, score: f.score, severity: SEVERITY[f.severity] }],
       ...(f.cwe?.length ? { cwes: f.cwe.map((c) => Number(c.slice(4))) } : {}),
       description: f.title,
@@ -129,6 +134,15 @@ export function vdrOf(data: FindingsFile, ctx: VdrContext): Vdr {
         { name: 'scanboard:area', value: f.area },
         ...(p.fixedIn ? [{ name: 'scanboard:fixed-in', value: p.fixedIn }] : []),
         ...(owasp ? [{ name: 'scanboard:owasp', value: owasp }] : []),
+        ...(f.kev
+          ? [{ name: 'scanboard:kev', value: [f.kev.cve, f.kev.added, f.kev.ransomware ? 'ransomware' : ''].filter(Boolean).join(' ') }]
+          : []),
+        ...(f.epss
+          ? [
+              { name: 'scanboard:epss', value: String(f.epss.score) },
+              { name: 'scanboard:epss-percentile', value: String(f.epss.percentile) },
+            ]
+          : []),
         ...(f.new ? [{ name: 'scanboard:new', value: 'true' }] : []),
       ],
     };

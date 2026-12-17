@@ -21,6 +21,7 @@ import {
 } from './composer.mjs';
 import type { DotnetVulnerability } from './dotnet.mjs';
 import { parseRange, satisfies, versionParts, type EolHit, type EolRelease } from './eol.mjs';
+import { exploitText, withCve, type Epss, type Kev } from './exploit.mjs';
 import {
   coverageText,
   type CoverageReport,
@@ -90,6 +91,12 @@ export interface SecurityFinding {
   details?: string;
   /** the weaknesses the tool names, "CWE-79" (owasp.mts maps them to an OWASP Top 10 category) */
   cwe?: string[];
+  /** the CVEs a vulnerability in a package is known by: what KEV and EPSS go by (exploit.mts) */
+  cve?: string[];
+  /** in CISA's catalogue of Known Exploited Vulnerabilities: attackers use it now, whatever its severity */
+  kev?: Kev;
+  /** FIRST's EPSS for its CVE (the highest of several): the probability of exploitation in the next 30 days */
+  epss?: Epss;
   /** about code quality (maintainability, reliability), not security: on the quality side, never counted for the exit code */
   quality?: boolean;
 }
@@ -578,6 +585,7 @@ export function fromAudit(report: AuditReport, prodIds: Set<string>, manager: 'p
             : `${isDirect ? `Upgrade ${a.module_name} to ${patched}, and the` : 'Upgrade the'} dependency that pulls it in (${via.join(', ')}) to a release with ${a.module_name} ${patched}; if there's none yet, ${OVERRIDE[manager](a.module_name, patched)} and run the tests.`,
       url: a.url,
       ...withCwe(group.flatMap((g) => [g.cwe ?? []].flat())),
+      ...withCve(cves),
       details: [cves.join(', '), vulnerable ? `vulnerable: ${vulnerable}` : '', paths.slice(0, 3).join(' · ')].filter(Boolean).join(' · '),
     };
   });
@@ -823,6 +831,7 @@ export function fromPipAudit(
             }[source],
         url: `https://osv.dev/vulnerability/${rule}`,
         ...withCwe(records.flatMap((r) => r.cwe ?? [])),
+        ...withCve(cves),
         details: [
           cves.join(', '),
           `pinned ${dep.version ?? '?'}`,
@@ -888,6 +897,7 @@ export function fromDotnetAudit(
           : `Upgrade the package that pulls in ${name} to a release with ${fixedIn} or later; if there's none yet, add a direct PackageReference to ${name} ${fixedIn}. Then build and run the tests.`,
       url: first.advisoryUrl,
       ...withCwe(info?.cwe),
+      ...withCve(info?.aliases ?? []),
       details: [
         `${direct ? 'direct' : 'transitive'} dependency of ${projects.map(relative).join(', ')}`,
         frameworks.join(', '),
@@ -961,6 +971,7 @@ export function fromComposerAudit(
           : `Upgrade ${name} to ${fixedIn} or later: composer update ${name} --with-dependencies; if ${via.join(', ')} holds it back (composer why ${name} shows how), upgrade that one. Then run the tests.`,
       url: ghsa ? `https://github.com/advisories/${ghsa}` : (a.link ?? `https://packagist.org/security-advisories/${a.advisoryId}`),
       ...withCwe(records.flatMap((r) => r.cwe ?? [])),
+      ...withCve([a.cve ?? undefined, ...records.flatMap((r) => r.aliases)]),
       details: [
         [a.cve !== rule ? a.cve : '', a.advisoryId].filter(Boolean).join(', '),
         `locked ${version ?? '?'}`,
@@ -1439,6 +1450,8 @@ export function measureRows(m: SonarMeasures, coverageReports?: CoverageReport[]
 }
 
 /** What the quality section says about itself, in both reports. */
+/** What "known to be exploited" means, for the reports' banners. */
+export const KEV_NOTE = "in CISA's catalogue of Known Exploited Vulnerabilities: attackers use them now, so fix these first";
 export const QUALITY_NOTE =
   "Maintainability and reliability, from SonarQube and CodeQL's code-quality queries: these findings never decide the exit code (--fail-on and --baseline leave them out). SonarQube's security issues are with the security findings.";
 export const MEASURES_NOTE = 'Ratings go from A (best) to E; technical debt is in 8-hour days.';
@@ -1466,11 +1479,16 @@ export function changesLine(c: Changes | undefined): string {
 
 const AREA_RANK: Area[] = ['app', 'prod-dependency', 'image', 'git-history', 'config', 'scripts', 'dev-dependency', 'tests'];
 
-/** Most urgent first: severity, then where (what the running app exposes before dev tooling), then score. */
+/**
+ * Most urgent first: severity; then what is known to be exploited (KEV); then where (what the running app exposes
+ * before dev tooling); then how likely an exploit is (EPSS); then the score.
+ */
 export function byPriority(a: SecurityFinding, b: SecurityFinding): number {
   return (
     SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) ||
+    Number(!!b.kev) - Number(!!a.kev) ||
     AREA_RANK.indexOf(a.area) - AREA_RANK.indexOf(b.area) ||
+    (b.epss?.score ?? 0) - (a.epss?.score ?? 0) ||
     (b.score ?? 0) - (a.score ?? 0) ||
     a.location.localeCompare(b.location)
   );
@@ -1534,17 +1552,19 @@ function findingsMd(list: SecurityFinding[], fresh: Set<string>, ctx: ReportCont
   const md = ['| ID | Severity | Check | Area | Issue | Where |', '|---|---|---|---|---|---|'];
   for (const f of list)
     md.push(
-      `| [${f.id}](#${f.id})${fresh.has(f.id) ? ' 🆕' : ''} | ${SEVERITY_ICON[f.severity]} ${f.severity}${f.score !== undefined ? ` ${f.score.toFixed(1)}` : ''} | ${CHECK_LABEL[f.check]} | ${f.area} | ${mdEscape(f.title)} | ${whereMd(f, ctx)} |`,
+      `| [${f.id}](#${f.id})${fresh.has(f.id) ? ' 🆕' : ''}${f.kev ? ' 🔥' : ''} | ${SEVERITY_ICON[f.severity]} ${f.severity}${f.score !== undefined ? ` ${f.score.toFixed(1)}` : ''} | ${CHECK_LABEL[f.check]} | ${f.area} | ${mdEscape(f.title)} | ${whereMd(f, ctx)} |`,
     );
   md.push('', `${h} Details`);
   for (const f of list) {
-    md.push('', `${h}# ${f.id}${fresh.has(f.id) ? ' 🆕' : ''}`, '');
+    md.push('', `${h}# ${f.id}${fresh.has(f.id) ? ' 🆕' : ''}${f.kev ? ' 🔥' : ''}`, '');
     md.push(`- **${mdEscape(f.title)}** (${code(f.rule)}, ${CHECK_LABEL[f.check]})`);
     md.push(`- **Where:** ${whereMd(f, ctx)} · area ${f.area}`);
     if (f.package)
       md.push(
         `- **Package:** ${f.package.ecosystem} ${code(`${f.package.name}@${f.package.version}`)}${f.package.fixedIn ? `, fixed in ${code(f.package.fixedIn)}` : ', no fix yet'}`,
       );
+    const exploit = exploitText(f);
+    if (exploit) md.push(`- **Exploitation:** ${mdEscape(exploit)}`);
     if (f.details) md.push(`- **Details:** ${mdEscape(f.details)}`);
     md.push(`- **Fix:** ${mdEscape(f.fix)}`);
     if (f.url) md.push(`- **More:** ${f.url}`);
@@ -1604,6 +1624,8 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
     md.push(severityLine(security.open), '');
     if (rotate)
       md.push(`**🔑 ${rotate} secret(s) to rotate:** the key's owner must revoke and replace it; deleting the copy is not enough.`, '');
+    const exploited = security.open.filter((f) => f.kev).length;
+    if (exploited) md.push(`**🔥 ${exploited} known to be exploited** (${KEV_NOTE}).`, '');
     md.push(...findingsMd(security.open, fresh, ctx, '###'));
   }
 

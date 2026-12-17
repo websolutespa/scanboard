@@ -8,7 +8,7 @@ import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditReport } from '../src/findings.mjs';
 import { calls, fakeTools, tempRepo, tool, type Call, type Handler, type Reply } from './harness.mjs';
-import { argAfter, config, fixture, isolate, json, results, sample, scan, security } from './run-helpers.mjs';
+import { argAfter, butExploit, config, fixture, isolate, json, results, sample, scan, security } from './run-helpers.mjs';
 
 vi.mock('node:child_process', async (real) => (await import('./harness.mjs')).childProcessMock(await real()));
 
@@ -719,5 +719,82 @@ describe('several projects', () => {
     const started = new Set(calls().map((c) => basename(c.cmd)));
     for (const name of ['pnpm', 'npm', 'yarn', 'bun', 'composer']) expect(started).toContain(name);
     expect(started).not.toContain('cmd.exe');
+  });
+});
+
+describe('exploitation: KEV and EPSS', () => {
+  const node = () => tempRepo({ 'package.json': '{}', 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n" });
+  type Marked = { id: string; rule: string; cve?: string[]; kev?: object; epss?: { score: number; percentile: number } };
+  const marked = (repo: string) => json(security(repo, 'findings.json')).open as Marked[];
+
+  it("each advisory's CVE (OSV asked for a GHSA without one), its EPSS, the listed one said so; a day's cache", async () => {
+    const repo = node();
+    fakeTools(...pnpm());
+    env.fetch().kev = ['CVE-2023-44270'];
+    const r = await scan(repo, ['audit']);
+    expect(r.code).toBe(1);
+    const [esbuild, postcss] = marked(repo);
+    // severity still first: the high one, then the medium one that is exploited
+    expect(esbuild).toMatchObject({ rule: 'GHSA-67mh-4wv8-2f99' });
+    expect(esbuild.cve ?? esbuild.kev ?? esbuild.epss).toBeUndefined();
+    expect(postcss).toMatchObject({
+      rule: 'GHSA-7fh5-64p2-3v2j',
+      cve: ['CVE-2023-44270'],
+      kev: { cve: 'CVE-2023-44270', added: '2026-11-03' },
+    });
+    expect(postcss.epss!.score).toBeGreaterThan(0);
+    expect(postcss.epss!.percentile).toBeLessThanOrEqual(1);
+    // nothing to say in the target when both were read
+    expect(audit(repo).target).toBe('dependencies in pnpm-lock.yaml');
+    expect(env.fetch().urls).toEqual([
+      'https://api.osv.dev/v1/vulns/GHSA-67mh-4wv8-2f99',
+      expect.stringMatching(/^https:\/\/www\.cisa\.gov\/.*known_exploited_vulnerabilities\.json$/),
+      'https://epss.empiricalsecurity.com/epss_scores-current.csv.gz',
+    ]);
+    expect(butExploit(env.fetch().urls)).toHaveLength(1);
+    expect(existsSync(security(repo, 'kev.json')) && existsSync(security(repo, 'epss.csv.gz'))).toBe(true);
+
+    expect(r.out).toMatch(/PostCSS line return parsing error · postcss@8\.4\.14 {2}\(exploited\)/);
+    expect(r.out).toMatch(/🔥 1 known to be exploited \(in CISA's catalogue of Known Exploited Vulnerabilities/);
+    const md = readFileSync(security(repo, 'report.md'), 'utf8');
+    expect(md).toMatch(/\*\*🔥 1 known to be exploited\*\*/);
+    expect(md).toMatch(/- \*\*Exploitation:\*\* known to be exploited: CVE-2023-44270 in CISA's KEV catalogue since 2026-11-03 · EPSS /);
+    const page = readFileSync(security(repo, 'report.html'), 'utf8');
+    expect(page).toContain('<span class="exploited"');
+    expect(page).toContain('data-exploited="kev"');
+
+    // again the same day: the cached catalogues and OSV's cached answer, nothing downloaded
+    fakeTools(...pnpm());
+    await scan(repo, ['audit']);
+    expect(env.fetch().urls).toHaveLength(3);
+    expect(marked(repo)[1].kev).toBeDefined();
+  });
+
+  it('the catalogues unreachable: the findings with their CVE only, the target says why, the exit code as ever', async () => {
+    const repo = node();
+    fakeTools(...pnpm());
+    env.fetch().exploit = 'offline';
+    const r = await scan(repo, ['audit']);
+    expect(r.code).toBe(1);
+    expect(audit(repo)).toMatchObject({
+      status: 'findings',
+      target:
+        'dependencies in pnpm-lock.yaml; KEV not read (www.cisa.gov unreachable (getaddrinfo ENOTFOUND www.cisa.gov)); EPSS not read (epss.empiricalsecurity.com unreachable (getaddrinfo ENOTFOUND epss.empiricalsecurity.com))',
+    });
+    const [, postcss] = marked(repo);
+    expect(postcss.cve).toEqual(['CVE-2023-44270']);
+    expect(postcss.kev ?? postcss.epss).toBeUndefined();
+    expect(r.out).not.toMatch(/known to be exploited|\(exploited\)/);
+  });
+
+  it('nothing found, or nothing with a CVE: neither catalogue is downloaded', async () => {
+    const repo = node();
+    fakeTools(...pnpm({ stdout: JSON.stringify({ advisories: {} }) }, { stdout: JSON.stringify({ advisories: {} }) }));
+    expect((await scan(repo, ['audit'])).code).toBe(0);
+    expect(env.fetch().urls).toEqual([]);
+    const noCve = { advisories: { '1102': pnpmAudit.advisories!['1102'] } };
+    fakeTools(...pnpm({ status: 1, stdout: JSON.stringify(noCve) }, { status: 1, stdout: JSON.stringify(noCve) }));
+    expect((await scan(repo, ['audit'])).code).toBe(1);
+    expect(env.fetch().urls).toEqual(['https://api.osv.dev/v1/vulns/GHSA-67mh-4wv8-2f99']);
   });
 });

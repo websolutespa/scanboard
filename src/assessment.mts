@@ -32,6 +32,7 @@ import {
   type Severity,
   type Suppression,
 } from './findings.mjs';
+import { epssText, kevText, type Epss } from './exploit.mjs';
 import { ICON_DATA_URL } from './icon.mjs';
 import { compareVersions } from './osv.mjs';
 import { cweUrl, OWASP_TOP10, owaspCategory, owaspOf } from './owasp.mjs';
@@ -135,6 +136,10 @@ export interface Issue {
   areas: Area[];
   files: number;
   fresh: number;
+  /** its findings in CISA's catalogue of Known Exploited Vulnerabilities, most urgent first */
+  exploited: Entry[];
+  /** the highest EPSS of its findings */
+  epss?: Epss;
   remediation: string;
 }
 
@@ -174,12 +179,18 @@ export function issuesOf(open: Entry[]): Issue[] {
       areas: [...new Set(list.map((f) => f.area))],
       files: new Set(list.map((f) => f.file ?? f.location)).size,
       fresh: list.filter((f) => f.new).length,
+      exploited: list.filter((f) => f.kev),
+      epss: list
+        .map((f) => f.epss)
+        .filter((e): e is Epss => !!e)
+        .sort((a, b) => b.score - a.score)[0],
       remediation: remediationOf(list, component),
     };
   });
   issues.sort(
     (a, b) =>
       rank(a.risk) - rank(b.risk) ||
+      Number(!!b.exploited.length) - Number(!!a.exploited.length) ||
       Number(isExposed(b.findings[0])) - Number(isExposed(a.findings[0])) ||
       b.findings.length - a.findings.length ||
       byPriority(a.findings[0], b.findings[0]),
@@ -417,6 +428,7 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
     },
   });
   const rotate = open.filter((f) => f.rotate).length;
+  const exploited = open.filter((f) => f.kev).length;
   const fixable = open.filter((f) => f.fixable).length;
   const fresh = open.filter((f) => f.new).length;
   b.push({
@@ -425,6 +437,11 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
       ...(open.length
         ? [
             `${plural(open.length, 'open finding')} in ${plural(issues.length, 'distinct vulnerability', 'distinct vulnerabilities')}: ${posture.exposed} in what runs in production (application code, configuration, production dependencies, the container image, the git history), ${posture.internal} in development tooling only.`,
+          ]
+        : []),
+      ...(exploited
+        ? [
+            `${plural(exploited, 'finding is', 'findings are')} known to be exploited (listed in CISA’s catalogue of Known Exploited Vulnerabilities): attackers use these weaknesses now, so they come first, whatever their rating.`,
           ]
         : []),
       ...(fixable ? [`${fixable} can be resolved by updating a component, without changing the application’s code.`] : []),
@@ -456,7 +473,7 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
         head: ['Ref.', 'Title', 'Risk', 'OWASP Top 10', 'Where', 'Count'],
         rows: issues.map((x) => [
           link(x.ref, `#${x.ref}`),
-          [x.title, x.fresh ? [' ', { tag: 'new' }] : ''],
+          [x.title, x.exploited.length ? [' ', { tag: 'exploited' }] : '', x.fresh ? [' ', { tag: 'new' }] : ''],
           risk(x.risk),
           x.category ? x.category.slice(0, 3) : '',
           x.areas.map((a) => AREA_LABEL[a]).join(', '),
@@ -559,6 +576,9 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
     },
   });
   b.push({
+    p: 'A rating says what an attack could do, not whether anyone attacks. Two public sources say that for a vulnerability with a CVE, and the findings carry both. CISA’s catalogue of Known Exploited Vulnerabilities (KEV) lists the ones with evidence of exploitation: a finding in it is marked “exploited” and comes first among those of its risk. FIRST’s Exploit Prediction Scoring System (EPSS) gives the probability that a vulnerability is exploited in the next 30 days, and its percentile among all scored vulnerabilities: among findings of the same risk in the same place, the higher comes first. Neither changes a finding’s risk.',
+  });
+  b.push({
     p: `The overall risk is the highest risk of the open findings in what runs in production: ${EXPOSED.map((a) => AREA_LABEL[a]).join(', ')}. Findings only in development tooling (tests, scripts, development dependencies) make it low at most.`,
   });
   section('C.', 'Appendix: OWASP Top 10:2025');
@@ -651,6 +671,23 @@ function issueBlocks(x: Issue): Block[] {
   const pkg = first.package;
   const facts: [string, Inline][] = [
     ['Risk', [risk(x.risk), x.score !== undefined ? ` (CVSS ${x.score.toFixed(1)})` : '']],
+    ...(x.exploited.length || x.epss
+      ? ([
+          [
+            'Exploitation',
+            [
+              x.exploited.length
+                ? [
+                    { strong: 'Known to be exploited' },
+                    `: ${x.exploited.map((f) => kevText(f.kev!).replace(/^known to be exploited: /, '')).join('; ')}.`,
+                    x.epss ? ' ' : '',
+                  ]
+                : '',
+              x.epss ? `${epssText(x.epss)}: the probability of an exploit in the next 30 days.` : '',
+            ],
+          ],
+        ] as [string, Inline][])
+      : []),
     ['OWASP Top 10', categoryInline(x.category)],
     ...(x.cwe.length ? ([['Weakness', cweLinks(x.cwe)]] as [string, Inline][]) : []),
     ['Found by', [CHECK_LABEL[x.check], x.rule ? [', rule ', x.url ? link(code(x.rule), webUrl(x.url)) : code(x.rule)] : '']],
@@ -673,7 +710,7 @@ function issueBlocks(x: Issue): Block[] {
             head: ['Advisory', 'Title', 'Risk', 'Fixed in', 'ID'],
             rows: x.findings.map((f) => [
               f.url ? link(f.rule, webUrl(f.url)) : f.rule,
-              [f.title, f.new ? [' ', { tag: 'new' }] : ''],
+              [f.title, f.kev ? [' ', { tag: 'exploited' }] : '', f.new ? [' ', { tag: 'new' }] : ''],
               risk(f.severity),
               f.package?.fixedIn ?? 'no fix yet',
               code(f.id),
@@ -787,7 +824,7 @@ tr { break-inside: avoid; }
 .risk-low { color: var(--low); background: var(--low-bg); }
 .risk-note { color: var(--note); background: var(--note-bg); }
 .tag { font-size: 0.75em; font-weight: 600; text-transform: uppercase; padding: 0 4px; border: 1px solid currentColor; border-radius: 3px; color: var(--accent); }
-.tag-rotate { color: var(--critical); }
+.tag-rotate, .tag-exploited { color: var(--critical); }
 ul, ol { margin: 6px 0 10px; padding-left: 22px; }
 li { margin: 2px 0; }
 .page-break { break-after: page; }

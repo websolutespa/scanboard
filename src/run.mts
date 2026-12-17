@@ -73,6 +73,7 @@ import { collectPins, evaluatePins, loadCatalogue } from './eol.mjs';
 import {
   applySuppressions,
   isQuality,
+  KEV_NOTE,
   isQualityCheck,
   sides,
   byPriority,
@@ -113,6 +114,7 @@ import { checkComposerReport, composerAdvisories, ghsaOf, lockedPackages, type C
 import { dotnetVulnerabilities, isTestProject, type DotnetListReport } from './dotnet.mjs';
 import { compareRuns, countedForExit, knownFromResult, saveBaseline, type Baseline } from './changes.mjs';
 import { checkNpmReport, npmAdvisories, type NpmAuditReport, type PackageLock } from './npm.mjs';
+import { addExploitData, loadFeeds, type ExploitFeeds } from './exploit.mjs';
 import { lookupOsv } from './osv.mjs';
 import { bunAdvisories, bunLockGraph, checkBunReport, parseBunLock, type BunLock } from './bun.mjs';
 import { yarnBerryAdvisories, yarnBerryGraph, yarnClassicReport, yarnNpm6Report } from './yarn.mjs';
@@ -414,6 +416,23 @@ const imagesTarget = (parts: string[], missing: string[]) =>
   [...parts, ...missing.map((n) => `image \`${n}\` not built (scanboard --build builds it): not scanned`)].join('; ');
 
 type Runner = (logFile: WriteStream) => Promise<Outcome>;
+
+/** KEV and EPSS, read once a run: the audit and the image check both ask, at the same time. */
+let exploitFeeds: Promise<ExploitFeeds> | undefined;
+
+/**
+ * A check's vulnerabilities with what is known of their exploitation (exploit.mts): their CVEs, CISA's KEV listing,
+ * FIRST's EPSS. Catalogues that couldn't be read, or are old, are named in the target; the findings stay as they are.
+ */
+async function withExploitData(outcome: Outcome): Promise<Outcome> {
+  if (!outcome.findings.length) return outcome;
+  const { findings, note } = await addExploitData(
+    outcome.findings,
+    (ghsas) => lookupOsv(ghsas, join(out, 'osv-cache.json')),
+    () => (exploitFeeds ??= loadFeeds(out)),
+  );
+  return { ...outcome, findings, target: note ? `${outcome.target}; ${note}` : outcome.target };
+}
 
 /** Each project's dependencies, with its own tool, merged into the one audit check (mergeAudit). */
 const runAudit: Runner = async (logFile) => {
@@ -1433,7 +1452,7 @@ async function runCheck(check: Check): Promise<void> {
   const logFile = openLog(check);
   let outcome: Outcome;
   try {
-    outcome = await RUNNERS[check](logFile);
+    outcome = await withExploitData(await RUNNERS[check](logFile));
   } catch (e) {
     outcome = { status: 'error', reason: (e as Error).message, target: check, findings: [] };
   }
@@ -1495,10 +1514,14 @@ const counts = (side: typeof security, ofQuality: boolean) => {
 };
 console.log(`\nOpen findings: ${counts(security, false)}`);
 for (const f of security.open.slice(0, 15))
-  console.log(`  ${f.id}  ${f.severity.padEnd(8)} ${f.area.padEnd(15)} ${f.title} · ${f.location}${fresh.has(f.id) ? '  (new)' : ''}`);
+  console.log(
+    `  ${f.id}  ${f.severity.padEnd(8)} ${f.area.padEnd(15)} ${f.title} · ${f.location}${f.kev ? '  (exploited)' : ''}${fresh.has(f.id) ? '  (new)' : ''}`,
+  );
 if (security.open.length > 15) console.log(`  … and ${security.open.length - 15} more in the report`);
 if (quality.open.length || quality.suppressed.length || report.shown.some((c) => isQualityCheck(c) && report.results[c]))
   console.log(`\nCode quality findings: ${counts(quality, true)} (in the report's Code quality section; not counted for the exit code)`);
+const exploited = security.open.filter((f) => f.kev).length;
+if (exploited) console.log(`\n🔥 ${exploited} known to be exploited (${KEV_NOTE}).`);
 if (security.open.some((f) => f.rotate))
   console.log('\n🔑 Secrets to rotate: see the report. Removing a committed or shipped key does not undo the exposure.');
 const problems = s.unused.length + s.expired.length + s.invalid.length;

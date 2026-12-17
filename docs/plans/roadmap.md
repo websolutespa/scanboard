@@ -283,6 +283,25 @@ needs a build: SonarScanner for .NET builds the dotnet projects, on this machine
 
 **Estimate:** 4–5 days, C# not included.
 
+### 10. Known to be exploited: KEV and EPSS
+
+**Status:** done 2026-12-17. Not a check: `audit`, `scout` and `trivy` add to their vulnerabilities the CVEs, CISA's
+KEV listing and FIRST's EPSS (`src/exploit.mts`). The board's order became severity, KEV, area, EPSS, score.
+
+**Why.** A severity rates what an attack could do. On a board with forty high findings, which ones attackers use now
+is the better question, and two public catalogues answer it.
+
+**What was settled.**
+
+- Both catalogues are downloaded whole and cached for a day, as endoflife.date's is: nothing about the project leaves
+  the machine. FIRST's API would have taken the CVE list instead.
+- Read when the check runs, stored with its result: `--report-only` stays offline, and a result says what was known
+  when it was made.
+- Neither changes a severity, an ID or the exit code. KEV orders within a severity, not above it: the assessment's
+  risk of a component, the tiles and `--fail-on` all go by severity.
+- npm 7+, yarn 4 and bun name no CVE: OSV gives it, by the GHSA alone (rule 3 holds: advisory IDs only).
+- Not done: `--fail-on` taking "exploited" (a pre-push hook that only stops for KEV findings); CVSS 4.0 scores.
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |

@@ -7,8 +7,8 @@
 [![verify](https://github.com/websolutespa/scanboard/actions/workflows/verify.yml/badge.svg)](https://github.com/websolutespa/scanboard/actions/workflows/verify.yml)
 
 On-demand security checks for **Node (pnpm, npm, yarn or bun), Python, .NET and PHP (Composer)** projects, and repositories that mix them, with or
-without Docker: seven checks in parallel, **one board** of every open finding, most urgent first, each with its
-fix. One of them, a local SonarQube, also judges **code quality**: its measures and quality findings (and CodeQL's) get
+without Docker: seven checks in parallel, **one board** of every open finding, most urgent first (what attackers are
+known to exploit ahead of the rest), each with its fix. One of them, a local SonarQube, also judges **code quality**: its measures and quality findings (and CodeQL's) get
 a section of their own, and never fail a run. A Claude Code skill (`scanboard-fix`) then turns the findings into tested fixes, justified
 suppressions or escalations.
 
@@ -170,7 +170,9 @@ In `<dataDir>/security/` (default `.scanboard/security/`), four views of the sam
 - **`findings.json`**, for scripts and the skill: `open` holds the security findings, `quality` the code quality
   ones, and the sonarqube entry of `checks` its measures. A finding has the weaknesses its tool names (`cwe`:
   `["CWE-79"]`) and, for a security one, its [OWASP Top 10:2025](https://top10.owasp.org/2025/) category (`owasp`:
-  `"A05:2025"`; every dependency, image and end-of-life finding is `A03:2025`, a leaked secret `A07:2025`).
+  `"A05:2025"`; every dependency, image and end-of-life finding is `A03:2025`, a leaked secret `A07:2025`). A
+  vulnerability in a package has its CVEs (`cve`), and for them `kev` when it's known to be exploited and `epss`, how
+  likely an exploit is ([Known to be exploited](#known-to-be-exploited-kev-and-epss)).
 - **`findings.sarif`**, SARIF 2.1.0 for GitHub code scanning or a SARIF viewer: open and suppressed findings (with
   the reason), the finding ID as the fingerprint. Findings with a file have a location; dependency and image findings
   don't, and GitHub shows only results with one. Code quality findings are a run of their own (tool SonarQube, rules
@@ -183,10 +185,10 @@ of `checks` leaves the report; its last result is kept). The first three have:
 - **Checks:** what each scanned, its result, when and on which commit it last ran, and how long it took. A ⚠️ marks a
   check that ran on another state of the code. While a check runs, its row shows "⏳ running since …" and the
   report is rewritten when each check ends.
-- **Open findings,** most urgent first: by severity (critical, high, medium, low, note), then by area (what the
-  running app exposes before dev tooling: `app`, `prod-dependency`, `image`, `git-history`, `config`, `scripts`,
-  `dev-dependency`, `tests`), then by score. Each has its location (a link when it's in the working tree), details,
-  and the fix.
+- **Open findings,** most urgent first: by severity (critical, high, medium, low, note), then what is known to be
+  exploited (KEV), then by area (what the running app exposes before dev tooling: `app`, `prod-dependency`, `image`,
+  `git-history`, `config`, `scripts`, `dev-dependency`, `tests`), then by how likely an exploit is (EPSS), then by
+  score. Each has its location (a link when it's in the working tree), details, and the fix.
 - **New and fixed:** each check compares its findings with its own previous run. New ones are marked (🆕, and a
   filter in the HTML), the checks table says "2 new · 3 fixed since …", and what's gone is listed under "Fixed since
   the previous run". `findings.json` has `"new": true` and a `fixed` list. A run where a project couldn't be audited
@@ -206,6 +208,33 @@ refer to them.
 **Secrets:** a finding never holds a secret value, only the rule, the place and gitleaks' fingerprint. An own secret
 (a value from the project's `.env*` files) found in the history or the image is marked **rotate**: deleting the copy
 doesn't undo the exposure, the key's owner must revoke and replace it. Such a finding can't be suppressed.
+
+### Known to be exploited: KEV and EPSS
+
+A severity says what an attack could do, not whether anyone attacks. Two public catalogues say that for a
+vulnerability with a CVE, and `audit`, `scout` and `trivy` add both to their findings:
+
+- **KEV,** CISA's [Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
+  catalogue: the CVEs with evidence of exploitation in the wild. A finding in it is marked **exploited** (🔥 in
+  `report.md`), counted in a banner at the top, and comes first among the findings of its severity;
+  `report.html` has a filter for them. `findings.json`: `"kev": { "cve": "CVE-2021-44228", "added": "2021-12-10",
+"ransomware": true }` (`added`: the day CISA listed it; `ransomware`: used in ransomware campaigns).
+- **EPSS,** FIRST's [Exploit Prediction Scoring System](https://www.first.org/epss/): for each published CVE, the
+  probability that it's exploited in the next 30 days, and its percentile among all of them. Shown in a finding's
+  details ("EPSS 27.9% (percentile 98)"), and the order among findings of the same severity in the same area.
+  `findings.json`: `"epss": { "score": 0.27858, "percentile": 0.98173 }`, both from 0 to 1; with several CVEs, the
+  highest.
+
+Neither changes a finding's severity, its ID or the exit code. The CVEs are the ones the tool names (`cve` in
+`findings.json`), else the ones [OSV](https://osv.dev) knows the advisory's GHSA by (npm, yarn 4 and bun report
+advisories without their CVE): the GHSA alone is sent, and the answer cached for 7 days. Both catalogues are downloaded
+whole (KEV about 2 MB, from cisa.gov or its copy in CISA's GitHub repository; EPSS about 3 MB), so nothing about the
+project leaves the machine, only when a check found a vulnerability with a CVE, and cached for a day in
+`<dataDir>/security/` (`kev.json`, `epss.csv.gz`). Offline, an older copy is used and the check's target says so;
+without one, the findings go without. They're what the check saw when it ran: `--report-only` downloads nothing.
+
+A vulnerability not in KEV isn't safe: the catalogue lists what CISA has evidence for, mostly in widely deployed
+products, and a low EPSS is a probability, not a promise.
 
 ### Suppressions
 
@@ -350,7 +379,8 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
     a Python advisory (GitHub's rating when the advisory has a GHSA, else its CVSS 3.x score) or of a Composer one
     without a rating, the fixed version of a NuGet one (the lowest above the installed version). Only advisory IDs
     are sent, never a package list; answers are cached for 7 days in `<dataDir>/security/osv-cache.json`. Offline,
-    findings go without and say so.
+    findings go without and say so. It also gives the CVE of an advisory whose tool names none (npm, yarn 4, bun),
+    which KEV and EPSS go by ([Known to be exploited](#known-to-be-exploited-kev-and-epss)).
 - **eol:** runtimes, frameworks and base images against [endoflife.date](https://endoflife.date)'s catalogue: a
   project on Node 18, PHP 7.4, .NET 6 or Laravel 8 gets no security fixes any more, whatever its dependencies'
   advisories say. What it reads, per project:
@@ -525,10 +555,11 @@ suggests for reports:
    tool and what it examined), limitations (checks that didn't complete, what automated checks don't find), timeline,
    disclaimer.
 2. **Executive summary:** the overall risk (the highest open finding in what runs in production; development tooling
-   alone makes it low at most), the counts by risk, what an update alone fixes, secrets to rotate, what changed since
+   alone makes it low at most), the counts by risk, what is known to be exploited, what an update alone fixes, secrets to rotate, what changed since
    the previous scan, and the five most urgent recommendations.
-3. **Findings:** a summary table, then each vulnerability in detail: risk (and CVSS score), OWASP Top 10:2025
-   category, weakness (CWE), where, description, remediation, and each finding with its scanboard ID. A vulnerability
+3. **Findings:** a summary table, then each vulnerability in detail: risk (and CVSS score), whether it's known to be
+   exploited (KEV) and how likely an exploit is (EPSS), OWASP Top 10:2025 category, weakness (CWE), where,
+   description, remediation, and each finding with its scanboard ID. A vulnerability
    is one component and its advisories, or one rule and the places it matched; its reference (`F-01`) is the
    document's. Then the accepted risks (the suppressions, with their reason and expiry) and what was resolved since the
    previous scan.
@@ -543,8 +574,9 @@ applies them, and `assessment` says when `scanboard.json` is newer than the resu
 With the report, `assessment.cdx.json`: its vulnerable components (dependencies, image packages, end-of-life packages)
 and their vulnerabilities as a [CycloneDX 1.6](https://cyclonedx.org/capabilities/vdr/) vulnerability disclosure
 report (VDR), for Dependency-Track and other supply-chain tools. Each component once, by its package URL, at each
-version installed; each finding a vulnerability with its advisory, the tool's rating and score, CWEs, the fix and the
-component it affects (and scanboard's ID, check, area and OWASP category as properties). Its analysis says what was
+version installed; each finding a vulnerability with its advisory (its CVEs as references), the tool's rating and
+score, CWEs, the fix and the component it affects (and scanboard's ID, check, area, OWASP category, KEV listing and
+EPSS as properties). Its analysis says what was
 done about it: an open finding is `in_triage` (response `update` when a fixed version exists), an accepted one
 `will_not_fix` with the suppression's reason and expiry. Findings in the code aren't components: they're in
 `findings.sarif`. It describes only what's vulnerable; `scanboard sbom` lists every component.
@@ -596,24 +628,26 @@ is still listed in its summary.
 
 scanboard has no telemetry, and the source code never leaves the machine: the scans run locally. What the checks send
 is package names and versions, advisory IDs, and Scout's package identifiers (Trivy's are none: it downloads its
-database and matches locally).
+database and matches locally). The KEV and EPSS catalogues are downloaded whole.
 
-| Check                        | Sends                                                                                                                                                                               | To                                                                                  |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `audit`, node                | each dependency's name and version (`pnpm audit`, `npm audit`, `yarn audit` or `yarn npm audit`, `bun audit`); yarn 2+'s telemetry off                                              | the npm registry the package manager uses                                           |
-| `audit`, python              | package names and versions (uv resolving requirements files or `pyproject.toml`; pip-audit's vulnerability lookup)                                                                  | PyPI, or the index uv is configured with                                            |
-| `audit`, dotnet              | package names and versions (`dotnet restore`, `dotnet list package --vulnerable`); .NET's telemetry off                                                                             | the NuGet feeds the projects use                                                    |
-| `audit`, php                 | package names (`composer audit` asks for their advisories and matches the locked versions itself)                                                                                   | Packagist, or the Composer repositories configured                                  |
-| `audit`, python, dotnet, php | advisory IDs only, never a package list, to fill in severities and fixed versions (cached 7 days)                                                                                   | [OSV](https://osv.dev)                                                              |
-| `eol`                        | nothing about the project: the whole catalogue is downloaded                                                                                                                        | endoflife.date                                                                      |
-| `scout`                      | the image's package identifiers (PURLs) and layer digests, not the image; Docker [doesn't keep them](https://docs.docker.com/scout/deep-dive/data-handling/) after a local analysis | Docker Scout                                                                        |
-| `trivy`                      | nothing about the image: the vulnerability database is downloaded; telemetry and the version check off                                                                              | mirror.gcr.io or ghcr.io; Docker Hub for its image                                  |
-| `secrets`                    | nothing: gitleaks reads the git history, the working tree and an export of the image locally                                                                                        |                                                                                     |
-| `semgrep`                    | the rulesets' names, to download them (and the sign-in, with `SEMGREP_APP_TOKEN`); `semgrep scan` uploads no code and no results, and its metrics are off                           | semgrep.dev; Docker Hub for the `semgrep/semgrep` image                             |
-| `codeql`                     | nothing about the code: the query packs are downloaded                                                                                                                              | GitHub's container registry (ghcr.io)                                               |
-| `sonarqube`                  | nothing: the server and the scanner run locally, with telemetry and the update centre off; with dotnet projects, their build's restore (as for `audit`)                             | Docker Hub for the two images; nuget.org for SonarScanner for .NET; the NuGet feeds |
-| `assessment`                 | nothing: it reads `findings.json`                                                                                                                                                   | nothing                                                                             |
-| `sbom`                       | nothing: syft runs without network; for dotnet projects, the restore (as for `audit`)                                                                                               | Docker Hub for syft's image; the NuGet feeds                                        |
+| Check                        | Sends                                                                                                                                                                               | To                                                                                              |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `audit`, node                | each dependency's name and version (`pnpm audit`, `npm audit`, `yarn audit` or `yarn npm audit`, `bun audit`); yarn 2+'s telemetry off                                              | the npm registry the package manager uses                                                       |
+| `audit`, python              | package names and versions (uv resolving requirements files or `pyproject.toml`; pip-audit's vulnerability lookup)                                                                  | PyPI, or the index uv is configured with                                                        |
+| `audit`, dotnet              | package names and versions (`dotnet restore`, `dotnet list package --vulnerable`); .NET's telemetry off                                                                             | the NuGet feeds the projects use                                                                |
+| `audit`, php                 | package names (`composer audit` asks for their advisories and matches the locked versions itself)                                                                                   | Packagist, or the Composer repositories configured                                              |
+| `audit`, python, dotnet, php | advisory IDs only, never a package list, to fill in severities and fixed versions (cached 7 days)                                                                                   | [OSV](https://osv.dev)                                                                          |
+| `audit`, `scout`, `trivy`    | advisory IDs only (the GHSA of a finding whose tool names no CVE: npm, yarn 4, bun, some image packages), to find its CVE (cached 7 days)                                           | [OSV](https://osv.dev)                                                                          |
+| `audit`, `scout`, `trivy`    | nothing about the project: the KEV and EPSS catalogues are downloaded whole, once a day, when a finding has a CVE                                                                   | cisa.gov (or raw.githubusercontent.com, CISA's copy); epss.empiricalsecurity.com (FIRST's EPSS) |
+| `eol`                        | nothing about the project: the whole catalogue is downloaded                                                                                                                        | endoflife.date                                                                                  |
+| `scout`                      | the image's package identifiers (PURLs) and layer digests, not the image; Docker [doesn't keep them](https://docs.docker.com/scout/deep-dive/data-handling/) after a local analysis | Docker Scout                                                                                    |
+| `trivy`                      | nothing about the image: the vulnerability database is downloaded; telemetry and the version check off                                                                              | mirror.gcr.io or ghcr.io; Docker Hub for its image                                              |
+| `secrets`                    | nothing: gitleaks reads the git history, the working tree and an export of the image locally                                                                                        |                                                                                                 |
+| `semgrep`                    | the rulesets' names, to download them (and the sign-in, with `SEMGREP_APP_TOKEN`); `semgrep scan` uploads no code and no results, and its metrics are off                           | semgrep.dev; Docker Hub for the `semgrep/semgrep` image                                         |
+| `codeql`                     | nothing about the code: the query packs are downloaded                                                                                                                              | GitHub's container registry (ghcr.io)                                                           |
+| `sonarqube`                  | nothing: the server and the scanner run locally, with telemetry and the update centre off; with dotnet projects, their build's restore (as for `audit`)                             | Docker Hub for the two images; nuget.org for SonarScanner for .NET; the NuGet feeds             |
+| `assessment`                 | nothing: it reads `findings.json`                                                                                                                                                   | nothing                                                                                         |
+| `sbom`                       | nothing: syft runs without network; for dotnet projects, the restore (as for `audit`)                                                                                               | Docker Hub for syft's image; the NuGet feeds                                                    |
 
 Also: npx downloads scanboard from npm; `--build` pulls the Dockerfile's base images (`docker build --pull`); without
 the package in `node_modules`, `init` points the files' `$schema` to unpkg, which your editor fetches. The report is
