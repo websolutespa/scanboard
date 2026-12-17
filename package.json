@@ -40,7 +40,8 @@
     "docs/install-codeql.md",
     "docs/install-docker-scout.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "SECURITY.md"
   ],
   "engines": {
     "node": ">=22"

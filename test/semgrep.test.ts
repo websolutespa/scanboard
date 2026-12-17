@@ -17,14 +17,21 @@ const TOKEN = 'fake-semgrep-token-0000';
 const semgrep = (cwd: string, argv: string[] = [], env: Record<string, string | undefined> = {}) =>
   runScript('semgrep', { cwd, argv, env: { SEMGREP_APP_TOKEN: undefined, SCANBOARD_DATA_DIR: undefined, ...env } });
 
+/** The image is missing: `docker image inspect` fails. */
+const noImage = tool('docker', { status: 1, stderr: 'Error response from daemon: No such image\n' }, (a) => a[0] === 'image');
+
 /** The folder `docker run` mounts at /out. */
 const outOf = (args: string[]) => /^type=bind,source=(.*),target=\/out$/.exec(args.find((a) => a.endsWith(',target=/out')) ?? '')?.[1];
 
-/** Docker up, the pull fine, `semgrep scan` writing this JSON (or answering `reply`). */
+/** The image as every docker command must name it: a release, pinned by digest. */
+const PINNED = /^semgrep\/semgrep:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/;
+
+/** Docker up, the pinned image there, `semgrep scan` writing this JSON (or answering `reply`). */
 const docker = (raw: object | undefined, reply: Reply = {}, ...more: Handler[]): Handler[] => [
   ...more,
   tool('docker', { stdout: '28.3.0' }, (a) => a[0] === 'version'),
-  tool('docker', { stdout: 'docker.io/semgrep/semgrep:latest\n' }, (a) => a[0] === 'pull'),
+  tool('docker', { stdout: 'sha256:6b9720fe4840\n' }, (a) => a[0] === 'image'),
+  tool('docker', { stdout: 'docker.io/semgrep/semgrep@sha256:6b9720fe4840\n' }, (a) => a[0] === 'pull'),
   tool(
     'docker',
     (call) => ({
@@ -60,7 +67,7 @@ describe('scanboard tool semgrep', () => {
       `type=bind,source=${repo},target=/src,readonly`,
       '--mount',
       `type=bind,source=${out},target=/out`,
-      'semgrep/semgrep',
+      expect.stringMatching(PINNED),
       'semgrep',
       'scan',
       // the defaults, and p/python for the python project found
@@ -73,8 +80,19 @@ describe('scanboard tool semgrep', () => {
     ]);
     expect(run.cwd).toBe(repo);
     expect(run.env?.SEMGREP_APP_TOKEN).toBeUndefined();
-    expect(calls().map((c) => `${c.cmd} ${c.args[0]}`)).toEqual(expect.arrayContaining(['docker version', 'docker pull', 'docker run']));
-    expect(calls().find((c) => c.args[0] === 'pull')!.args).toEqual(['pull', '--quiet', 'semgrep/semgrep']);
+    // the image is there: inspected, never pulled again
+    expect(
+      calls()
+        .filter((c) => c.cmd === 'docker')
+        .map((c) => c.args[0]),
+    ).toEqual(['version', 'image', 'run']);
+    expect(calls().find((c) => c.args[0] === 'image')!.args).toEqual([
+      'image',
+      'inspect',
+      expect.stringMatching(PINNED),
+      '--format',
+      '{{.Id}}',
+    ]);
 
     const results = JSON.parse(readFileSync(join(out, 'results.json'), 'utf8'));
     expect(results).toEqual({
@@ -87,12 +105,14 @@ describe('scanboard tool semgrep', () => {
       results: [],
     });
     expect(r.out).toMatch(/Semgrep scan · p\/default .* p\/python · not signed in/);
-    expect(r.out).toMatch(/docker\.io\/semgrep\/semgrep:latest/);
+    expect(r.out).toMatch(/there \(pinned by digest\)/);
     expect(r.out).toMatch(/\n0 finding\(s\) in 2 files\n/);
     expect(r.out).not.toMatch(/not fully analyzed|Pro engine/);
     expect(r.out).toContain(join(out, 'results.json'));
     expect(r.out).toContain(`${join(out, 'results.sarif')}   (a SARIF viewer shows the code)`);
-    expect(r.out).toMatch(/▶ \[1\/3\] Pull semgrep\/semgrep[\s\S]*▶ \[2\/3\] Scan[\s\S]*▶ \[3\/3\] Read results[\s\S]*Done in/);
+    expect(r.out).toMatch(
+      /▶ \[1\/3\] Image semgrep\/semgrep:\d+\.\d+\.\d+\n[\s\S]*▶ \[2\/3\] Scan[\s\S]*▶ \[3\/3\] Read results[\s\S]*Done in/,
+    );
   });
 
   it('findings, signed in from the environment: the token by name only, never printed; exit 1', async () => {
@@ -149,7 +169,7 @@ describe('scanboard tool semgrep', () => {
 
     const run = runCall();
     const e = run.args.indexOf('-e');
-    expect(run.args.slice(e, e + 3)).toEqual(['-e', 'SEMGREP_APP_TOKEN', 'semgrep/semgrep']);
+    expect(run.args.slice(e, e + 3)).toEqual(['-e', 'SEMGREP_APP_TOKEN', expect.stringMatching(PINNED)]);
     expect(run.env?.SEMGREP_APP_TOKEN).toBe(TOKEN);
     for (const c of calls()) expect(c.args.join(' ')).not.toContain(TOKEN);
     expect(r.out + r.err).not.toContain(TOKEN);
@@ -338,19 +358,35 @@ describe('scanboard tool semgrep', () => {
     ).toEqual(['version']);
   });
 
-  it('the pull fails: the local image is used', async () => {
+  it('the image is missing: pulled once, by its digest, then the scan', async () => {
+    const repo = tempRepo({});
+    fakeTools(...docker(clean, {}, noImage));
+    const r = await semgrep(repo);
+    expect(r.code).toBe(0);
+    expect(
+      calls()
+        .filter((c) => c.cmd === 'docker')
+        .map((c) => c.args[0]),
+    ).toEqual(['version', 'image', 'pull', 'run']);
+    expect(calls().find((c) => c.args[0] === 'pull')!.args).toEqual(['pull', '--quiet', expect.stringMatching(PINNED)]);
+    expect(r.out).toMatch(/pulling \(once: it's pinned by digest\)/);
+  });
+
+  it('the image is missing and the pull fails: exit 3, no scan with another image', async () => {
     const repo = tempRepo({});
     fakeTools(
       ...docker(
         clean,
         {},
+        noImage,
         tool('docker', { status: 1, stderr: 'dial tcp: no such host\n' }, (a) => a[0] === 'pull'),
       ),
     );
     const r = await semgrep(repo);
-    expect(r.code).toBe(0);
-    expect(r.out).toMatch(/pull failed, using the local image if there is one: dial tcp: no such host/);
-    expect(runCall()).toBeDefined();
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/✖ couldn't pull semgrep\/semgrep:\S+@sha256:[0-9a-f]{64}: dial tcp: no such host/);
+    expect(calls().some((c) => c.cmd === 'docker' && c.args[0] === 'run')).toBe(false);
+    expect(existsSync(join(repo, '.scanboard', 'semgrep', 'results.json'))).toBe(false);
   });
 
   it('Semgrep fails: exit 3, and the previous results are gone', async () => {

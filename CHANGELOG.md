@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Semgrep's image is pinned by digest** (`semgrep/semgrep:1.188.0@sha256:…`), as Trivy's, syft's and SonarQube's
+  are: it was the latest, pulled at each run, into a container that has the sources mounted and the network on. It's
+  pulled once; a scan with the image there no longer asks Docker Hub. When it's missing and can't be pulled, the check
+  fails (exit 3 from `scanboard tool semgrep`) where it used to try whatever `semgrep/semgrep` was on the machine. The
+  rulesets still come from the registry at each run. The first step of its log is "Image …", no longer "Pull …".
+
+### Fixed
+
+- `scanboard --help` said the default checks leave out `sonarqube`: it's been a default since 0.9.1.
+
+### Repository
+
+- `verify.yml` also runs every Monday: the audit end to end meets what changed upstream (a registry's answer, a
+  package manager's output) before a user does.
+- Dependabot (`.github/dependabot.yml`) proposes the updates of the dev dependencies, the Actions' pinned commits and
+  the Dockerfile's base image: weekly, grouped, each release two weeks after it came out.
+- `SECURITY.md`: how to report a vulnerability in scanboard, and what counts as one.
+
 ## 0.9.4
 
 ### Added

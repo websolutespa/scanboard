@@ -1,0 +1,51 @@
+# Version updates, as pull requests on main: weekly, one per group, and only releases out for two weeks (cooldown), so a
+# release that turns out compromised is usually withdrawn before it gets here. verify.yml runs on each.
+#
+# Not here: the scanners' images pinned by digest in src/ (semgrep.mts, trivy.mts, sbom.mts, sonarqube-server.mts).
+# Dependabot doesn't read them, and moving one is a check by hand (src/trivy.mts says how). The sample projects in
+# test/fixtures/ keep their old packages on purpose: stored as *.fixture, nothing here sees them.
+version: 2
+updates:
+  # the workflows' actions, pinned to commit SHAs: the SHA and the version in its comment move together
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: ci
+
+  # dev dependencies only: the package has no runtime dependencies
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+    groups:
+      dev-dependencies:
+        patterns: ['*']
+        update-types: [minor, patch]
+    ignore:
+      # the types of the oldest Node scanboard supports (engines.node): a major here would hide APIs Node 22 lacks
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+    commit-message:
+      prefix: deps
+
+  # the Dockerfile's base image (scanboard's own image, built only to test the image checks on itself)
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: deps

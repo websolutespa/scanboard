@@ -1,5 +1,6 @@
 /**
- * Semgrep scan of the sources, in Docker (no local install): the registry rulesets below, on the files git sees.
+ * Semgrep scan of the sources, in Docker (no local install, its image pinned by digest): the registry rulesets below,
+ * on the files git sees.
  *
  *   scanboard tool semgrep                                 # the default rulesets
  *   scanboard tool semgrep --config p/javascript           # other rulesets instead (repeatable)
@@ -14,7 +15,8 @@
  *
  * Output in <dataDir>/semgrep/: results.json (the findings, for `scanboard`; a hash of the matched code, never the
  * code itself), semgrep.json (Semgrep's own JSON) and results.sarif (for a SARIF viewer).
- * Exit code: 0 clean · 1 findings · 2 usage error or Docker not running · 3 Semgrep failed.
+ * Exit code: 0 clean · 1 findings · 2 usage error or Docker not running · 3 Semgrep failed, or its image couldn't be
+ * pulled.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,8 +30,14 @@ import { byCodeUnit } from './text.mjs';
 
 const project = loadProjectOrExit();
 const DEFAULT_CONFIGS = project.config.semgrep.configs;
-// the latest Semgrep, pulled on each run, like a base image built with --pull
-const IMAGE = 'semgrep/semgrep';
+// Pinned by digest, never a tag, as Trivy's image and for the same reason (trivy.mts): the sources are mounted into
+// this container, with the network on. The digest is the multi-platform index's, the same for every architecture. To
+// move to a newer release: a version out for some weeks, its digest from `docker buildx imagetools inspect
+// semgrep/semgrep:<version>`, then both constants here. The rulesets still come from the registry at each run.
+const SEMGREP_VERSION = '1.188.0';
+const IMAGE = `semgrep/semgrep:${SEMGREP_VERSION}@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8`;
+/** the image without its digest, for what's printed */
+const IMAGE_NAME = IMAGE.replace(/@.*/, '');
 
 const USAGE = `Usage: scanboard tool semgrep [--config <ruleset>]...
 
@@ -156,10 +164,18 @@ for (const f of [rawPath, sarifPath, resultsPath]) rmSync(f, { force: true });
 const tok = token();
 log(`Semgrep scan · ${configs.join(' ')} · ${tok ? 'signed in (SEMGREP_APP_TOKEN)' : 'not signed in'}`);
 
-step(`Pull ${IMAGE}`, () => {
+step(`Image ${IMAGE_NAME}`, () => {
+  // pinned by digest: what's there is what's wanted, so it's pulled once
+  if (spawnSync('docker', ['image', 'inspect', IMAGE, '--format', '{{.Id}}'], { encoding: 'utf8' }).status === 0) {
+    log('  there (pinned by digest)');
+    return;
+  }
+  log("  pulling (once: it's pinned by digest)");
   const r = spawnSync('docker', ['pull', '--quiet', IMAGE], { encoding: 'utf8' });
-  // offline, or Docker Hub unreachable: the local copy, if any, still runs (the rulesets need the network anyway)
-  log(r.status === 0 ? `  ${r.stdout.trim()}` : `  pull failed, using the local image if there is one: ${r.stderr.trim()}`);
+  if (r.status !== 0) {
+    log(`✖ couldn't pull ${IMAGE}: ${r.stderr.trim()}`);
+    process.exit(3);
+  }
 });
 
 step('Scan', () => {

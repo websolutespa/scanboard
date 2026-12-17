@@ -137,7 +137,7 @@ const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep
                  [--fail-on <severity>] [--baseline] [--save-baseline] [--data-dir <folder> | --tmp]
 
   audit | eol | scout | trivy | secrets | semgrep | codeql | sonarqube
-                   the checks to run (default: "checks" in scanboard.json, or all but trivy and sonarqube)
+                   the checks to run (default: "checks" in scanboard.json, or all but trivy)
   --build          rebuild the Docker images first (docker build --pull, with "image" from scanboard.json)
   --image <name>   an image for scout, trivy and the image secret scan, in place of the configured ones (repeatable;
                    default: the names in "image", or <folder>:latest, or <folder>:local when only that exists);

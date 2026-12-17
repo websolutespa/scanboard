@@ -177,8 +177,8 @@ In `<dataDir>/security/` (default `.scanboard/security/`), four views of the sam
   tagged `quality`), so a viewer can leave them out. Rules are tagged with their weaknesses (`external/cwe/cwe-079`)
   and OWASP category (`owasp-top10-2025/a05`).
 
-All three cover the checks in `checks`, plus any named on the command line or still running (a check taken out
-of `checks` leaves the report; its last result is kept). They have:
+All four cover the checks in `checks`, plus any named on the command line or still running (a check taken out
+of `checks` leaves the report; its last result is kept). The first three have:
 
 - **Checks:** what each scanned, its result, when and on which commit it last ran, and how long it took. A ⚠️ marks a
   check that ran on another state of the code. While a check runs, its row shows "⏳ running since …" and the
@@ -398,8 +398,9 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   `obj/`, the php projects' `vendor/`, and scanboard's own output folder (CodeQL's databases are copies of the
   sources). The own-secret rules search for the values the env files hold now: once a leaked key is rotated and its
   env file holds the new one, the old value in the history or an image is no longer reported.
-- **semgrep:** the `semgrep/semgrep` image, pulled each run, on the files git sees (its default ignore list also
-  skips `test/`). The sources are mounted read-only and usage metrics are off; `semgrep scan` uploads nothing. An
+- **semgrep:** the `semgrep/semgrep` image, pinned to a release by digest as Trivy's is (`semgrep/semgrep:1.188.0@sha256:…`,
+  pulled once), on the files git sees (its default ignore list also skips `test/`). The rulesets are downloaded from
+  the registry at each run. The sources are mounted read-only and usage metrics are off; `semgrep scan` uploads nothing. An
   optional `SEMGREP_APP_TOKEN` (environment, `.env.local` or `.env`) signs in, which also runs the rules your account
   can use; it reaches the container by name only. Rules that need the paid Pro engine are listed as "not run".
 - **codeql:** the `security-extended` suite (what GitHub's code scanning runs) for each language the projects call
@@ -690,8 +691,12 @@ inline), `docs/icon.svg` its copy (a test keeps them the same). `docs/social-pre
 social preview (Settings > General > Social preview), rendered from `docs/social-preview.html` with the command in its
 first lines.
 
-**CI** (`.github/workflows/verify.yml`): every push to `main` runs `pnpm verify` on Linux, Windows and macOS, on Node 22
-and the current release, and `pnpm e2e:audit` on Linux and Windows. **Releases** are published by
+**CI** (`.github/workflows/verify.yml`): every push to `main`, and every Monday (what changes then is upstream: the
+registries' answers, the package managers), runs `pnpm verify` on Linux, Windows and macOS, on Node 22 and the current
+release, and `pnpm e2e:audit` on Linux and Windows. Dependabot (`.github/dependabot.yml`) proposes the updates of the
+dev dependencies, the Actions' pinned commits and the Dockerfile's base image, weekly and grouped, each release two
+weeks after it came out. The scanners' images (Semgrep, Trivy, syft, SonarQube) are pinned by digest in `src/` and
+moved by hand, as `src/trivy.mts` says. Reporting a vulnerability in scanboard itself: [SECURITY.md](SECURITY.md). **Releases** are published by
 `.github/workflows/publish.yml`, started by hand from `main` once the version is bumped: the same checks, then
 `npm stage publish` through npm's trusted publishing, with provenance (no npm token stored in GitHub). The version
 goes live when a maintainer approves it with 2FA (`npm stage list @websolutespa/scanboard`, then
