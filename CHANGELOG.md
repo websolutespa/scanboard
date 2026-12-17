@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 **Breaking:** `scout` and `trivy` are one check, `image`, with new finding IDs: a `scanboard.json` that lists either
 in `"checks"` must list `"image"` instead, and suppressions and a baseline written for `scout-…` or `trivy-…` IDs
