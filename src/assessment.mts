@@ -1,7 +1,8 @@
 /**
- * The document `scanboard assessment` writes (assessment-run.mts): a vulnerability assessment report for the people who
- * don't read report.html (owners, clients, auditors), from findings.json, laid out as the OWASP Web Security Testing
- * Guide's reporting chapter suggests: an introduction (document control, scope, limitations, timeline, disclaimer), an
+ * The document a scan and `scanboard assessment` write (assessment-write.mts): a vulnerability assessment report for
+ * the people who don't read report.html (owners, clients, auditors), from findings.json, laid out as the OWASP Web
+ * Security Testing Guide's reporting chapter suggests: an introduction (document control, scope, limitations, timeline,
+ * disclaimer), an
  * executive summary, the findings (a summary table, then each in detail, the accepted risks, what was resolved), code
  * quality when it was measured, and appendices (methodology, the risk scale, OWASP Top 10:2025 coverage, the files).
  *

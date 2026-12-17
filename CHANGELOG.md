@@ -25,6 +25,12 @@
 
 ### Changed
 
+- **A scan writes the assessment too.** `scanboard` (all the checks or some) and `scanboard --report-only` now end by
+  writing `assessment.html`, `assessment.md` and `assessment.cdx.json` from the `findings.json` they just wrote:
+  it took a `scanboard assessment` after each scan, and the document was the previous scan's until then. The summary
+  lists them, and `--open` opens `assessment.html` too, in a tab next to `report.html`. `scanboard assessment`
+  stays, to write the document again and to open it alone (`--open`). An assessment that can't be written is exit 2,
+  as for the reports.
 - **The order of the board** is now: severity, then known to be exploited, then area, then EPSS, then score (it was
   severity, area, score): `findings.json`'s order too, which the scanboard-fix skill follows. Severities, finding IDs
   and the exit code are unchanged.

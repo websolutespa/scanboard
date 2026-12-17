@@ -117,7 +117,7 @@ describe('scanboard assessment', () => {
     utimesSync(join(repo, 'scanboard.json'), new Date(), new Date());
     const r = await assessment(repo);
     expect(r.code).toBeUndefined();
-    expect(r.out).toMatch(/scanboard\.json changed after the results were gathered .*scanboard --report-only/);
+    expect(r.out).toMatch(/scanboard\.json changed after the results were gathered .*scanboard --report-only applies them/);
   });
 
   it('no results yet, or unreadable ones: exit 2, with what to do', async () => {

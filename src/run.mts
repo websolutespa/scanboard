@@ -5,7 +5,7 @@
  *   scanboard audit scout           # some of them (the others keep their last result in the report)
  *   scanboard --build               # rebuild the Docker images first (scout, trivy and the image secret scan read them)
  *   scanboard --report-only         # no scan: rebuild the report from the last results (after editing suppressions)
- *   scanboard --open                # then open report.html in the browser (also with --report-only)
+ *   scanboard --open                # then open report.html and assessment.html in the browser (also with --report-only)
  *   scanboard --fail-on high        # exit 1 only for open findings of that severity or above
  *   scanboard --save-baseline       # accept the current findings: --baseline then counts only the others
  *   scanboard --baseline            # exit 1 only for open findings not in the baseline (a pre-push hook)
@@ -29,6 +29,8 @@
  *                    entries (src/report-html.mts); reloads itself while a check runs
  *   findings.json    the same, for scripts and the scanboard-fix skill
  *   findings.sarif   the same as SARIF 2.1.0 (src/sarif.mts), for GitHub code scanning or a SARIF viewer
+ *   assessment.html, assessment.md, assessment.cdx.json   the assessment for stakeholders and its CycloneDX VDR
+ *                    (src/assessment-write.mts), from findings.json, at the end of the run (not while checks run)
  *   baseline.json    the findings accepted with --save-baseline (src/changes.mts)
  *   checks/<check>.json   each check's last result: a run of some checks keeps the others' results
  *   checks/<check>.running.json   while a check runs: this run's process ID and the start time
@@ -56,6 +58,7 @@ import { existsSync, createWriteStream, mkdirSync, readdirSync, readFileSync, rm
 import { basename, dirname, join, relative } from 'node:path';
 import type { Readable } from 'node:stream';
 import { parseArgs } from 'node:util';
+import { readFindingsFile, writeAssessment, type AssessmentFiles } from './assessment-write.mjs';
 import { fmt, openInBrowser } from './cli-steps.mjs';
 import { CODEQL_LANGUAGES, codeqlLanguages, type CodeqlLanguage } from './codeql-languages.mjs';
 import { loadFindings } from './codeql-report.mjs';
@@ -144,8 +147,8 @@ const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep
   --image <name>   an image for scout, trivy and the image secret scan, in place of the configured ones (repeatable;
                    default: the names in "image", or <folder>:latest, or <folder>:local when only that exists);
                    with --build, the one configured image is tagged with it
-  --report-only    run nothing: rebuild the reports and findings.json from the last results
-  --open           open report.html in the browser at the end
+  --report-only    run nothing: rebuild the reports, findings.json and the assessment from the last results
+  --open           open report.html and assessment.html in the browser at the end
   --fail-on <sev>  exit 1 only for open findings of this severity or above: critical, high, medium, low, note (default)
   --baseline       exit 1 only for open findings not in the baseline (a pre-push hook: the backlog doesn't block)
   --save-baseline  accept the current findings as the baseline, at the end (with --report-only: from the last results)
@@ -1490,6 +1493,17 @@ clearInterval(heartbeat);
 
 const report = writeReportOrExit();
 
+// the assessment for stakeholders and its VDR, from the findings.json just written: what `scanboard assessment` writes
+let assessment: AssessmentFiles;
+try {
+  const data = readFindingsFile(report.jsonPath);
+  if ('problem' in data) throw new Error(data.problem);
+  assessment = writeAssessment(project, data);
+} catch (e) {
+  console.error(`The assessment can't be written: ${(e as Error).message}`);
+  process.exit(2);
+}
+
 // ---------- summary
 
 console.log('\nChecks:');
@@ -1528,11 +1542,19 @@ const problems = s.unused.length + s.expired.length + s.invalid.length;
 if (problems) console.log(`\n${problems} problem(s) in "suppressions" in ${CONFIG_FILE}: see the end of the report.`);
 console.log(`\nReport:   ${report.htmlPath}${opts.open ? '' : '   (--open opens it in the browser)'}`);
 console.log(`          ${report.reportPath}   (Ctrl+Shift+V in VS Code for the preview)`);
+console.log(
+  `          ${assessment.htmlPath}   (the assessment for stakeholders${opts.open ? '' : ': --open opens it too'}; also assessment.md)`,
+);
 console.log(`Findings: ${report.jsonPath}`);
 console.log(`          ${report.sarifPath}   (SARIF)`);
+console.log(`          ${assessment.cdxPath}   (CycloneDX VDR)`);
 if (ranNow.length) console.log(`Logs:     ${logsDir}\n`);
 log(`Done in ${fmt(elapsed())}`);
-if (opts.open) await openInBrowser(report.htmlPath);
+if (opts.open) {
+  // one after the other, the board last: the tab left in front
+  await openInBrowser(assessment.htmlPath);
+  await openInBrowser(report.htmlPath);
+}
 
 // ---------- the baseline and the exit code
 

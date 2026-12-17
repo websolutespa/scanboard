@@ -254,7 +254,7 @@ describe('the arguments', () => {
 });
 
 describe('--report-only', () => {
-  it('nothing run yet: every configured check "not run yet", the four reports written, exit 0, no tool started', async () => {
+  it('nothing run yet: every configured check "not run yet", the reports and the assessment written, exit 0, no tool started', async () => {
     const repo = tempRepo({ 'scanboard.json': config({ checks: ['eol', 'semgrep'] }) });
     fakeTools();
     const r = await scan(repo, ['--report-only']);
@@ -266,6 +266,11 @@ describe('--report-only', () => {
     expect(r.out).toMatch(/Report: {3}.*report\.html {3}\(--open opens it in the browser\)/);
     expect(r.out).not.toMatch(/Logs:/);
     for (const f of ['report.md', 'report.html', 'findings.json', 'findings.sarif']) expect(existsSync(security(repo, f))).toBe(true);
+    for (const f of ['assessment.html', 'assessment.md', 'assessment.cdx.json']) expect(existsSync(security(repo, f))).toBe(true);
+    expect(r.out).toContain(
+      `          ${security(repo, 'assessment.html')}   (the assessment for stakeholders: --open opens it too; also assessment.md)`,
+    );
+    expect(r.out).toContain(`          ${security(repo, 'assessment.cdx.json')}   (CycloneDX VDR)`);
     const findings = json(security(repo, 'findings.json'));
     expect(findings.checks).toEqual([
       { check: 'eol', status: 'not-run' },
@@ -839,17 +844,19 @@ describe('--build', () => {
 
 describe('--open', () => {
   const opener = /^(explorer|open|xdg-open) /;
-  it("the report opened in the browser; an opener that doesn't start: open it yourself", async () => {
+  it("the assessment and the report opened in the browser, the report last; an opener that doesn't start: open them yourself", async () => {
     const repo = tempRepo({});
     fakeTools(tool('explorer', {}), tool('open', {}), tool('xdg-open', {}));
     const r = await scan(repo, ['--report-only', '--open']);
     expect(r.code).toBe(0);
-    expect(ran(opener).map((c) => c.args)).toEqual([[security(repo, 'report.html')]]);
+    expect(ran(opener).map((c) => c.args)).toEqual([[security(repo, 'assessment.html')], [security(repo, 'report.html')]]);
     expect(r.out).not.toMatch(/--open opens it|Couldn't open/);
+    expect(r.out).toContain(`${security(repo, 'assessment.html')}   (the assessment for stakeholders; also assessment.md)`);
 
     fakeTools();
     const failed = await scan(repo, ['--report-only', '--open']);
     expect(failed.code).toBe(0);
+    expect(failed.out).toContain(`Couldn't open the browser: open ${security(repo, 'assessment.html')} yourself.`);
     expect(failed.out).toContain(`Couldn't open the browser: open ${security(repo, 'report.html')} yourself.`);
   });
 
@@ -867,7 +874,54 @@ describe('--open', () => {
     } finally {
       Object.defineProperty(process, 'platform', platform);
     }
-    expect(opened).toEqual(['open', 'xdg-open', 'explorer.exe']);
+    expect(opened).toEqual(['open', 'open', 'xdg-open', 'xdg-open', 'explorer.exe', 'explorer.exe']);
+  });
+});
+
+describe('the assessment, at the end of a run', () => {
+  it('from the findings.json just written: the document and its VDR; --report-only writes them again', async () => {
+    const repo = tempRepo({});
+    fakeTools(...docker());
+    const r = await scan(repo, ['scout', '--image', 'web:1']);
+    expect(r.code).toBe(1);
+    const page = readFileSync(security(repo, 'assessment.html'), 'utf8');
+    expect(page).toMatch(/<dt>Container image<\/dt>\s*<dd><code>web:1<\/code><\/dd>/);
+    expect(page).toContain('CVE-2026-107891');
+    expect(readFileSync(security(repo, 'assessment.md'), 'utf8')).toContain('CVE-2026-107891');
+    const vdr = json(security(repo, 'assessment.cdx.json'));
+    expect(vdr).toMatchObject({ bomFormat: 'CycloneDX', specVersion: '1.6' });
+    expect(vdr.vulnerabilities.map((v: { id: string }) => v.id)).toEqual(['CVE-2026-107891', 'CVE-2026-2']);
+    expect(vdr.vulnerabilities.map((v: { analysis: { state: string } }) => v.analysis.state)).toEqual(['in_triage', 'in_triage']);
+    // the results it's from: the findings.json of this run
+    const results = (v: { metadata: { component: { properties: { name: string; value: string }[] } } }) =>
+      v.metadata.component.properties.find((p) => p.name === 'scanboard:results')?.value;
+    expect(results(vdr)).toBe(json(security(repo, 'findings.json')).generatedAt);
+
+    // a suppression, then --report-only: in the assessment too, with no `scanboard assessment` in between
+    const [first] = json(security(repo, 'findings.json')).open.map((f: { id: string }) => f.id);
+    writeFileSync(join(repo, 'scanboard.json'), JSON.stringify({ suppressions: [{ id: first, reason: 'musl is not reachable here' }] }));
+    fakeTools();
+    const again = await scan(repo, ['--report-only']);
+    expect(again.code).toBe(1);
+    const after = json(security(repo, 'assessment.cdx.json'));
+    expect(after.vulnerabilities.map((v: { analysis: object }) => v.analysis)).toEqual([
+      { state: 'in_triage' },
+      { response: ['will_not_fix'], detail: 'Accepted: musl is not reachable here' },
+    ]);
+    expect(after.serialNumber).not.toBe(vdr.serialNumber);
+    expect(results(after)).toBe(json(security(repo, 'findings.json')).generatedAt);
+    expect(readFileSync(security(repo, 'assessment.html'), 'utf8')).toContain('musl is not reachable here');
+  });
+
+  it("an assessment that can't be written: exit 2, the reports there", async () => {
+    const repo = tempRepo({});
+    // a folder where assessment.html goes
+    mkdirSync(security(repo, 'assessment.html'), { recursive: true });
+    fakeTools();
+    const r = await scan(repo, ['--report-only']);
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/^The assessment can't be written: /);
+    for (const f of ['report.md', 'report.html', 'findings.json', 'findings.sarif']) expect(existsSync(security(repo, f))).toBe(true);
   });
 });
 

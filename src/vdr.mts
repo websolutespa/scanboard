@@ -1,5 +1,5 @@
 /**
- * The supply-chain part of `scanboard assessment` (assessment-run.mts writes it as assessment.cdx.json): a CycloneDX
+ * The supply-chain part of `scanboard assessment` (assessment-write.mts writes it as assessment.cdx.json): a CycloneDX
  * 1.6 Vulnerability Disclosure Report (VDR, https://cyclonedx.org/capabilities/vdr/) of the vulnerable components the
  * last results name (dependencies, the image's packages, end-of-life packages), from findings.json.
  *

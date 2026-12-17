@@ -93,8 +93,8 @@ The repository root is the nearest folder with `scanboard.json`, else the git to
 scanboard                     # the configured checks (default all seven), in parallel; then the report
 scanboard audit scout         # some checks; the others keep their last result in the report
 scanboard --build             # rebuild the images first (scout or trivy, and the image secret scan read them)
-scanboard --report-only       # no scan: rewrite the report (after editing the suppressions)
-scanboard --open              # then open report.html in the browser (with a scan or --report-only)
+scanboard --report-only       # no scan: rewrite the report and the assessment (after editing the suppressions)
+scanboard --open              # then open report.html and the assessment in the browser (with a scan or --report-only)
 scanboard --fail-on high      # exit 1 only for open findings of that severity or above
 scanboard --save-baseline     # accept the current findings (at the end of a scan, or with --report-only)
 scanboard --baseline          # exit 1 only for open findings not in the baseline
@@ -106,7 +106,7 @@ scanboard init [--plugin | --skill]
 scanboard doctor
 scanboard --version           # or -v
 scanboard sbom [--out <folder>]   # a CycloneDX SBOM of each project's production dependencies (see SBOM)
-scanboard assessment [--open]     # the assessment report for stakeholders, and its CycloneDX VDR (see Assessment)
+scanboard assessment [--open]     # the assessment for stakeholders and its CycloneDX VDR again, and open it (see Assessment)
 scanboard --tmp …                 # all output in the temporary folder (every command but init): the project untouched
 scanboard --data-dir <folder> …   # all output in that folder instead
 ```
@@ -178,6 +178,10 @@ In `<dataDir>/security/` (default `.scanboard/security/`), four views of the sam
   don't, and GitHub shows only results with one. Code quality findings are a run of their own (tool SonarQube, rules
   tagged `quality`), so a viewer can leave them out. Rules are tagged with their weaknesses (`external/cwe/cwe-079`)
   and OWASP category (`owasp-top10-2025/a05`).
+
+With them, at the end of each run (and of `--report-only`): `assessment.html`, `assessment.md` and
+`assessment.cdx.json`, the same results as a document for stakeholders and a CycloneDX VDR
+([Assessment](#assessment)).
 
 All four cover the checks in `checks`, plus any named on the command line or still running (a check taken out
 of `checks` leaves the report; its last result is kept). The first three have:
@@ -543,10 +547,14 @@ audit confirms as scanboard's findings are fixed: one root cause per commit, wit
 
 ## Assessment
 
-`scanboard assessment` turns the last results (`findings.json`) into a vulnerability assessment report for the people
-who don't read `report.html`: owners, clients, auditors. It runs no check: scan first. It writes
-`<dataDir>/security/assessment.html`, one A4 page to read, print or save as PDF from the browser (`--open`), and
-`assessment.md`, the same in Markdown (pandoc turns it into a Word document). Everything in it is generated.
+With the reports, every run writes a vulnerability assessment report for the people who don't read `report.html`:
+owners, clients, auditors. It's `<dataDir>/security/assessment.html`, one A4 page to read, print or save as PDF from
+the browser, and `assessment.md`, the same in Markdown (pandoc turns it into a Word document). Everything in it is
+generated from `findings.json`, once the run has written it: at the end of a scan (of all the checks or some) and of
+`--report-only`, not while checks are still running.
+
+`scanboard assessment` writes it again from the last results, without running a check, and `scanboard assessment
+--open` opens it in the browser. `scanboard --open` opens it too, in a tab next to `report.html`.
 
 It follows the structure the [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/)
 suggests for reports:
@@ -569,7 +577,8 @@ suggests for reports:
 The risk is each tool's own rating (Critical to Informational, CVSS where the advisory has a score): scanboard doesn't
 assess likelihood and impact separately, and the report says so. SonarQube's findings have no CWE yet, so they aren't
 in an OWASP category. Suppressions edited after the last scan aren't in `findings.json`: `scanboard --report-only`
-applies them, and `assessment` says when `scanboard.json` is newer than the results.
+applies them and writes the assessment again; `scanboard assessment` alone doesn't, and says when `scanboard.json` is
+newer than the results.
 
 With the report, `assessment.cdx.json`: its vulnerable components (dependencies, image packages, end-of-life packages)
 and their vulnerabilities as a [CycloneDX 1.6](https://cyclonedx.org/capabilities/vdr/) vulnerability disclosure
