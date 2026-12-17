@@ -386,3 +386,39 @@ leaves unfixed). Running both and showing one list keeps both and drops the choi
 | Poetry < 2 projects (dependencies only in `[tool.poetry]`)                 | Reported as not supported; a `uv.lock` or requirements file works.                                                                                                                       |
 | .NET secrets outside `.env*` (`appsettings.*.json`, user secrets) as own   | Would need a reliable rule for which values are secrets; gitleaks' generic rules already see committed ones.                                                                             |
 | A standalone binary or Docker image of scanboard for machines without Node | Node 22 is on every machine that runs it so far; `npx` covers the rest.                                                                                                                  |
+
+## Notes: ideas to evaluate (2026-12-17)
+
+Not milestones yet: each needs its own plan before work starts.
+
+- **Moving the pinned images from VS Code.** A launch or task entry that updates the digests scanboard pins by hand
+  (Trivy and syft in `src/trivy.mts` and `src/sbom.mts`, Semgrep in `src/semgrep.mts`, SonarQube's two images in
+  `src/sonarqube-server.mts`): find each image's latest release, check it's been out for a few weeks (as Dependabot
+  waits for the dependencies), check that Docker Hub and the mirror give the same digest, write the new constant, and
+  run `pnpm verify`. Dependabot can't do it: the digests are constants in TypeScript, not in a Dockerfile.
+- **A compose for a full stack: scanboard as a remote service.** scanboard in an image with CodeQL and Docker Scout
+  installed, next to the scanners' and SonarQube's images, deployable as a service that scans repositories on request.
+  It reopens the out-of-scope row about a Docker image of scanboard, and moves away from "a developer tool, run on
+  demand" (Rules). To settle first: the CodeQL licence on a shared server (non-OSI code needs GitHub Code Security,
+  licensed per user); Scout's sign-in (a Docker account on the server); how the service runs the scanners' containers
+  without handing them the Docker socket; where results and suppressions live when the repository isn't local.
+- **An AI check, with a skill manager (skillkit, openskills or the like) and a local Ollama, running Cloudflare's
+  skills.** It revisits the out-of-scope LLM audit: a local model answers "sends the source to a model provider" and
+  "costs tokens per run". What remains is the findings changing from run to run, which breaks stable IDs,
+  suppressions and "fixed" (rule 1, and "no LLM inside a check" in Rules). Options to weigh: its findings kept apart
+  (never in the exit code, as quality findings are), keyed on rule and file rather than the model's wording, and
+  confirmed by a second run before they count.
+- **Opengrep in place of Semgrep.** Opengrep is the open-source fork of Semgrep's engine. To compare on this
+  repository and the samples before deciding:
+  - where its rules come from: the `semgrep` check downloads the registry rulesets (`p/default`, `p/security-audit`…)
+    at each run, under the Semgrep Rules License; whether Opengrep can use them, has its own rule set, or would need
+    rules vendored with scanboard. This decides the "What leaves your machine" row and the `semgrep.configs` setting.
+  - its output: the same JSON as Semgrep's (then `fromSemgrep` stays), or a converter of its own.
+  - the finding IDs: a different rule ID or prefix (`check_id`) changes every `semgrep-…` ID (rule 1); either a
+    breaking release, as `image` was, or a key that maps the two.
+  - distribution: an official image to pin by digest, as Semgrep's is, or a binary; its Windows support.
+  - coverage, run side by side on the samples: what one finds and the other doesn't, the rules Semgrep reserves to
+    its Pro engine (listed as "not run" today), and GitHub Actions workflows (`p/github-actions`).
+  - Docker Compose: Semgrep's Compose rules match only a file with a `version:` key, which current Compose files
+    leave out. If Opengrep's rules cover them, the Compose rules of scanboard's own proposed for that (a prototype,
+    not built) aren't needed.
