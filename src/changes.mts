@@ -12,6 +12,7 @@
  *
  * Quality findings (isQuality) never count for the exit code, so the baseline doesn't keep them either.
  */
+import { isAdvisory } from './exploit.mjs';
 import {
   isQuality,
   SEVERITIES,
@@ -101,17 +102,39 @@ export function saveBaseline(
 // ---------- the exit code
 
 export interface ExitRule {
-  /** the lowest severity that counts (default note: every open finding, as before) */
-  failOn: Severity;
+  /** the lowest severity that counts (note: every open finding); none: no finding counts for its severity */
+  failOn?: Severity;
+  /** the findings known to be exploited (in CISA's KEV catalogue) count, whatever their severity */
+  exploited?: boolean;
   /** with --baseline: the saved one, or an empty one when there's none yet (then every open finding counts) */
   baseline?: Baseline;
 }
 
-/** The open findings that make the exit code 1: security ones only, at or above --fail-on, and not in the baseline. */
+/** A security finding the baseline doesn't have: what the exit code can count at all. */
+const eligible = (f: SecurityFinding, rule: ExitRule) =>
+  !isQuality(f) && (!rule.baseline || !rule.baseline.checks[f.check]?.ids.includes(f.id));
+
+const bySeverity = (f: SecurityFinding, rule: ExitRule) =>
+  !!rule.failOn && SEVERITIES.indexOf(f.severity) <= SEVERITIES.indexOf(rule.failOn);
+
+/**
+ * The open findings that make the exit code 1: security ones only, not in the baseline, and at or above --fail-on's
+ * severity or, with "exploited", known to be exploited.
+ */
 export function countedForExit(open: SecurityFinding[], rule: ExitRule): SecurityFinding[] {
-  const limit = SEVERITIES.indexOf(rule.failOn);
-  return open.filter(
-    (f) =>
-      !isQuality(f) && SEVERITIES.indexOf(f.severity) <= limit && (!rule.baseline || !rule.baseline.checks[f.check]?.ids.includes(f.id)),
-  );
+  return open.filter((f) => eligible(f, rule) && (bySeverity(f, rule) || (!!rule.exploited && !!f.kev)));
+}
+
+/**
+ * With "exploited": the open vulnerabilities that might count but can't be told, as their check didn't read KEV when
+ * it ran (`kevChecked` not true: the catalogue unreachable, or a result from a version without it). Not the ones that count
+ * anyway, for their severity. A gate that can't tell must not pass: the exit code is 2.
+ */
+export function notCheckedForKev(
+  open: SecurityFinding[],
+  rule: ExitRule,
+  results: Partial<Record<Check, Pick<CheckResult, 'kevChecked'>>>,
+): SecurityFinding[] {
+  if (!rule.exploited) return [];
+  return open.filter((f) => eligible(f, rule) && isAdvisory(f) && !f.kev && !bySeverity(f, rule) && results[f.check]?.kevChecked !== true);
 }

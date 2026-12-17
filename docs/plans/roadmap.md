@@ -298,9 +298,12 @@ is the better question, and two public catalogues answer it.
 - Read when the check runs, stored with its result: `--report-only` stays offline, and a result says what was known
   when it was made.
 - Neither changes a severity, an ID or the exit code. KEV orders within a severity, not above it: the assessment's
-  risk of a component, the tiles and `--fail-on` all go by severity.
+  risk of a component, the tiles and `--fail-on <severity>` all go by severity.
+- `--fail-on exploited` (and `high,exploited`) counts the findings in KEV, only when asked. A check's result says
+  whether KEV was read (`kevChecked`): when it wasn't, the gate exits 2 rather than pass (a report that isn't the
+  expected shape is an error, never "clean").
 - npm 7+, yarn 4 and bun name no CVE: OSV gives it, by the GHSA alone (rule 3 holds: advisory IDs only).
-- Not done: `--fail-on` taking "exploited" (a pre-push hook that only stops for KEV findings); CVSS 4.0 scores.
+- Not done: CVSS 4.0 scores.
 
 ## Out of scope, and why
 

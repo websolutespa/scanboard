@@ -3,7 +3,7 @@
  * real tool (test/samples/), OSV answered from the samples too (test/run-helpers.mts): pnpm, npm, yarn 1, 3 and 4, bun,
  * uv and pip-audit, Composer, dotnet; the tool missing or failing; several projects in one repository.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditReport } from '../src/findings.mjs';
@@ -785,6 +785,79 @@ describe('exploitation: KEV and EPSS', () => {
     expect(postcss.cve).toEqual(['CVE-2023-44270']);
     expect(postcss.kev ?? postcss.epss).toBeUndefined();
     expect(r.out).not.toMatch(/known to be exploited|\(exploited\)/);
+  });
+
+  it('--fail-on exploited: exit 1 only for the listed ones; with a severity, for either', async () => {
+    const repo = node();
+    fakeTools(...pnpm());
+    // nothing listed: the high and the medium one don't count
+    const none = await scan(repo, ['audit', '--fail-on', 'exploited']);
+    expect(none.code).toBe(0);
+    expect(none.out).toContain('For the exit code: 0 of 2 open finding(s), known to be exploited.');
+    expect(audit(repo).kevChecked).toBe(true);
+    expect(json(security(repo, 'findings.json')).checks[0].kevChecked).toBe(true);
+
+    // the medium one listed (the catalogue of another day: today's is cached)
+    rmSync(security(repo, 'kev.json'));
+    env.fetch().kev = ['CVE-2023-44270'];
+    fakeTools(...pnpm());
+    const listed = await scan(repo, ['audit', '--fail-on', 'Exploited']);
+    expect(listed.code).toBe(1);
+    expect(listed.out).toContain('For the exit code: 1 of 2 open finding(s), known to be exploited.');
+    fakeTools();
+    // from the last results too; a severity and "exploited": the high one, and the listed medium one
+    expect((await scan(repo, ['--report-only', '--fail-on', 'exploited'])).code).toBe(1);
+    const either = await scan(repo, ['--report-only', '--fail-on', 'high,exploited']);
+    expect(either.code).toBe(1);
+    expect(either.out).toContain('For the exit code: 2 of 2 open finding(s), high or above or known to be exploited.');
+    const critical = await scan(repo, ['--report-only', '--fail-on', 'exploited, critical']);
+    expect(critical.out).toContain('For the exit code: 1 of 2 open finding(s), critical or above or known to be exploited.');
+    // every finding counts already: nothing to add
+    const all = await scan(repo, ['--report-only', '--fail-on', 'note,exploited']);
+    expect(all.out).toContain('For the exit code: 2 of 2 open finding(s).');
+
+    // accepted in the baseline: it doesn't count, listed or not
+    await scan(repo, ['--report-only', '--save-baseline']);
+    const accepted = await scan(repo, ['--report-only', '--baseline', '--fail-on', 'exploited']);
+    expect(accepted.code).toBe(0);
+    expect(accepted.out).toMatch(/For the exit code: 0 of 2 open finding\(s\), known to be exploited, not in the baseline of /);
+  });
+
+  it("--fail-on exploited, KEV not read when the check ran: it can't tell, exit 2; not for a severity alone", async () => {
+    const repo = node();
+    fakeTools(...pnpm());
+    env.fetch().exploit = 'offline';
+    const r = await scan(repo, ['audit', '--fail-on', 'exploited']);
+    expect(r.code).toBe(2);
+    expect(audit(repo).kevChecked).toBe(false);
+    expect(r.out).toContain('For the exit code: 0 of 2 open finding(s), known to be exploited.');
+    // both of the check's: the mark is the result's, not each finding's
+    expect(r.err).toMatch(
+      /✖ --fail-on exploited can't tell for 2 open vulnerabilities of audit: KEV wasn't read when it ran .*Run again: scanboard audit$/m,
+    );
+    fakeTools();
+    // with a severity: the high one counts anyway, the medium one still can't be told
+    const either = await scan(repo, ['--report-only', '--fail-on', 'high,exploited']);
+    expect(either.code).toBe(2);
+    expect(either.err).toMatch(/can't tell for 1 open vulnerability of audit/);
+    // KEV decides nothing without "exploited"
+    const high = await scan(repo, ['--report-only', '--fail-on', 'high']);
+    expect(high.code).toBe(1);
+    expect(high.err).toBe('');
+
+    // a result from a version without the mark: the same
+    const file = security(repo, 'checks', 'audit.json');
+    const old = json(file);
+    delete old.kevChecked;
+    writeFileSync(file, JSON.stringify(old));
+    expect((await scan(repo, ['--report-only', '--fail-on', 'exploited'])).code).toBe(2);
+
+    // run again, the catalogue there: told
+    env.fetch().exploit = 'ok';
+    fakeTools(...pnpm());
+    const again = await scan(repo, ['audit', '--fail-on', 'exploited']);
+    expect(again.code).toBe(0);
+    expect(again.err).toBe('');
   });
 
   it('nothing found, or nothing with a CVE: neither catalogue is downloaded', async () => {

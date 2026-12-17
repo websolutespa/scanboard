@@ -117,6 +117,11 @@ export interface CheckResult {
   /** the tool's own report, relative to the repository root */
   report?: string;
   findings: SecurityFinding[];
+  /**
+   * With vulnerabilities among the findings: whether CISA's KEV catalogue was asked about each of them when the check
+   * ran (src/exploit.mts). False: it wasn't read, so a finding without `kev` isn't known not to be exploited.
+   */
+  kevChecked?: boolean;
   /** compared with what this check found before (src/changes.mts); none on its first run or when it failed */
   changes?: Changes;
   /** what a quality check measured: the measures, the most complex and the most duplicated files */

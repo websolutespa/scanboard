@@ -3,7 +3,15 @@
  * check's previous run, partial runs, the baseline and the exit code, SARIF (src/sarif.mts).
  */
 import { describe, expect, it } from 'vitest';
-import { compareRuns, countedForExit, knownFromResult, saveBaseline, type Baseline } from '../src/changes.mjs';
+import {
+  compareRuns,
+  countedForExit,
+  knownFromResult,
+  notCheckedForKev,
+  saveBaseline,
+  type Baseline,
+  type ExitRule,
+} from '../src/changes.mjs';
 import {
   applySuppressions,
   newIds,
@@ -81,6 +89,48 @@ describe('the baseline and the exit code', () => {
   it('--fail-on: that severity or above', () => {
     expect(countedForExit(open, { failOn: 'high' }).map((f) => f.id)).toEqual(['a']);
     expect(countedForExit(open, { failOn: 'medium' }).map((f) => f.id)).toEqual(['a', 'b']);
+  });
+
+  it('--fail-on exploited: the ones in KEV, whatever their severity; with a severity too, either', () => {
+    const kev = { cve: 'CVE-2021-44228', added: '2021-12-10' };
+    const list = [...open, finding('d', { severity: 'low', kev }), finding('e', { severity: 'critical', kev })];
+    expect(countedForExit(list, { exploited: true }).map((f) => f.id)).toEqual(['d', 'e']);
+    expect(countedForExit(list, { failOn: 'high', exploited: true }).map((f) => f.id)).toEqual(['a', 'd', 'e']);
+    expect(countedForExit(open, { exploited: true })).toEqual([]);
+    // no severity and not "exploited": nothing counts
+    expect(countedForExit(list, {})).toEqual([]);
+    // a quality finding never counts; the baseline's don't either
+    expect(countedForExit([finding('q', { check: 'sonarqube', quality: true, kev })], { exploited: true })).toEqual([]);
+    const { baseline } = saveBaseline(undefined, { audit: result([list[3]]) }, { savedAt: 'x' });
+    expect(countedForExit(list, { exploited: true, baseline }).map((f) => f.id)).toEqual(['e']);
+  });
+
+  it("--fail-on exploited: vulnerabilities whose check didn't read KEV can't be told", () => {
+    const pkg = { name: 'x', version: '1.0.0', ecosystem: 'npm' };
+    const vuln = (id: string, over: Partial<SecurityFinding> = {}) => finding(id, { package: pkg, severity: 'medium', ...over });
+    const list = [
+      vuln('a'),
+      vuln('b', { kev: { cve: 'CVE-2021-44228', added: '2021-12-10' } }),
+      vuln('c', { severity: 'critical' }),
+      vuln('s', { check: 'scout' }),
+      vuln('e', { check: 'eol' }),
+      finding('m', { check: 'semgrep' }),
+      vuln('q', { check: 'sonarqube', quality: true }),
+    ];
+    const ids = (r: Parameters<typeof notCheckedForKev>[2], rule: ExitRule = { exploited: true }) =>
+      notCheckedForKev(list, rule, r).map((f) => f.id);
+    // KEV read by both checks: every one is told
+    expect(ids({ audit: { kevChecked: true }, scout: { kevChecked: true } })).toEqual([]);
+    // not read by audit, a result without the mark for scout: their vulnerabilities, but the listed one (it counts)
+    expect(ids({ audit: { kevChecked: false }, scout: {} })).toEqual(['a', 'c', 's']);
+    expect(ids({})).toEqual(['a', 'c', 's']);
+    // with a severity: not the ones that count for it anyway
+    expect(ids({}, { failOn: 'high', exploited: true })).toEqual(['a', 's']);
+    expect(ids({}, { failOn: 'note', exploited: true })).toEqual([]);
+    // without "exploited" KEV decides nothing; the baseline's findings don't count either way
+    expect(ids({}, { failOn: 'high' })).toEqual([]);
+    const { baseline } = saveBaseline(undefined, { audit: result([list[0]]) }, { savedAt: 'x' });
+    expect(ids({}, { exploited: true, baseline })).toEqual(['c', 's']);
   });
 
   it('--baseline: only what it lacks; a check it has no entry for counts in full; none saved yet: all count', () => {

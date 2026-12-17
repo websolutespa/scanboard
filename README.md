@@ -96,6 +96,7 @@ scanboard --build             # rebuild the images first (scout or trivy, and th
 scanboard --report-only       # no scan: rewrite the report and the assessment (after editing the suppressions)
 scanboard --open              # then open report.html and the assessment in the browser (with a scan or --report-only)
 scanboard --fail-on high      # exit 1 only for open findings of that severity or above
+scanboard --fail-on exploited # exit 1 only for the ones known to be exploited (KEV); high,exploited: for either
 scanboard --save-baseline     # accept the current findings (at the end of a scan, or with --report-only)
 scanboard --baseline          # exit 1 only for open findings not in the baseline
 scanboard sonarqube           # SonarQube alone: code quality, and the security issues it finds
@@ -140,7 +141,8 @@ With `init`'s script, `pnpm security <check> …` is the same as `scanboard <che
 `npm run security --build` would take `--build` as npm's own setting).
 
 **Exit code:** `0` no open findings · `1` open findings (with `--fail-on` and `--baseline`: those they count) · `2` a
-check that was asked for failed or was already running, the build failed, or a usage error. Code quality findings
+check that was asked for failed or was already running, the build failed, a usage error, or `--fail-on exploited`
+couldn't tell ([below](#known-to-be-exploited-kev-and-epss)). Code quality findings
 never count, and the baseline doesn't keep them. When running everything, a check whose tool is missing (no Docker, no
 CodeQL CLI) is skipped; naming it makes that an error. A project that can't be audited (a missing tool, a failed
 restore) doesn't fail `audit`: the others' findings are reported, and the problem shows next to the check's result.
@@ -229,13 +231,22 @@ vulnerability with a CVE, and `audit`, `scout` and `trivy` add both to their fin
   `findings.json`: `"epss": { "score": 0.27858, "percentile": 0.98173 }`, both from 0 to 1; with several CVEs, the
   highest.
 
-Neither changes a finding's severity, its ID or the exit code. The CVEs are the ones the tool names (`cve` in
+Neither changes a finding's severity or its ID, nor the exit code unless asked: **`--fail-on exploited`** makes it
+`1` only for the open findings in KEV, whatever their severity (a pre-push hook or a CI job that stops for what is
+being attacked, not for the backlog), and `--fail-on high,exploited` for the ones that are high or above, or in KEV.
+With `--baseline`, a finding in the baseline doesn't count, listed or not. A check that couldn't read KEV when it ran
+(offline with no cached copy, OSV not answering for a GHSA, or a result from a version before this) leaves its
+vulnerabilities untold: `--fail-on exploited` then says so and exits `2` rather than pass, until the check is run
+again. Each check's entry in `findings.json` says which it was (`"kevChecked": true`).
+
+The CVEs are the ones the tool names (`cve` in
 `findings.json`), else the ones [OSV](https://osv.dev) knows the advisory's GHSA by (npm, yarn 4 and bun report
 advisories without their CVE): the GHSA alone is sent, and the answer cached for 7 days. Both catalogues are downloaded
 whole (KEV about 2 MB, from cisa.gov or its copy in CISA's GitHub repository; EPSS about 3 MB), so nothing about the
 project leaves the machine, only when a check found a vulnerability with a CVE, and cached for a day in
 `<dataDir>/security/` (`kev.json`, `epss.csv.gz`). Offline, an older copy is used and the check's target says so;
-without one, the findings go without. They're what the check saw when it ran: `--report-only` downloads nothing.
+without one, the findings go without. They're what the check saw when it ran: `--report-only` downloads nothing, so
+`--report-only --fail-on exploited` goes by the catalogue of the check's last run.
 
 A vulnerability not in KEV isn't safe: the catalogue lists what CISA has evidence for, mostly in widely deployed
 products, and a low EPSS is a probability, not a promise.

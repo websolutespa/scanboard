@@ -230,7 +230,14 @@ describe('the arguments', () => {
 
     const severity = await scan(repo, ['--fail-on', 'urgent']);
     expect(severity.code).toBe(2);
-    expect(severity.err).toMatch(/--fail-on takes a severity: critical, high, medium, low, note/);
+    expect(severity.err).toMatch(
+      /--fail-on takes a severity: critical, high, medium, low, note; or exploited; or both with a comma \(high,exploited\)\./,
+    );
+    for (const value of ['high,low', 'exploited,urgent', 'high,exploited,note', '']) {
+      const r = await scan(repo, ['--fail-on', value]);
+      expect(r.code, value).toBe(2);
+      expect(r.err, value).toMatch(/--fail-on takes a severity/);
+    }
 
     for (const argv of [
       ['--report-only', 'eol'],

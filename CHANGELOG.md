@@ -14,6 +14,14 @@
   exploited ones in the executive summary, marks them in its tables, says which CVE and since when in each
   vulnerability's details, and explains both in the risk appendix. The scanboard-fix skill fixes them first and
   doesn't suppress one as unlikely.
+- **`--fail-on exploited`:** exit 1 only for the open findings known to be exploited (in KEV), whatever their
+  severity: a pre-push hook or a CI job that stops for what is being attacked, not for the backlog. With a severity
+  and a comma (`--fail-on high,exploited`), for either. `--baseline` still leaves out what it has. When a check
+  couldn't read KEV as it ran (the catalogue unreachable with no cached copy, OSV not answering for a GHSA, a result
+  from an earlier version), it can't tell whether its vulnerabilities count: it says so and exits 2 rather than pass;
+  running the check again settles it. A check's result, and its entry in `findings.json`, has `kevChecked`: whether
+  KEV was asked about each of its vulnerabilities. A GHSA whose CVEs OSV couldn't give is now named in the check's
+  target ("the CVEs of 1 advisory not read").
 - **Where they come from.** Both catalogues are downloaded whole, so nothing about the project leaves the machine (KEV
   about 2 MB from cisa.gov, or its copy in CISA's GitHub repository; EPSS about 3 MB), only when a check found a
   vulnerability with a CVE, and cached for a day in `<dataDir>/security/` (`kev.json`, `epss.csv.gz`). Offline, an

@@ -7,6 +7,7 @@
  *   scanboard --report-only         # no scan: rebuild the report from the last results (after editing suppressions)
  *   scanboard --open                # then open report.html and assessment.html in the browser (also with --report-only)
  *   scanboard --fail-on high        # exit 1 only for open findings of that severity or above
+ *   scanboard --fail-on exploited   # exit 1 only for the ones known to be exploited (KEV); high,exploited: either
  *   scanboard --save-baseline       # accept the current findings: --baseline then counts only the others
  *   scanboard --baseline            # exit 1 only for open findings not in the baseline (a pre-push hook)
  *
@@ -43,7 +44,8 @@
  * rotated can't be suppressed.
  *
  * Exit code: 0 no open findings · 1 open findings (with --fail-on and --baseline: those they count) · 2 a check that
- * was asked for failed or was already running in another process, the build failed, or a usage error. Code quality
+ * was asked for failed or was already running in another process, the build failed, a usage error, or with --fail-on
+ * exploited a vulnerability whose check didn't read KEV (it can't be told whether it counts). Code quality
  * findings (sonarqube) never count: they have a section of their own in the reports.
  */
 import {
@@ -115,7 +117,7 @@ import {
 } from './findings.mjs';
 import { checkComposerReport, composerAdvisories, ghsaOf, lockedPackages, type ComposerJson, type ComposerLock } from './composer.mjs';
 import { dotnetVulnerabilities, isTestProject, type DotnetListReport } from './dotnet.mjs';
-import { compareRuns, countedForExit, knownFromResult, saveBaseline, type Baseline } from './changes.mjs';
+import { compareRuns, countedForExit, knownFromResult, notCheckedForKev, saveBaseline, type Baseline, type ExitRule } from './changes.mjs';
 import { checkNpmReport, npmAdvisories, type NpmAuditReport, type PackageLock } from './npm.mjs';
 import { addExploitData, loadFeeds, type ExploitFeeds } from './exploit.mjs';
 import { lookupOsv } from './osv.mjs';
@@ -139,7 +141,7 @@ import { toSarif } from './sarif.mjs';
 import { byCodeUnit } from './text.mjs';
 
 const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep] [codeql] [sonarqube] [--build] [--image <name>]... [--report-only] [--open]
-                 [--fail-on <severity>] [--baseline] [--save-baseline] [--data-dir <folder> | --tmp]
+                 [--fail-on <severity|exploited>] [--baseline] [--save-baseline] [--data-dir <folder> | --tmp]
 
   audit | eol | scout | trivy | secrets | semgrep | codeql | sonarqube
                    the checks to run (default: "checks" in scanboard.json, or all but trivy)
@@ -149,7 +151,9 @@ const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep
                    with --build, the one configured image is tagged with it
   --report-only    run nothing: rebuild the reports, findings.json and the assessment from the last results
   --open           open report.html and assessment.html in the browser at the end
-  --fail-on <sev>  exit 1 only for open findings of this severity or above: critical, high, medium, low, note (default)
+  --fail-on <sev>  exit 1 only for open findings of this severity or above: critical, high, medium, low, note (default);
+                   exploited: only for the ones known to be exploited (in CISA's KEV catalogue), whatever their
+                   severity; both, with a comma (high,exploited): for either
   --baseline       exit 1 only for open findings not in the baseline (a pre-push hook: the backlog doesn't block)
   --save-baseline  accept the current findings as the baseline, at the end (with --report-only: from the last results)
   --data-dir <folder>
@@ -204,11 +208,19 @@ if (unknown !== undefined) {
   console.error(`Unknown check "${unknown}": use ${CHECKS.join(', ')}.\n\n${USAGE}`);
   process.exit(2);
 }
-const failOn = (opts['fail-on'] ?? 'note').toLowerCase() as Severity;
-if (!SEVERITIES.includes(failOn)) {
-  console.error(`--fail-on takes a severity: ${SEVERITIES.join(', ')}.\n\n${USAGE}`);
+// --fail-on: a severity, "exploited", or both with a comma
+const failOnParts = (opts['fail-on'] ?? 'note')
+  .toLowerCase()
+  .split(',')
+  .map((p) => p.trim());
+const failOnExploited = failOnParts.includes('exploited');
+const failOnSeverities = failOnParts.filter((p) => p !== 'exploited');
+if (failOnSeverities.length > 1 || failOnSeverities.some((p) => !SEVERITIES.includes(p as Severity)) || failOnParts.length > 2) {
+  console.error(`--fail-on takes a severity: ${SEVERITIES.join(', ')}; or exploited; or both with a comma (high,exploited).\n\n${USAGE}`);
   process.exit(2);
 }
+/** the lowest severity that counts; none with "exploited" alone */
+const failOn = failOnSeverities[0] as Severity | undefined;
 const reportOnly = !!opts['report-only'];
 if (reportOnly && (positionals.length || opts.build)) {
   console.error('--report-only runs nothing: drop the checks and --build, or drop --report-only.');
@@ -429,12 +441,17 @@ let exploitFeeds: Promise<ExploitFeeds> | undefined;
  */
 async function withExploitData(outcome: Outcome): Promise<Outcome> {
   if (!outcome.findings.length) return outcome;
-  const { findings, note } = await addExploitData(
+  const { findings, note, kevChecked } = await addExploitData(
     outcome.findings,
     (ghsas) => lookupOsv(ghsas, join(out, 'osv-cache.json')),
     () => (exploitFeeds ??= loadFeeds(out)),
   );
-  return { ...outcome, findings, target: note ? `${outcome.target}; ${note}` : outcome.target };
+  return {
+    ...outcome,
+    findings,
+    target: note ? `${outcome.target}; ${note}` : outcome.target,
+    ...(kevChecked === undefined ? {} : { kevChecked }),
+  };
 }
 
 /** Each project's dependencies, with its own tool, merged into the one audit check (mergeAudit). */
@@ -1574,13 +1591,31 @@ if (opts['save-baseline']) {
       : '\nBaseline not saved: no check has a complete result yet.',
   );
 }
-const counted = countedForExit(s.open, { failOn, baseline: opts.baseline ? (baseline ?? { savedAt: '', checks: {} }) : undefined });
+const exitRule: ExitRule = {
+  failOn,
+  exploited: failOnExploited,
+  baseline: opts.baseline ? (baseline ?? { savedAt: '', checks: {} }) : undefined,
+};
+const counted = countedForExit(s.open, exitRule);
+// with "exploited": vulnerabilities whose check didn't read KEV when it ran can't be told from the ones that count
+const untold = notCheckedForKev(s.open, exitRule, report.results);
 if (opts.baseline && !baseline)
   console.log('\nNo baseline yet: every open finding counts (scanboard --save-baseline accepts the current ones).');
+// ", high or above", ", known to be exploited", ", high or above or known to be exploited"; note: every one counts
+const which =
+  failOn === 'note'
+    ? ''
+    : `, ${[failOn ? `${failOn} or above` : '', failOnExploited ? 'known to be exploited' : ''].filter(Boolean).join(' or ')}`;
 if (opts['fail-on'] || opts.baseline)
   console.log(
-    `\nFor the exit code: ${counted.length} of ${security.open.length} open finding(s)${failOn !== 'note' ? `, ${failOn} or above` : ''}${opts.baseline && baseline ? `, not in the baseline of ${new Date(baseline.savedAt).toLocaleString('en-GB')}` : ''}.`,
+    `\nFor the exit code: ${counted.length} of ${security.open.length} open finding(s)${which}${opts.baseline && baseline ? `, not in the baseline of ${new Date(baseline.savedAt).toLocaleString('en-GB')}` : ''}.`,
   );
+if (untold.length) {
+  const checks = CHECKS.filter((c) => untold.some((f) => f.check === c));
+  console.error(
+    `\n✖ --fail-on exploited can't tell for ${untold.length} open vulnerabilit${untold.length === 1 ? 'y' : 'ies'} of ${checks.join(', ')}: KEV wasn't read when ${checks.length === 1 ? 'it' : 'they'} ran (the check's line in the report says why; a result from an earlier version has none). Run again: scanboard ${checks.join(' ')}`,
+  );
+}
 
 const failed = ranNow.some((r) => r.status === 'error') || buildFailed || blocked.length > 0;
-process.exit(failed ? 2 : counted.length ? 1 : 0);
+process.exit(failed || untold.length ? 2 : counted.length ? 1 : 0);
