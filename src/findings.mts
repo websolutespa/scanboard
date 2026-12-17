@@ -200,7 +200,8 @@ const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)(test_[^/]*|[^/]*_test|con
 
 /**
  * By path prefix, from the project's config (an exact file name counts too); tests also by file name. `./` in
- * areas.app takes whatever no other prefix matched (a python or dotnet project at the root).
+ * areas.app takes whatever no other prefix matched (a python or dotnet project at the root), but not .github/: CI
+ * workflows and the repository's settings are configuration, whatever the project.
  */
 export function areaOfFile(file: string, areas: Areas = DEFAULTS.areas): Area {
   const f = file.replace(/\\/g, '/');
@@ -208,7 +209,7 @@ export function areaOfFile(file: string, areas: Areas = DEFAULTS.areas): Area {
   if (under(areas.tests) || TEST_FILE.test(f)) return 'tests';
   if (under(areas.app)) return 'app';
   if (under(areas.scripts)) return 'scripts';
-  if (areas.app.includes('./')) return 'app';
+  if (areas.app.includes('./') && !f.startsWith('.github/')) return 'app';
   return 'config';
 }
 

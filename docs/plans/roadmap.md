@@ -305,6 +305,26 @@ is the better question, and two public catalogues answer it.
 - npm 7+, yarn 4 and bun name no CVE: OSV gives it, by the GHSA alone (rule 3 holds: advisory IDs only).
 - Not done: CVSS 4.0 scores.
 
+### 11. GitHub Actions workflows
+
+**Status:** done 2026-12-17. Not a check of its own: a repository with workflows in `.github/workflows` gets Semgrep's
+`p/github-actions` among its default rulesets and CodeQL's `actions` language beside the projects' languages.
+
+**Why.** A workflow runs with the repository's secrets and can publish its releases: an injection there reaches
+further than one in the application. Both tools already had the rules; nothing ran them.
+
+**What was settled.**
+
+- No setting: the workflows are detected (a `.yml` or `.yaml` file in the folder). `semgrep.configs` set in the
+  file stays as written (rule 2: existing configs stay valid).
+- The workflows are beside the projects' languages, not one of them: when CodeQL can't build their database (on
+  Windows its extractor is a PowerShell script the execution policy can stop), the result is partial, as an audit
+  with a project that couldn't be read, and the other languages' findings count. scanboard doesn't change the
+  execution policy or unblock files: it says what stopped the scan.
+- Findings in `.github/` are `config`, also where the whole repository is the application.
+- Not done: zizmor or actionlint as a third opinion; pinning advice for actions (`uses: …@<sha>`) beyond what
+  Semgrep's rule says; other CI systems (GitLab CI, Azure Pipelines).
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |

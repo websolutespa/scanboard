@@ -776,6 +776,70 @@ describe('codeql', () => {
     expect(json(security(repo, 'checks', 'codeql.json')).reason).toBe('CodeQL wrote no results for Python');
   });
 
+  it("GitHub Actions workflows: a language beside the projects'; not analyzed: the others' findings, and why (a partial result)", async () => {
+    const repo = tempRepo({ 'package.json': '{}', 'src/app.js': 'x\n', '.github/workflows/ci.yml': 'on: push\n' });
+    const both: Handler = scanner('codeql', {
+      status: 1,
+      effect: () => {
+        write(data(repo, 'codeql', 'javascript', 'results.sarif'), codeqlSarif({ version: '2.27.6', extracted: 2, file: 'src/app.js' }));
+        write(
+          data(repo, 'codeql', 'actions', 'results.sarif'),
+          codeqlSarif({ rule: 'actions/code-injection/critical', file: '.github/workflows/ci.yml', extracted: 1 }),
+        );
+      },
+    });
+    fakeTools(both);
+    const r = await scan(repo, ['codeql']);
+    expect(r.code).toBe(1);
+    const result = json(security(repo, 'checks', 'codeql.json'));
+    expect(result.target).toBe('the sources, security-extended queries: JavaScript/TypeScript (2 files); GitHub Actions (1 files)');
+    expect(result.reason).toBeUndefined();
+    const open = json(security(repo, 'findings.json')).open as { rule: string; area: string; location: string }[];
+    expect(open.map((f) => [f.rule, f.area])).toEqual([
+      ['js/reflected-xss', 'app'],
+      ['actions/code-injection/critical', 'config'],
+    ]);
+    expect(open[1].location).toMatch(/^\.github\/workflows\/ci\.yml:/);
+
+    // the workflows' scan failed (codeql.mts goes on without them): JavaScript's results, the workflows' finding not called fixed
+    fakeTools(writesSarif(repo, ['javascript']));
+    const partial = await scan(repo, ['codeql']);
+    expect(partial.code).toBe(1);
+    const after = json(security(repo, 'checks', 'codeql.json'));
+    expect(after.status).toBe('findings');
+    expect(after.reason).toMatch(/^GitHub Actions not analyzed: CodeQL couldn't build or query its database \(see the log/);
+    expect(after.target).toBe('the sources, security-extended queries: JavaScript/TypeScript (2 files)');
+    expect(after.changes?.fixed).toBeUndefined();
+    expect(results(partial.out)).toEqual([expect.stringMatching(/^✔ codeql: 1 finding\(s\), 1 new \(GitHub Actions not analyzed: /)]);
+
+    // a project's language without results is still an error
+    fakeTools(
+      scanner('codeql', {
+        status: 0,
+        effect: () => write(data(repo, 'codeql', 'actions', 'results.sarif'), codeqlSarif({ extracted: 1 })),
+      }),
+    );
+    const missing = await scan(repo, ['codeql']);
+    expect(missing.code).toBe(2);
+    expect(json(security(repo, 'checks', 'codeql.json')).reason).toBe('CodeQL wrote no results for JavaScript/TypeScript');
+  });
+
+  it('only php projects, with workflows: CodeQL analyzes the workflows; their scan failing is an error', async () => {
+    const repo = tempRepo({
+      'scanboard.json': config({ checks: ['codeql'], projects: [{ type: 'php', path: '.' }] }),
+      '.github/workflows/ci.yml': 'on: push\n',
+    });
+    fakeTools(writesSarif(repo, ['actions'], { status: 0 }));
+    const r = await scan(repo, []);
+    expect(json(security(repo, 'checks', 'codeql.json')).target).toBe(
+      'the sources, security-extended queries, 2 files; CodeQL has no PHP analysis: the php projects are covered by Semgrep (p/php)',
+    );
+    expect(r.code).toBe(1);
+    fakeTools(scanner('codeql', { status: 0 }));
+    expect((await scan(repo, [])).code).toBe(2);
+    expect(json(security(repo, 'checks', 'codeql.json')).reason).toBe('CodeQL wrote no results for GitHub Actions');
+  });
+
   it('nothing CodeQL analyzes: skipped when configured, an error by name; its CLI missing; another exit', async () => {
     const php = tempRepo({ 'scanboard.json': config({ checks: ['codeql'], projects: [{ type: 'php', path: '.' }] }) });
     fakeTools();

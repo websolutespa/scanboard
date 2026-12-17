@@ -12,6 +12,7 @@ import {
   DEFAULTS,
   defaultImageName,
   defaultsFor,
+  hasWorkflows,
   detectProjects,
   envFilesOf,
   findRoot,
@@ -374,6 +375,80 @@ describe('CodeQL languages', () => {
       ]),
     ).toEqual(['javascript', 'python']);
     expect(codeqlLanguages([{ type: 'dotnet', path: 'Api.slnx' }])).toEqual(['csharp']);
+  });
+
+  it('a repository with GitHub Actions workflows: "actions" too, last; alone for php projects', () => {
+    expect(codeqlLanguages([{ type: 'node', path: '.' }], true)).toEqual(['javascript', 'actions']);
+    expect(codeqlLanguages([], true)).toEqual(['javascript', 'actions']);
+    expect(
+      codeqlLanguages(
+        [
+          { type: 'dotnet', path: 'Api.slnx' },
+          { type: 'python', path: 'worker' },
+        ],
+        true,
+      ),
+    ).toEqual(['python', 'csharp', 'actions']);
+    expect(codeqlLanguages([{ type: 'php', path: '.' }], true)).toEqual(['actions']);
+    expect(codeqlLanguages([{ type: 'node', path: '.' }], false)).toEqual(['javascript']);
+  });
+});
+
+describe('GitHub Actions workflows', () => {
+  const repo = (files: string[]) => {
+    const root = mkdtempSync(join(tmpdir(), 'scanboard-workflows-'));
+    for (const f of files) {
+      mkdirSync(join(root, f, '..'), { recursive: true });
+      writeFileSync(join(root, f), f.endsWith('.json') ? '{}' : 'on: push\n');
+    }
+    return root;
+  };
+
+  it('a .yml or .yaml file in .github/workflows; not the folder alone, nor other files in it or in .github', () => {
+    const cases: [string[], boolean][] = [
+      [['.github/workflows/ci.yml'], true],
+      [['.github/workflows/Release.YAML'], true],
+      [['.github/workflows/README.md'], false],
+      [['.github/dependabot.yml'], false],
+      [['workflows/ci.yml'], false],
+      [[], false],
+    ];
+    for (const [files, expected] of cases) {
+      const root = repo(files);
+      try {
+        expect(hasWorkflows(root), files.join()).toBe(expected);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("with some: Semgrep's ruleset for them among the defaults, last; not over semgrep.configs from the file", () => {
+    expect(defaultsFor([], [], true).semgrepConfigs).toEqual([...DEFAULTS.semgrep.configs, 'p/github-actions']);
+    expect(defaultsFor([{ type: 'python', path: '.' }], [], true).semgrepConfigs).toEqual([
+      ...DEFAULTS.semgrep.configs,
+      'p/python',
+      'p/github-actions',
+    ]);
+    expect(defaultsFor([{ type: 'node', path: '.' }], [], false).semgrepConfigs).toEqual(DEFAULTS.semgrep.configs);
+
+    const before = process.env[DATA_DIR_ENV];
+    delete process.env[DATA_DIR_ENV];
+    const withSome = repo(['.github/workflows/ci.yml', 'package.json']);
+    const without = repo(['package.json']);
+    try {
+      const p = loadProject(withSome);
+      expect(p.workflows).toBe(true);
+      expect(p.config.semgrep.configs).toEqual([...DEFAULTS.semgrep.configs, 'p/github-actions']);
+      expect(loadProject(without)).toMatchObject({ workflows: false, config: { semgrep: { configs: DEFAULTS.semgrep.configs } } });
+      // set in the file: as written
+      writeFileSync(join(withSome, 'scanboard.json'), JSON.stringify({ semgrep: { configs: ['p/default'] } }));
+      expect(loadProject(withSome).config.semgrep.configs).toEqual(['p/default']);
+    } finally {
+      if (before !== undefined) process.env[DATA_DIR_ENV] = before;
+      rmSync(withSome, { recursive: true, force: true });
+      rmSync(without, { recursive: true, force: true });
+    }
   });
 });
 

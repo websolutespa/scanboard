@@ -441,9 +441,26 @@ export function dotnetTestDirs(root: string, files: string[], projects: ProjectS
 
 const NODE_APP = DEFAULTS.areas.app;
 
+/** Semgrep's registry ruleset for GitHub Actions workflows: among the defaults of a repository that has some. */
+export const WORKFLOWS_RULESET = 'p/github-actions';
+
+/**
+ * Whether the repository has GitHub Actions workflows: a .yml or .yaml file in .github/workflows. Then Semgrep runs
+ * p/github-actions too (unless semgrep.configs is set) and CodeQL analyzes the workflows as a language of their own
+ * (codeql-languages.mts): what runs in CI has the repository's secrets and can publish its releases.
+ */
+export function hasWorkflows(root: string): boolean {
+  try {
+    return readdirSync(join(root, '.github', 'workflows')).some((f) => /\.ya?ml$/i.test(f));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The defaults that depend on the projects: areas, the paths CodeQL skips, the Semgrep rulesets, the coverage reports
  * SonarQube imports. For a node project at the root (and for no project at all) they are 0.2.0's DEFAULTS, unchanged.
+ * `workflows`: the repository has GitHub Actions workflows (hasWorkflows), so Semgrep gets their ruleset too.
  * The coverage report is each project's coverage/lcov.info, whatever its language: where Vitest and Jest write it with
  * the lcov reporter; coverage.py, coverlet and ReportGenerator write LCOV where they're told. `./` in areas.app means
  * "everything not matched otherwise" (a python, dotnet or php project at the root, whose code has no fixed folder).
@@ -452,12 +469,14 @@ const NODE_APP = DEFAULTS.areas.app;
 export function defaultsFor(
   projects: ProjectSpec[],
   dotnetTestDirs: string[] = [],
+  workflows = false,
 ): { areas: ScanboardConfig['areas']; pathsIgnore: string[]; semgrepConfigs: string[]; coverage: string[] } {
+  const forWorkflows = workflows ? [WORKFLOWS_RULESET] : [];
   if (!projects.length)
     return {
       areas: structuredClone(DEFAULTS.areas),
       pathsIgnore: [...DEFAULTS.codeql.pathsIgnore],
-      semgrepConfigs: [...DEFAULTS.semgrep.configs],
+      semgrepConfigs: [...DEFAULTS.semgrep.configs, ...forWorkflows],
       coverage: [...DEFAULTS.sonarqube.coverage],
     };
   const areas = { app: [] as string[], scripts: [] as string[], tests: [] as string[] };
@@ -497,7 +516,7 @@ export function defaultsFor(
   return {
     areas: { app: unique(areas.app), scripts: unique(areas.scripts), tests: unique(areas.tests) },
     pathsIgnore: unique(pathsIgnore),
-    semgrepConfigs: unique(semgrep),
+    semgrepConfigs: unique([...semgrep, ...forWorkflows]),
     coverage: unique(coverage),
   };
 }
@@ -538,6 +557,8 @@ export interface Project {
   projects: ProjectSpec[];
   /** where `projects` came from */
   projectsFrom: 'config' | 'detected';
+  /** the repository has GitHub Actions workflows (hasWorkflows) */
+  workflows: boolean;
   /** absolute paths of each scanner's output folder */
   dirs: { data: string; security: string; codeql: string; gitleaks: string; semgrep: string; sonarqube: string };
   /**
@@ -676,7 +697,8 @@ export function loadProject(root = findRoot()): Project {
   // the defaults that depend on the projects, for each of these settings the file doesn't set
   const set = raw as { areas?: Partial<Record<keyof ScanboardConfig['areas'], unknown>>; semgrep?: Json; codeql?: Json; sonarqube?: Json };
   const testDirs = projects.some((p) => p.type === 'dotnet') ? dotnetTestDirs(root, allFiles(), projects) : [];
-  const computed = defaultsFor(projects, testDirs);
+  const workflows = hasWorkflows(root);
+  const computed = defaultsFor(projects, testDirs, workflows);
   for (const k of ['app', 'scripts', 'tests'] as const) if (set.areas?.[k] === undefined) config.areas[k] = computed.areas[k];
   if (set.codeql?.pathsIgnore === undefined) config.codeql.pathsIgnore = computed.pathsIgnore;
   if (set.semgrep?.configs === undefined) config.semgrep.configs = computed.semgrepConfigs;
@@ -690,6 +712,7 @@ export function loadProject(root = findRoot()): Project {
     config,
     projects,
     projectsFrom: config.projects ? 'config' : 'detected',
+    workflows,
     dirs: {
       data,
       security: join(data, 'security'),

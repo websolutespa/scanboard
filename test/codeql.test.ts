@@ -14,6 +14,7 @@ const PACKS = {
   javascript: 'codeql/javascript-queries',
   python: 'codeql/python-queries',
   csharp: 'codeql/csharp-queries',
+  actions: 'codeql/actions-queries',
 } as const;
 type Language = keyof typeof PACKS;
 
@@ -59,6 +60,8 @@ interface FakeCodeql {
   analyze?: Reply;
   /** stdout of `resolve packs` instead of the installed packs */
   resolve?: string;
+  /** answers for one language's commands instead: its pack download, its database build, its analysis */
+  only?: Partial<Record<Language, { download?: Reply; create?: Reply; analyze?: Reply }>>;
   /** called on `database create`, while the scan runs */
   onCreate?: (call: Call) => void;
 }
@@ -66,6 +69,9 @@ interface FakeCodeql {
 /** The CodeQL CLI, as the real one: packs downloaded become installed, `database create` makes the database, `analyze` writes the SARIF. */
 function fakeCodeql(o: FakeCodeql = {}): Handler {
   const installed = new Set<string>((o.installed ?? []).map((l) => PACKS[l]));
+  const languageOfPack = (pack: string) => (Object.keys(PACKS) as Language[]).find((l) => PACKS[l] === pack);
+  const languageOfCli = (arg: string) =>
+    (({ 'javascript-typescript': 'javascript' }) as Record<string, Language>)[arg] ?? (arg as Language);
   return tool('codeql', (call) => {
     const [a0, a1, a2] = call.args;
     if (a0 === 'resolve') {
@@ -84,18 +90,20 @@ function fakeCodeql(o: FakeCodeql = {}): Handler {
       };
     }
     if (a0 === 'pack' && a1 === 'download') {
-      const r = o.download ?? {};
+      const r = o.only?.[languageOfPack(a2)!]?.download ?? o.download ?? {};
       if (!r.status && !r.error) installed.add(a2);
       return r;
     }
     if (a0 === 'database' && a1 === 'create') {
       o.onCreate?.(call);
-      if (o.create) return o.create;
+      const create = o.only?.[languageOfCli(call.args[3].replace('--language=', ''))]?.create ?? o.create;
+      if (create) return create;
       return { effect: () => (mkdirSync(a2, { recursive: true }), writeFileSync(join(a2, 'codeql-database.yml'), 'x')) };
     }
     if (a0 === 'database' && a1 === 'analyze') {
-      if (o.analyze) return o.analyze;
       const lang = call.args[3].replace(/^codeql\/(\w+)-queries:.*$/, '$1') as Language;
+      const analyze = o.only?.[lang]?.analyze ?? o.analyze;
+      if (analyze) return analyze;
       const output = call.args.find((a) => a.startsWith('--output='))!.slice('--output='.length);
       return { effect: () => writeFileSync(output, sarif(lang, o.results?.[lang] ?? [])) };
     }
@@ -142,7 +150,7 @@ describe('scanboard tool codeql: usage errors', () => {
     [['--report', 'md, PDF'], /Unknown report format "pdf"/],
     [['--report-only', '--rebuild'], /--report-only skips the scan, so --rebuild and --update-queries have no effect/],
     [['--report-only', '--update-queries'], /--report-only skips the scan/],
-    [['--language', 'ruby'], /Unknown language "ruby": use javascript, python, csharp\./],
+    [['--language', 'ruby'], /Unknown language "ruby": use javascript, python, csharp, actions\./],
   ])('%j: exit 2 with the problem', async (argv, message) => {
     const { run, codeqlCalls } = setup({});
     fakeTools(fakeCodeql());
@@ -599,6 +607,131 @@ describe('scanboard tool codeql: a scan', () => {
       fakeCodeql({ installed: ['javascript'] }),
     );
     await expect(run()).rejects.toThrow('git ls-files failed: fatal: broken index');
+  });
+});
+
+describe('scanboard tool codeql: GitHub Actions workflows', () => {
+  const workflow = 'on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n';
+  const creates = (list: Call[]) => list.filter((c) => c.args[1] === 'create').map((c) => c.args[3]);
+  const withPlatform = async <T>(value: NodeJS.Platform, fn: () => Promise<T>): Promise<T> => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value });
+    try {
+      return await fn();
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  };
+
+  it('a repository with workflows: analyzed too, last, as a language of their own; their database by their files alone', async () => {
+    const { repo, run, codeqlCalls, data } = setup({ 'package.json': '{}', 'src/a.ts': 'x\n', '.github/workflows/ci.yml': workflow });
+    fakeTools(
+      fakeCodeql({
+        installed: ['javascript'],
+        results: { javascript: [result('js', 'src/a.ts', 3)], actions: [result('actions', '.github/workflows/ci.yml', 6)] },
+      }),
+    );
+    const r = await run();
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/CodeQL scan · JavaScript\/TypeScript, GitHub Actions · /);
+    expect(creates(codeqlCalls())).toEqual(['--language=javascript-typescript', '--language=actions']);
+    // its pack downloaded as the others' (a first scan checks each for updates); the two suites, as for the others
+    expect(
+      codeqlCalls()
+        .filter((c) => c.args[1] === 'download')
+        .map((c) => c.args[2]),
+    ).toEqual(['codeql/javascript-queries', 'codeql/actions-queries']);
+    const analyze = codeqlCalls().filter((c) => c.args[1] === 'analyze')[1].args;
+    expect(analyze.filter((a) => a.endsWith('.qls'))).toEqual([
+      'codeql/actions-queries:codeql-suites/actions-security-extended.qls',
+      'codeql/actions-queries:codeql-suites/actions-code-quality.qls',
+    ]);
+    expect(existsSync(join(data, 'actions', 'results.sarif'))).toBe(true);
+    expect(r.out).toMatch(/\[.+\] actions\/rule {2}\.github\/workflows\/ci\.yml:6/);
+    expect(r.out).toContain('2 finding(s)');
+    expect(r.out).not.toContain('Not analyzed');
+
+    // a source file changed: only JavaScript's database (it reads every file); a workflow changed: both
+    writeFileSync(join(repo, 'src', 'a.ts'), 'y\n');
+    fakeTools(fakeCodeql({ installed: ['javascript', 'actions'] }));
+    await run();
+    expect(creates(codeqlCalls())).toEqual(['--language=javascript-typescript']);
+    writeFileSync(join(repo, '.github', 'workflows', 'release.yaml'), workflow);
+    fakeTools(fakeCodeql({ installed: ['javascript', 'actions'] }));
+    await run();
+    expect(creates(codeqlCalls())).toEqual(['--language=javascript-typescript', '--language=actions']);
+  });
+
+  it("no workflow there (no folder, or no .yml in it): the projects' languages alone", async () => {
+    const { run, codeqlCalls } = setup({
+      'package.json': '{}',
+      '.github/workflows/README.md': '# none yet\n',
+      '.github/dependabot.yml': 'version: 2\n',
+    });
+    fakeTools(fakeCodeql({ installed: ['javascript'] }));
+    expect((await run()).code).toBe(0);
+    expect(creates(codeqlCalls())).toEqual(['--language=javascript-typescript']);
+  });
+
+  it('only php projects, with workflows: the workflows are what it analyzes', async () => {
+    const { run, codeqlCalls } = setup({
+      'scanboard.json': config({ projects: [{ type: 'php', path: 'site' }] }),
+      '.github/workflows/ci.yml': workflow,
+    });
+    fakeTools(fakeCodeql({ installed: ['actions'] }));
+    const r = await run();
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/CodeQL scan · GitHub Actions · /);
+    expect(creates(codeqlCalls())).toEqual(['--language=actions']);
+  });
+
+  it("a workflows database that can't be built: said, no results of theirs (nor earlier ones), the other languages' scan counts", async () => {
+    const { run, codeqlCalls, data } = setup({ 'package.json': '{}', 'src/a.ts': 'x\n', '.github/workflows/ci.yml': workflow });
+    const found = { javascript: [result('js', 'src/a.ts', 3)], actions: [result('actions', '.github/workflows/ci.yml', 6)] };
+    fakeTools(fakeCodeql({ installed: ['javascript', 'actions'], results: found }));
+    expect((await run()).out).toContain('2 finding(s)');
+    const sarifFile = join(data, 'actions', 'results.sarif');
+    expect(existsSync(sarifFile)).toBe(true);
+
+    fakeTools(fakeCodeql({ installed: ['javascript', 'actions'], results: found, only: { actions: { create: { status: 2 } } } }));
+    const r = await withPlatform('linux', () => run(['--rebuild', '--report', 'md']));
+    expect(r.code).toBe(1); // JavaScript's finding
+    expect(r.out).toMatch(/✖ codeql exited with 2 after /);
+    expect(r.out).toContain('⚠ GitHub Actions not analyzed: the scan goes on without it');
+    expect(r.out).not.toContain('PowerShell');
+    expect(r.out).toContain('1 finding(s)');
+    expect(r.out).toContain('Not analyzed (see above): GitHub Actions');
+    expect(existsSync(sarifFile)).toBe(false);
+    expect(existsSync(join(data, 'actions', 'db.fingerprint'))).toBe(false);
+    expect(codeqlCalls().filter((c) => c.args[1] === 'analyze')).toHaveLength(1);
+    expect(readFileSync(join(data, 'results.md'), 'utf8')).toContain('not analyzed (codeql exited with 2)');
+
+    // on Windows: why it often is, and what the user can do about it
+    fakeTools(fakeCodeql({ installed: ['javascript', 'actions'], only: { actions: { create: { status: 2 } } } }));
+    const win = await withPlatform('win32', () => run(['--rebuild']));
+    expect(win.code).toBe(0);
+    expect(win.out).toMatch(/on Windows its extractor is a PowerShell script .*Unblock-File/);
+
+    // its analysis failing, or its pack missing with no way to download it: the same
+    fakeTools(fakeCodeql({ installed: ['javascript', 'actions'], only: { actions: { analyze: { status: 4 } } } }));
+    expect((await run(['--rebuild'])).code).toBe(0);
+    fakeTools(fakeCodeql({ installed: ['javascript'], only: { actions: { download: { status: 5 } } } }));
+    const noPack = await run(['--rebuild']);
+    expect(noPack.code).toBe(0);
+    expect(noPack.out).toMatch(/✖ codeql pack download exited with 5, and no pack is installed after /);
+    expect(noPack.out).toContain('Not analyzed (see above): GitHub Actions');
+  });
+
+  it("the workflows alone (--language actions, or no other language): their failure is the scan's", async () => {
+    const { run } = setup({ 'package.json': '{}', '.github/workflows/ci.yml': workflow });
+    fakeTools(fakeCodeql({ installed: ['javascript', 'actions'], only: { actions: { create: { status: 2 } } } }));
+    const r = await run(['--language', 'actions']);
+    expect(r.code).toBe(2);
+    expect(r.out).toMatch(/✖ codeql exited with 2 after /);
+    expect(r.out).not.toContain('finding(s)');
+    // another language failing is the scan's failure, workflows or not
+    fakeTools(fakeCodeql({ installed: ['javascript', 'actions'], only: { javascript: { create: { status: 3 } } } }));
+    expect((await run(['--rebuild'])).code).toBe(3);
   });
 });
 

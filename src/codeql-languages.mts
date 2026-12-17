@@ -1,10 +1,11 @@
 /**
  * The languages CodeQL analyzes for scanboard, one database each under <dataDir>/codeql/<language>/, and which
- * languages a repository's projects call for. Kept free of side effects so it can be tested.
+ * languages a repository's projects call for; with them "actions", GitHub Actions workflows, when the repository has
+ * some. Kept free of side effects so it can be tested.
  */
 import type { ProjectSpec } from './config.mjs';
 
-export type CodeqlLanguage = 'javascript' | 'python' | 'csharp';
+export type CodeqlLanguage = 'javascript' | 'python' | 'csharp' | 'actions';
 
 interface Language {
   /** in the reports and logs */
@@ -21,6 +22,11 @@ interface Language {
   qualitySuite: string;
   /** the files whose change means a rebuild; undefined: every file git sees */
   sources?: RegExp;
+  /**
+   * Beside the projects' languages, not one of them: when its database can't be built or queried and another
+   * language is analyzed, it's reported as not analyzed and the scan goes on (alone, its failure is the scan's).
+   */
+  optional?: true;
 }
 
 export const CODEQL_LANGUAGES: Record<CodeqlLanguage, Language> = {
@@ -52,6 +58,18 @@ export const CODEQL_LANGUAGES: Record<CodeqlLanguage, Language> = {
     qualitySuite: 'codeql/csharp-queries:codeql-suites/csharp-code-quality.qls',
     sources: /\.(cs|cshtml|razor)$|\.(cs|fs|vb)proj$|\.slnx?$|(^|\/)(Directory\.[\w.]+|global\.json|nuget\.config)$/i,
   },
+  actions: {
+    label: 'GitHub Actions',
+    cli: 'actions',
+    createArgs: [],
+    pack: 'codeql/actions-queries',
+    suite: 'codeql/actions-queries:codeql-suites/actions-security-extended.qls',
+    // no query in it yet (0.6.41): asked for all the same, as for the other languages
+    qualitySuite: 'codeql/actions-queries:codeql-suites/actions-code-quality.qls',
+    // what its extractor reads: workflows, the reusable ones checked out beside them, composite actions
+    sources: /^\.github\/(workflows|reusable_workflows)\/.*\.ya?ml$|(^|\/)action\.ya?ml$|(^|\/)actions\.lock$/,
+    optional: true,
+  },
 };
 
 export const CODEQL_LANGUAGE_NAMES = Object.keys(CODEQL_LANGUAGES) as CodeqlLanguage[];
@@ -59,10 +77,11 @@ export const CODEQL_LANGUAGE_NAMES = Object.keys(CODEQL_LANGUAGES) as CodeqlLang
 /**
  * The languages to analyze for these projects. node: JavaScript/TypeScript; python: Python; dotnet: C# (without a
  * build); php: none, CodeQL has no PHP (the check says so). No project detected: JavaScript, as 0.2.0 always did.
+ * `workflows`: the repository has GitHub Actions workflows (config.mts hasWorkflows): "actions" too, last.
  */
-export function codeqlLanguages(projects: ProjectSpec[]): CodeqlLanguage[] {
-  if (!projects.length) return ['javascript'];
-  const found = new Set<CodeqlLanguage>();
+export function codeqlLanguages(projects: ProjectSpec[], workflows = false): CodeqlLanguage[] {
+  const found = new Set<CodeqlLanguage>(workflows ? ['actions'] : []);
+  if (!projects.length) found.add('javascript');
   for (const p of projects) {
     if (p.type === 'node') found.add('javascript');
     if (p.type === 'python') found.add('python');

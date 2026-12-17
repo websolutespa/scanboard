@@ -358,7 +358,7 @@ const tokenSource = semgrepToken(root)?.source;
 add('ok', 'semgrep token', tokenSource ? `set (in ${tokenSource})` : 'not set: optional, Semgrep runs without signing in');
 
 const cli = locateCodeql();
-const codeqlLanguagesHere = codeqlLanguages(project?.projects ?? []);
+const codeqlLanguagesHere = codeqlLanguages(project?.projects ?? [], project?.workflows);
 if (!cli && uses('codeql') && codeqlLanguagesHere.length)
   add('warn', 'codeql', `${CODEQL_NOT_FOUND} Until then the codeql check is skipped.`);
 else if (!cli)

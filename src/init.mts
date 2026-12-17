@@ -29,6 +29,7 @@ import {
   repositoryFiles,
   SCANBOARD_VERSION,
   schemaUrl,
+  hasWorkflows,
 } from './config.mjs';
 
 const USAGE = `Usage: scanboard init [--skill | --plugin] [--data-dir <folder>]
@@ -110,8 +111,8 @@ if (!read(CONFIG_FILE)) {
   const noImage = !existsSync(join(root, 'Dockerfile'));
   // a Dockerfile, Docker, but no Scout plugin (Docker Engine on Linux, a CI runner): Trivy reads the image instead
   const trivy = !noImage && dockerCli() && !scoutPlugin();
-  // only projects CodeQL has no language for (php): codeql starts out of "checks" too
-  const noCodeql = projects.length > 0 && !codeqlLanguages(projects).length;
+  // only projects CodeQL has no language for (php), and no workflows for it to read: codeql starts out of "checks" too
+  const noCodeql = projects.length > 0 && !codeqlLanguages(projects, hasWorkflows(root)).length;
   const left = [...(noImage ? ['scout'] : []), ...(noCodeql ? ['codeql'] : [])];
   const checks: string[] = DEFAULTS.checks.filter((c) => !left.includes(c)).map((c) => (trivy && c === 'scout' ? 'trivy' : c));
   const config = {

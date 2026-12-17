@@ -1142,7 +1142,7 @@ function queryPackNote(language: CodeqlLanguage): string {
 }
 
 const runCodeql: Runner = async (logFile) => {
-  const languages = codeqlLanguages(project.projects);
+  const languages = codeqlLanguages(project.projects, project.workflows);
   const target = 'the sources, security-extended queries';
   // CodeQL has no PHP: said, not left to look like a clean scan (Semgrep's p/php covers it)
   const php = project.projects.some((p) => p.type === 'php');
@@ -1154,7 +1154,10 @@ const runCodeql: Runner = async (logFile) => {
   const r = await script('codeql', ['--report', 'md,html'], logFile);
   if (r.status === 2) return unavailable('CodeQL CLI missing, or another scan running (see its log)', target);
   if (r.status !== 0 && r.status !== 1) return { status: 'error', reason: scriptFailed('CodeQL', r), target, findings: [] };
-  const results = languages.map((l) => ({ language: l, loaded: loadFindings(sarifOf(l), root) }));
+  const read = languages.map((l) => ({ language: l, loaded: loadFindings(sarifOf(l), root) }));
+  // the workflows, beside the projects' languages: codeql.mts goes on without them when their scan fails
+  const notAnalyzed = languages.length > 1 ? read.filter((x) => !x.loaded && CODEQL_LANGUAGES[x.language].optional) : [];
+  const results = read.filter((x) => !notAnalyzed.includes(x));
   const missing = results.filter((x) => !x.loaded);
   if (missing.length)
     return {
@@ -1169,7 +1172,14 @@ const runCodeql: Runner = async (logFile) => {
     const notes = [files, queryPackNote(language)].filter(Boolean).join(', ');
     return languages.length === 1 ? (notes ? `, ${notes}` : '') : `${CODEQL_LANGUAGES[language].label}${notes ? ` (${notes})` : ''}`;
   });
+  // a partial result, as an audit with a project that couldn't be read: the others' findings, and why this one has none
+  const partial = notAnalyzed.length
+    ? {
+        reason: `${notAnalyzed.map((x) => CODEQL_LANGUAGES[x.language].label).join(', ')} not analyzed: CodeQL couldn't build or query ${notAnalyzed.length === 1 ? 'its database' : 'their databases'} (see the log${process.platform === 'win32' ? "; on Windows the execution policy can stop the workflows' extractor, a PowerShell script" : ''})`,
+      }
+    : {};
   return withFindings({
+    ...partial,
     target: `${languages.length === 1 ? `${target}${each[0]}` : `${target}: ${each.join('; ')}`}${php ? `; ${noPhp}` : ''}`,
     tool: `CodeQL ${results.find((x) => x.loaded!.info.codeqlVersion)?.loaded!.info.codeqlVersion ?? ''}`.trim(),
     report: rel(join(project.dirs.codeql, 'results.md')),

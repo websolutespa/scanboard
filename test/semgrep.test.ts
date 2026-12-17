@@ -285,6 +285,22 @@ describe('scanboard tool semgrep', () => {
     });
   });
 
+  it('a repository with GitHub Actions workflows: p/github-actions too', async () => {
+    const repo = tempRepo({ 'package.json': '{}', '.github/workflows/ci.yml': 'on: push\n' });
+    fakeTools(...docker(clean));
+    const r = await semgrep(repo);
+    expect(r.code).toBe(0);
+    const args = runCall().args;
+    expect(args.filter((_, i) => args[i - 1] === '--config')).toEqual([
+      'p/default',
+      'p/security-audit',
+      'p/owasp-top-ten',
+      'p/dockerfile',
+      'p/github-actions',
+    ]);
+    expect(r.out).toMatch(/Semgrep scan · p\/default p\/security-audit p\/owasp-top-ten p\/dockerfile p\/github-actions · /);
+  });
+
   it('--config, repeated: those rulesets instead of the configured ones', async () => {
     const repo = tempRepo({ 'scanboard.json': JSON.stringify({ semgrep: { configs: ['p/configured'] } }) });
     fakeTools(...docker(clean));

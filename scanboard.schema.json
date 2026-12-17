@@ -158,7 +158,7 @@
       "additionalProperties": false,
       "properties": {
         "configs": {
-          "description": "Semgrep registry rulesets.",
+          "description": "Semgrep registry rulesets. Not set: the default below, plus p/python, p/php or p/csharp for projects in those languages, and p/github-actions when the repository has workflows in .github/workflows.",
           "type": "array",
           "items": {
             "type": "string",

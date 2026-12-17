@@ -344,6 +344,16 @@ describe('converting each tool', () => {
     expect(of('lib/util.spec.mjs')).toBe('tests');
   });
 
+  it(".github/ is configuration, also where the whole repository is the application ('./'); unless a prefix names it", () => {
+    const python = { app: ['./'], scripts: ['scripts/'], tests: ['tests/'] };
+    expect(areaOfFile('.github/workflows/ci.yml', python)).toBe('config');
+    expect(areaOfFile('.github\\workflows\\ci.yml', python)).toBe('config');
+    expect(areaOfFile('Dockerfile', python)).toBe('app');
+    expect(areaOfFile('.githubx/a.py', python)).toBe('app');
+    expect(areaOfFile('.github/workflows/ci.yml')).toBe('config');
+    expect(areaOfFile('.github/scripts/release.py', { ...python, scripts: ['.github/scripts/'] })).toBe('scripts');
+  });
+
   it('pnpm audit: production vs dev, direct vs transitive fix, no fix', () => {
     const fs = fromAudit(audit, new Set(['1101']));
     const by = (name: string) => fs.find((f) => f.package?.name === name)!;

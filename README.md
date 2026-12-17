@@ -12,16 +12,16 @@ known to exploit ahead of the rest), each with its fix. One of them, a local Son
 a section of their own, and never fail a run. A Claude Code skill (`scanboard-fix`) then turns the findings into tested fixes, justified
 suppressions or escalations.
 
-| Check       | Tool                                                                                       | Looks at                                                                   | Finds                                                                                                                          |
-| ----------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `audit`     | pnpm, npm, yarn or bun's audit · uv + pip-audit · `dotnet list package` · `composer audit` | each project's lockfile or packages                                        | published advisories for the dependencies, production and dev told apart                                                       |
-| `eol`       | endoflife.date                                                                             | runtimes, frameworks, base images                                          | Node, Python, PHP, .NET; Laravel, Drupal, Next.js, Django, Umbraco…; base images past (or within 90 days of) their end of life |
-| `scout`     | Docker Scout                                                                               | the built image                                                            | CVEs in OS packages and every npm, PyPI or NuGet package the image ships                                                       |
-| `trivy`     | Trivy (in Docker)                                                                          | the built image                                                            | the same as `scout`, free and without a Docker account: the alternative a project chooses in `checks`                          |
-| `secrets`   | gitleaks                                                                                   | git history, working tree, image                                           | secrets outside `.env*`: committed, in build output or logs, baked into the image                                              |
-| `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles                                                   | insecure patterns and configuration, from the registry rulesets                                                                |
-| `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it) | vulnerable data flows: injection, unsafe file or network use, …; code quality (dead code, likely bugs) as quality findings     |
-| `sonarqube` | SonarQube Community Build (in Docker)                                                      | the sources; C# and VB.NET by building the dotnet projects                 | code quality and security issues: reliability bugs, maintainability issues, vulnerabilities, complexity, duplication, debt     |
+| Check       | Tool                                                                                       | Looks at                                                                                             | Finds                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `audit`     | pnpm, npm, yarn or bun's audit · uv + pip-audit · `dotnet list package` · `composer audit` | each project's lockfile or packages                                                                  | published advisories for the dependencies, production and dev told apart                                                       |
+| `eol`       | endoflife.date                                                                             | runtimes, frameworks, base images                                                                    | Node, Python, PHP, .NET; Laravel, Drupal, Next.js, Django, Umbraco…; base images past (or within 90 days of) their end of life |
+| `scout`     | Docker Scout                                                                               | the built image                                                                                      | CVEs in OS packages and every npm, PyPI or NuGet package the image ships                                                       |
+| `trivy`     | Trivy (in Docker)                                                                          | the built image                                                                                      | the same as `scout`, free and without a Docker account: the alternative a project chooses in `checks`                          |
+| `secrets`   | gitleaks                                                                                   | git history, working tree, image                                                                     | secrets outside `.env*`: committed, in build output or logs, baked into the image                                              |
+| `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles, GitHub Actions workflows                                                   | insecure patterns and configuration, from the registry rulesets                                                                |
+| `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it); GitHub Actions workflows | vulnerable data flows: injection, unsafe file or network use, …; code quality (dead code, likely bugs) as quality findings     |
+| `sonarqube` | SonarQube Community Build (in Docker)                                                      | the sources; C# and VB.NET by building the dotnet projects                                           | code quality and security issues: reliability bugs, maintainability issues, vulnerabilities, complexity, duplication, debt     |
 
 It's a developer tool, run when you choose (before a push, after a dependency update), not a CI gate. A full run
 takes as long as the slowest check: Semgrep, CodeQL or SonarQube, a few minutes. It finds known kinds of problems: a clean board
@@ -102,7 +102,7 @@ scanboard --baseline          # exit 1 only for open findings not in the baselin
 scanboard sonarqube           # SonarQube alone: code quality, and the security issues it finds
 scanboard tool codeql …       # one scanner on its own, with its options (--help): gitleaks, semgrep, codeql, sonarqube
 scanboard tool sonarqube --open   # SonarQube's own UI for this repository (the server left running; --stop stops it)
-scanboard tool codeql --language python   # one CodeQL language: javascript, python, csharp
+scanboard tool codeql --language python   # one CodeQL language: javascript, python, csharp, actions
 scanboard init [--plugin | --skill]
 scanboard doctor
 scanboard --version           # or -v
@@ -307,8 +307,10 @@ For other projects, under each project's folder: **node** the same lists; **pyth
 (tests matched first), `tests/` and `test/`, `.venv`, `venv` and `__pycache__` skipped by CodeQL, `p/python` added;
 **dotnet** the folder as `app`, test projects' folders as `tests`, `bin` and `obj` skipped, `p/csharp` added; **php**
 the whole folder as `app` (Laravel's `app/`, `routes/`, `config/`, Symfony's `src/`…), `tests/` and `test/`, `vendor`
-skipped, `p/php` added. A setting in the file replaces its default. `init` leaves `codeql` out of `checks` when no
-project is in a language CodeQL analyzes (a PHP-only repository).
+skipped, `p/php` added. A repository with **GitHub Actions workflows** (a `.yml` or `.yaml` file in
+`.github/workflows`) adds `p/github-actions`, whatever its projects. A setting in the file replaces its default.
+`init` leaves `codeql` out of `checks` when no project is in a language CodeQL analyzes (a PHP-only repository) and
+there's no workflow for it to read.
 
 A typo is an error, not a silent default: an unknown setting stops every command with a message.
 
@@ -448,6 +450,8 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   the registry at each run. The sources are mounted read-only and usage metrics are off; `semgrep scan` uploads nothing. An
   optional `SEMGREP_APP_TOKEN` (environment, `.env.local` or `.env`) signs in, which also runs the rules your account
   can use; it reaches the container by name only. Rules that need the paid Pro engine are listed as "not run".
+  With workflows in `.github/workflows`, `p/github-actions` runs too: untrusted input in a `run:` step, a
+  `pull_request_target` that checks out the pull request, actions on a mutable tag.
 - **codeql:** the `security-extended` suite (what GitHub's code scanning runs) for each language the projects call
   for, and its `code-quality` suite, whose findings are quality findings (`codeql.quality`: `false` turns it off):
   JavaScript/TypeScript (node), Python (python), C# (dotnet, analyzed without a build). CodeQL has no PHP: for php
@@ -457,6 +461,16 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   database in `<dataDir>/codeql/<language>/`, rebuilt only when its sources change; the reports combine them. The
   query packs (queries and their models, not a vulnerability feed) are downloaded when missing, every
   `packCheckDays`, or with `scanboard tool codeql --update-queries`.
+
+  **GitHub Actions workflows** are one more language (`actions`, pack `codeql/actions-queries`), analyzed when the
+  repository has some, beside the projects' languages or alone (a PHP-only repository): the workflows in
+  `.github/workflows` and the composite actions (`action.yml`), for code injection from untrusted input, untrusted
+  checkouts in privileged workflows, missing `permissions`, and more. It takes seconds. Their findings are in the
+  `config` area, with Semgrep's on the same files (the two tools often report the same line, each with its own ID).
+  When the workflows' database can't be built or queried, the other languages' results still count and the check's
+  line says the workflows weren't analyzed. On Windows their extractor is a PowerShell script: a CodeQL CLI unpacked
+  from a downloaded zip can be stopped by the execution policy ("AuthorizationManager check failed" in the log) until
+  its folder is unblocked (`Unblock-File`), which scanboard leaves to you.
 
   **ASP.NET Core minimal APIs:** CodeQL doesn't follow the parameters of endpoints declared in `Program.cs`'s
   top-level statements (`app.MapGet("/user", (string name) => …)` there gives no finding); the same endpoint in a

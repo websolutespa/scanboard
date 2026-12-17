@@ -22,6 +22,15 @@
   running the check again settles it. A check's result, and its entry in `findings.json`, has `kevChecked`: whether
   KEV was asked about each of its vulnerabilities. A GHSA whose CVEs OSV couldn't give is now named in the check's
   target ("the CVEs of 1 advisory not read").
+- **GitHub Actions workflows.** What runs in CI has the repository's secrets and publishes its releases. A
+  repository with workflows (a `.yml` or `.yaml` file in `.github/workflows`) now gets, with no setting:
+  Semgrep's `p/github-actions` among its default rulesets, and CodeQL's `actions` language beside the projects'
+  (`security-extended`: code injection from untrusted input, untrusted checkouts in privileged workflows, missing
+  `permissions`…; also `scanboard tool codeql --language actions`). A PHP-only repository with workflows now has
+  something for CodeQL to analyze, so `init` keeps `codeql` in its `checks`. When the workflows can't be analyzed
+  (on Windows their extractor is a PowerShell script the execution policy can stop), the other languages' results
+  count and the check says so: a partial result, not an error. `semgrep.configs` set in `scanboard.json` is left
+  as written: add `p/github-actions` to it by hand.
 - **Where they come from.** Both catalogues are downloaded whole, so nothing about the project leaves the machine (KEV
   about 2 MB from cisa.gov, or its copy in CISA's GitHub repository; EPSS about 3 MB), only when a check found a
   vulnerability with a CVE, and cached for a day in `<dataDir>/security/` (`kev.json`, `epss.csv.gz`). Offline, an
@@ -39,6 +48,8 @@
   lists them, and `--open` opens `assessment.html` too, in a tab next to `report.html`. `scanboard assessment`
   stays, to write the document again and to open it alone (`--open`). An assessment that can't be written is exit 2,
   as for the reports.
+- **Findings in `.github/` are in the `config` area** also in a repository whose root is a python, dotnet or php
+  project, where everything outside the tests and scripts was `app`. A finding's ID doesn't change.
 - **The order of the board** is now: severity, then known to be exploited, then area, then EPSS, then score (it was
   severity, area, score): `findings.json`'s order too, which the scanboard-fix skill follows. Severities, finding IDs
   and the exit code are unchanged.

@@ -1,10 +1,11 @@
 /**
  * Local CodeQL scan of each language the repository's projects call for (codeql-languages.mts): JavaScript/TypeScript
- * for node projects. Its security-extended queries, and with codeql.quality (on by default) its code-quality ones too:
- * their findings are maintainability and reliability, which `scanboard` reports as quality findings.
+ * for node projects; and of its GitHub Actions workflows, when it has some. Its security-extended queries, and with
+ * codeql.quality (on by default) its code-quality ones too: their findings are maintainability and reliability, which
+ * `scanboard` reports as quality findings.
  *
  *   scanboard tool codeql                      # build each database (only if its sources changed), analyze, list the findings
- *   scanboard tool codeql --language python    # only that language (repeat for several): javascript, python, csharp
+ *   scanboard tool codeql --language python    # only that language (repeat for several): javascript, python, csharp, actions
  *   scanboard tool codeql --rebuild            # always rebuild the databases
  *   scanboard tool codeql --report md,html     # also write <dataDir>/codeql/results.md / results.html (or one of them)
  *   scanboard tool codeql --report-only        # no scan: rewrite the reports from the last results (default md,html)
@@ -17,6 +18,11 @@
  * its database, fingerprint, pack state and SARIF in <dataDir>/codeql/<language>/; the reports, all languages
  * together, are <dataDir>/codeql/results.md / .html (git-ignored). Exits 1 when it finds anything, 2 on a usage error,
  * a missing CLI or a scan already running.
+ *
+ * The workflows are analyzed beside the projects' languages: when their database can't be built or queried (on
+ * Windows the extractor is a PowerShell script, which the execution policy can stop), they're reported as not
+ * analyzed, without results, and the other languages' scan counts. Alone (--language actions, or a repository with no
+ * other language), that failure is the scan's.
  *
  * The extractors read what git sees, as Semgrep and SonarQube do (and GitHub code scanning, on a fresh checkout): CodeQL
  * itself walks every file under the root, so what git ignores (build output, coverage reports, local data) is added to
@@ -114,7 +120,7 @@ if (unknownLanguage !== undefined) {
 }
 const languages: CodeqlLanguage[] = args.language?.length
   ? CODEQL_LANGUAGE_NAMES.filter((l) => args.language!.includes(l))
-  : codeqlLanguages(project.projects);
+  : codeqlLanguages(project.projects, project.workflows);
 if (!languages.length) {
   console.error(
     `No language to analyze: none of the projects (${project.projects.map((p) => `${p.type} ${p.path}`).join(', ')}) is in a language this scan covers.`,
@@ -166,6 +172,9 @@ function installedPack(cli: string, queryPack: string): string | undefined {
   };
   return versions.sort(newer).at(-1);
 }
+/** Why the workflows' database often can't be built on Windows, and what to do: the user's choice, never done here. */
+const ACTIONS_ON_WINDOWS =
+  'on Windows its extractor is a PowerShell script (codeql\\actions\\tools\\autobuild-impl.ps1): the execution policy stops it when the CLI was unpacked from a downloaded zip ("AuthorizationManager check failed"). Unblock-File on the CodeQL folder allows it, if your policy does';
 const forceRebuild = !!args.rebuild;
 const updateQueries = !!args['update-queries'];
 
@@ -185,13 +194,20 @@ function warnCrowdedInstall(cli: string): void {
   if (crowded) log(`  ⚠ ${crowdedAdvice(crowded)}`);
 }
 
+/** A CodeQL command that failed: the scan's failure, or only its language's when that one is optional. */
+class Failed extends Error {
+  constructor(
+    message: string,
+    readonly code: number,
+  ) {
+    super(message);
+  }
+}
+
 function codeql(cli: string, args: string[]) {
   log(`$ codeql ${args.join(' ')}`);
   const r = spawnSync(cli, args, { cwd: root, stdio: 'inherit' });
-  if (r.status !== 0) {
-    log(`✖ codeql exited with ${r.status ?? r.signal ?? r.error?.message} after ${fmt(elapsed())}`);
-    process.exit(r.status ?? 1);
-  }
+  if (r.status !== 0) throw new Failed(`codeql exited with ${r.status ?? r.signal ?? r.error?.message}`, r.status ?? 1);
 }
 
 function git(args: string[]): string | undefined {
@@ -271,6 +287,8 @@ function readIfExists(path: string): string {
 }
 
 const meta: ReportMeta = [];
+/** the optional languages whose scan failed: no results of theirs, the others' count */
+const notAnalyzed: CodeqlLanguage[] = [];
 
 log(
   `CodeQL ${reportOnly ? 'report' : 'scan'} · ${languages.map((l) => CODEQL_LANGUAGES[l].label).join(', ')} · root ${root}${forceRebuild ? ' · --rebuild' : ''}${reportFormats.length ? ` · report ${reportFormats.join(',')}` : ''}`,
@@ -322,8 +340,7 @@ if (reportOnly) {
   const dirty = git(['status', '--porcelain']);
   if (head) meta.push(['Commit', `${head}${dirty ? ' + uncommitted changes' : ''}`]);
 
-  // one language after the other: each database build takes a lot of memory
-  for (const language of languages) {
+  const scan = (language: CodeqlLanguage) => {
     const lang = CODEQL_LANGUAGES[language];
     const paths = dirOf(language);
     mkdirSync(paths.dir, { recursive: true });
@@ -352,10 +369,12 @@ if (reportOnly) {
         log(`$ codeql pack download ${lang.pack}`);
         const r = spawnSync(cli, ['pack', 'download', lang.pack], { cwd: root, stdio: 'inherit' });
         if (r.status === 0) state = { checkedAt: Date.now() };
-        else if (!have) {
-          log(`✖ codeql pack download exited with ${r.status ?? r.signal ?? r.error?.message}, and no pack is installed`);
-          process.exit(r.status ?? 1);
-        } else log(`  ⚠ download failed (exit ${r.status}), offline? Using the installed ${have}; the next scan tries again`);
+        else if (!have)
+          throw new Failed(
+            `codeql pack download exited with ${r.status ?? r.signal ?? r.error?.message}, and no pack is installed`,
+            r.status ?? 1,
+          );
+        else log(`  ⚠ download failed (exit ${r.status}), offline? Using the installed ${have}; the next scan tries again`);
       }
       const version = installedPack(cli, lang.pack) ?? have;
       // for `scanboard`, which shows the pack and its last check in the report
@@ -407,14 +426,34 @@ if (reportOnly) {
 
     meta.push([`${lang.label} database`, dbState]);
     if (packVersion) meta.push([`${lang.label} query pack`, `${lang.pack}@${packVersion}`]);
+  };
+
+  // one language after the other: each database build takes a lot of memory
+  for (const language of languages) {
+    try {
+      scan(language);
+    } catch (e) {
+      if (!(e instanceof Failed)) throw e;
+      log(`✖ ${e.message} after ${fmt(elapsed())}`);
+      const lang = CODEQL_LANGUAGES[language];
+      if (!lang.optional || languages.length === 1) process.exit(e.code);
+      // results of an earlier scan must not pass for this one's
+      rmSync(dirOf(language).sarif, { force: true });
+      notAnalyzed.push(language);
+      log(`  ⚠ ${lang.label} not analyzed: the scan goes on without it`);
+      if (language === 'actions' && process.platform === 'win32') log(`    ${ACTIONS_ON_WINDOWS}`);
+      meta.push([`${lang.label}`, `not analyzed (${e.message})`]);
+    }
   }
 }
 
 const results = step('Read SARIF results', () =>
-  languages.flatMap((l) => {
-    const loaded = loadFindings(dirOf(l).sarif, root);
-    return loaded ? [{ language: l, ...loaded }] : [];
-  }),
+  languages
+    .filter((l) => !notAnalyzed.includes(l))
+    .flatMap((l) => {
+      const loaded = loadFindings(dirOf(l).sarif, root);
+      return loaded ? [{ language: l, ...loaded }] : [];
+    }),
 );
 if (!results.length) {
   // only with --report-only: a scan always writes the files
@@ -439,6 +478,7 @@ const reports = reportFormats.length
   : new Map<ReportFormat, string>();
 
 console.log(`\n${findings.length} finding(s)`);
+if (notAnalyzed.length) console.log(`Not analyzed (see above): ${notAnalyzed.map((l) => CODEQL_LANGUAGES[l].label).join(', ')}`);
 for (const f of findings) {
   console.log(`  [${severityLabel(f)}] ${f.ruleId}  ${where(f.loc)}\n    ${plain(f.message).split('\n')[0]}`);
 }

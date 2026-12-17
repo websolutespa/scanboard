@@ -204,6 +204,14 @@ describe('scanboard init: the checks it starts with', () => {
     expect(config.checks).toEqual(['audit', 'eol', 'scout', 'secrets', 'semgrep', 'sonarqube']);
     expect(r.out).toMatch(/CodeQL has no PHP, so codeql is left out of "checks" \(Semgrep covers PHP\)/);
   });
+
+  it('only PHP, with GitHub Actions workflows: codeql stays, for them', async () => {
+    const repo = tempRepo({ 'composer.json': '{}', Dockerfile: 'FROM php:8\n', '.github/workflows/ci.yml': 'on: push\n' });
+    fakeTools(...docker(true));
+    const r = await init(repo);
+    expect(json(repo, 'scanboard.json').checks).toBeUndefined(); // all the defaults
+    expect(r.out).not.toMatch(/CodeQL has no PHP/);
+  });
 });
 
 describe('scanboard init: files that already exist', () => {
