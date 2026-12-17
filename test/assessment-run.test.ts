@@ -19,18 +19,18 @@ const findings = {
   branch: 'main',
   checks: [
     {
-      check: 'scout',
+      check: 'image',
       status: 'findings',
       target: 'image `shop:latest` built 01/01/2099',
-      tool: 'docker scout 1.28.0',
+      tool: 'Docker Scout 1.28.0, Trivy 0.76.2',
       ranAt: '2099-01-01T09:59:00.000Z',
       findings: 1,
     },
   ],
   open: [
     {
-      id: 'scout-12345678',
-      check: 'scout',
+      id: 'image-12345678',
+      check: 'image',
       severity: 'high',
       area: 'image',
       rule: 'CVE-2099-0001',

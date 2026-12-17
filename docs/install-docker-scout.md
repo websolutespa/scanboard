@@ -1,6 +1,7 @@
 # Installing and upgrading Docker Scout
 
-The `scout` check runs `docker scout cves`, a Docker CLI plugin. It isn't open source: it's released under the
+The `image` check runs `docker scout cves`, a Docker CLI plugin, beside Trivy (without the plugin, Trivy runs alone and
+the result says so). It isn't open source: it's released under the
 [Docker Subscription Service Agreement](https://www.docker.com/legal/docker-subscription-service-agreement/), like
 Docker Desktop (see [Requirements and licences](../README.md#requirements-and-licences)). It needs a Docker account:
 sign in with `docker login`.

@@ -30,11 +30,22 @@ import {
 describe('scanboard.json', () => {
   it('nothing set: the defaults', () => {
     expect(parseConfig({})).toEqual(DEFAULTS);
-    expect(DEFAULTS.checks).toEqual(['audit', 'eol', 'scout', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube']);
+    expect(DEFAULTS.checks).toEqual(['audit', 'eol', 'image', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube']);
+    expect(DEFAULTS.imageScanners).toEqual(['scout', 'trivy']);
   });
 
-  it('trivy: a check a project chooses in place of scout, never a default', () => {
-    expect(parseConfig({ checks: ['trivy', 'audit'] }).checks).toEqual(['audit', 'trivy']);
+  it('scout and trivy, the checks before 0.10.0: said to be "image" now, not "unknown"', () => {
+    expect(() => parseConfig({ checks: ['audit', 'trivy'] })).toThrow(
+      /"checks": "trivy" is now "image", which runs Docker Scout and Trivy/,
+    );
+    expect(() => parseConfig({ checks: ['scout', 'trivy'] })).toThrow(/"scout" and "trivy" are now "image"/);
+  });
+
+  it('imageScanners: one of them, in the standard order; anything else is a problem', () => {
+    expect(parseConfig({ imageScanners: ['trivy'] }).imageScanners).toEqual(['trivy']);
+    expect(parseConfig({ imageScanners: ['trivy', 'scout'] }).imageScanners).toEqual(['scout', 'trivy']);
+    for (const bad of [[], ['grype'], 'trivy'])
+      expect(() => parseConfig({ imageScanners: bad })).toThrow(/"imageScanners" must list some of scout, trivy/);
   });
 
   it('a full config: each setting taken, checks kept in the standard order', () => {

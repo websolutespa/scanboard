@@ -2,10 +2,14 @@
 
 ## Unreleased
 
+**Breaking:** `scout` and `trivy` are one check, `image`, with new finding IDs: a `scanboard.json` that lists either
+in `"checks"` must list `"image"` instead, and suppressions and a baseline written for `scout-…` or `trivy-…` IDs
+must be written again (below, under Changed).
+
 ### Added
 
 - **Known to be exploited: KEV and EPSS.** A severity says what an attack could do, not whether anyone attacks.
-  `audit`, `scout` and `trivy` now add to each vulnerability its CVEs (`cve` in `findings.json`) and, for them:
+  `audit` and `image` now add to each vulnerability its CVEs (`cve` in `findings.json`) and, for them:
   `kev`, when it's in CISA's Known Exploited Vulnerabilities catalogue (the CVE, the day it was listed, whether
   ransomware campaigns use it), and `epss`, FIRST's probability that it's exploited in the next 30 days, with its
   percentile. A listed finding is marked "exploited" in `report.html` (with a banner and a filter), 🔥 in `report.md`,
@@ -37,10 +41,10 @@
   older copy is used and the check's target says so; without one, the findings go without. npm, yarn 4 and bun report
   advisories without their CVE: OSV is asked for it by the GHSA alone, as it already is for the severities of Python,
   .NET and PHP advisories (new in "What leaves your machine": advisory IDs for node projects and image packages too).
-  A check's result has what was known when it ran: run `audit` (and `scout` or `trivy`) again to get them on findings
+  A check's result has what was known when it ran: run `audit` (and `image`) again to get them on findings
   from an earlier version.
-- **Infrastructure as code: the `iac` check.** `trivy config` on the repository, from the Trivy image `trivy`
-  already pins by digest: misconfigurations in Dockerfiles, Kubernetes manifests, Helm charts, Terraform (and plans),
+- **Infrastructure as code: the `iac` check.** `trivy config` on the repository, from the Trivy image the image check
+  pins by digest: misconfigurations in Dockerfiles, Kubernetes manifests, Helm charts, Terraform (and plans),
   CloudFormation, Azure ARM templates and Ansible (a container running as root or privileged, a bucket open to the
   public, a security group open to the internet, a Dockerfile without `USER`). The container has no network and the
   sources read-only: its checks are the ones built into the image, so nothing leaves the machine and the same image
@@ -52,6 +56,26 @@
 
 ### Changed
 
+- **One image check: `image` runs Docker Scout and Trivy, both, at the same time.** They were two checks a project
+  chose between (`scout`, or `trivy` without the Scout plugin or a Docker account), and the two find different
+  things: Scout what upstream has fixed, Trivy what the image's distribution has a record of (on a Debian image, each
+  reported vulnerabilities the other didn't). Their findings are one list: the same CVE in the same package is one
+  finding whichever found it, with an ID that doesn't depend on which ran (`image-…`, from the CVE and the package URL
+  without its qualifiers). Trivy now names an OS package by its source package, as Scout does: OpenSSL's CVE is one
+  finding in `openssl`, its details naming `libssl3` and `libcrypto3` (it was one per binary package: on a Debian
+  image, Trivy's 266 findings and Scout's 71 are 139). Found by both, a finding has Trivy's title and link, the
+  distribution's severity and fixed version for an OS package, the higher severity and the lower fixed version for
+  the rest; its details say which scanner found it.
+  - Scout runs when its plugin is installed. Without it, Trivy runs alone and the result is partial, saying why, so
+    what only Scout finds isn't counted as fixed; `doctor` notes it. The new setting `"imageScanners"` (default
+    `["scout", "trivy"]`) leaves one out on purpose: `["trivy"]` for a team that doesn't want the image's package
+    list sent to Docker. One scanner failing leaves the other's findings and the reason; both failing is an error.
+  - **Migrating:** in `"checks"`, `"scout"` or `"trivy"` becomes `"image"` (scanboard says so, and
+    `scanboard scout` points to `scanboard image`); a project that listed `trivy` to keep Scout out adds
+    `"imageScanners": ["trivy"]`. Suppressions and a baseline written for `scout-…` or `trivy-…` IDs match nothing
+    now: the report lists them as unused; suppress the `image-…` findings again. `init` no longer asks Docker
+    whether Scout is installed, and its VS Code entry is `security:image`. The old `checks/scout.json` and
+    `checks/trivy.json` in the data folder are no longer read.
 - **A scan writes the assessment too.** `scanboard` (all the checks or some) and `scanboard --report-only` now end by
   writing `assessment.html`, `assessment.md` and `assessment.cdx.json` from the `findings.json` they just wrote:
   it took a `scanboard assessment` after each scan, and the document was the previous scan's until then. The summary
@@ -71,6 +95,8 @@
 
 ### Fixed
 
+- Versions with Alpine's revisions compared as numbers: `1.2.5-r12` is above `1.2.5-r9` (it compared as text, so
+  a fixed version in the next ten revisions could be missed, and Trivy's findings went without one).
 - `scanboard --help` said the default checks leave out `sonarqube`: it's been a default since 0.9.1.
 
 ### Repository

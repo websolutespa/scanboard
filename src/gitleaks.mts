@@ -173,7 +173,7 @@ const folderPattern = (rel: string) =>
 
 // paths as gitleaks reports them: relative to the scanned directory, `!` between an archive and a file inside it
 const NODE_MODULES: Allowlist = {
-  description: 'third-party packages (pnpm audit and Docker Scout cover them)',
+  description: 'third-party packages (the audit and the image check cover them)',
   paths: [String.raw`(^|[\\/!])node_modules[\\/]`],
 };
 const NEXT_KEYS: Allowlist = {
@@ -202,11 +202,11 @@ const NODE_RUNTIME: Allowlist = {
 };
 
 const PYTHON_ENVS: Allowlist = {
-  description: 'Python virtual environments and caches: third-party packages (pip-audit and Docker Scout cover them)',
+  description: 'Python virtual environments and caches: third-party packages (pip-audit and the image check cover them)',
   paths: [String.raw`(^|[\\/!])\.?venv[\\/]`, String.raw`(^|[\\/!])(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache)[\\/]`],
 };
 const PYTHON_RUNTIME: Allowlist = {
-  description: "packages installed into an image's Python (Docker Scout covers them)",
+  description: "packages installed into an image's Python (the image check covers them)",
   paths: [String.raw`(^|!)usr[\\/](local[\\/])?lib[\\/]python3[^\\/]*[\\/](site|dist)-packages[\\/]`],
 };
 const DOTNET_RUNTIME: Allowlist = {
@@ -218,7 +218,7 @@ const PHP_RUNTIME: Allowlist = {
   paths: [String.raw`(^|!)usr[\\/]local[\\/]lib[\\/]php[\\/]`],
 };
 /**
- * vendor/ under the php projects: Composer's third-party packages (composer audit and Docker Scout cover them). Only
+ * vendor/ under the php projects: Composer's third-party packages (composer audit and the image check cover them). Only
  * there: elsewhere a vendor/ folder can hold code a repository owns. In the image of a repository with php projects,
  * any vendor/.
  */
@@ -233,7 +233,7 @@ const phpVendor = (): Allowlist[] => {
   ];
 };
 const PHP_VENDOR_IMAGE: Allowlist = {
-  description: 'Composer packages installed into the image (vendor/): composer audit and Docker Scout cover them',
+  description: 'Composer packages installed into the image (vendor/): composer audit and the image check cover them',
   paths: [String.raw`(^|[\\/!])vendor[\\/]`],
 };
 

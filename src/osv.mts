@@ -93,7 +93,10 @@ export function compareVersions(a: string, b: string): number {
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const [x, y] = [pa[i] ?? '0', pb[i] ?? '0'];
     const [nx, ny] = [Number(x), Number(y)];
-    const d = Number.isNaN(nx) || Number.isNaN(ny) ? x.localeCompare(y) : nx - ny;
+    // the same letters then a number (Alpine's revisions, r9 and r12): by the number
+    const [lx, ly] = [/^([a-z]+)(\d+)$/i.exec(x), /^([a-z]+)(\d+)$/i.exec(y)];
+    const d =
+      !Number.isNaN(nx) && !Number.isNaN(ny) ? nx - ny : lx && ly && lx[1] === ly[1] ? Number(lx[2]) - Number(ly[2]) : x.localeCompare(y);
     if (d) return d;
   }
   return 0;

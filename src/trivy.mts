@@ -1,5 +1,5 @@
 /**
- * Trivy (https://trivy.dev), the image check for projects that choose it over Docker Scout: free (Apache-2.0), run
+ * Trivy (https://trivy.dev), one of the image check's two scanners (Docker Scout the other): free (Apache-2.0), run
  * from its official image on any Docker engine, and nothing about the image leaves the machine (only the vulnerability
  * database is downloaded; telemetry off).
  *
@@ -24,6 +24,8 @@ export const TRIVY_CACHE_VOLUME = 'scanboard-trivy-cache';
 
 export interface TrivyVulnerability {
   VulnerabilityID: string;
+  /** the package in the result's Packages: libssl3@3.3.3-r0, bsdutils@1:2.38.1-5+deb12u3 */
+  PkgID?: string;
   PkgName: string;
   PkgPath?: string;
   PkgIdentifier?: { PURL?: string };
@@ -59,6 +61,18 @@ export interface TrivyMisconfiguration {
   /** where: lines and resource when the check names them (a Dockerfile's missing USER names none) */
   CauseMetadata?: { Provider?: string; Service?: string; Resource?: string; StartLine?: number; EndLine?: number };
 }
+/** An installed package (in every report: the list the vulnerabilities point into). */
+export interface TrivyPackage {
+  ID?: string;
+  Name: string;
+  Version?: string;
+  /** the source package an OS package was built from: openssl for libssl3 and libcrypto3 */
+  SrcName?: string;
+  SrcVersion?: string;
+  /** Debian's and RPM's revision, apart from the version (Alpine's is in SrcVersion: 3.3.3-r0) */
+  SrcRelease?: string;
+  Identifier?: { PURL?: string };
+}
 export interface TrivyResult {
   Target: string;
   /** os-pkgs, lang-pkgs; config */
@@ -66,6 +80,7 @@ export interface TrivyResult {
   /** alpine, debian, ubuntu, node-pkg, python-pkg, jar, gobinary…; dockerfile, kubernetes, terraform, helm… */
   Type?: string;
   Vulnerabilities?: TrivyVulnerability[] | null;
+  Packages?: TrivyPackage[] | null;
   Misconfigurations?: TrivyMisconfiguration[] | null;
   MisconfSummary?: { Successes?: number; Failures?: number };
 }
@@ -121,6 +136,26 @@ export function trivyMisconfigurations(report: TrivyReport): { m: TrivyMisconfig
   return (report.Results ?? []).flatMap((result) =>
     (result.Misconfigurations ?? []).filter((m) => !m.Status || m.Status === 'FAIL').map((m) => ({ m, result })),
   );
+}
+
+/**
+ * The source package of an OS package's vulnerability, with a package URL that names it as Scout does
+ * (pkg:apk/alpine/openssl@3.3.3-r0 for libssl3): undefined for a language package, or when the report lists no
+ * source (then the binary package stands for itself).
+ */
+export function trivySourcePackage(
+  v: TrivyVulnerability,
+  result: TrivyResult,
+): { name: string; version: string; purl: string } | undefined {
+  if (result.Class !== 'os-pkgs') return undefined;
+  const p = (result.Packages ?? []).find((x) => (v.PkgID ? x.ID === v.PkgID : x.Name === v.PkgName));
+  const binary = v.PkgIdentifier?.PURL ?? p?.Identifier?.PURL;
+  if (!p?.SrcName || !p.SrcVersion || !binary) return undefined;
+  const version = p.SrcRelease ? `${p.SrcVersion}-${p.SrcRelease}` : p.SrcVersion;
+  // the binary's type and namespace (pkg:deb/debian/), the source's name and version
+  const prefix = /^pkg:[^/]+\/(?:[^?#@]*\/)?/.exec(binary)?.[0];
+  if (!prefix) return undefined;
+  return { name: p.SrcName, version, purl: `${prefix}${encodeURIComponent(p.SrcName)}@${encodeURIComponent(version)}` };
 }
 
 /** Every vulnerability with the result it was found in. */

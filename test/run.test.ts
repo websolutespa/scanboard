@@ -160,8 +160,14 @@ const scanner = (name: string, answer: Reply | ((c: Call) => Reply)): Handler =>
 /** A scanner script that can't be started (no process left to start it with). */
 const notStarting: Reply = { status: null, error: Object.assign(new Error('spawn node EMFILE'), { code: 'EMFILE' }) };
 
-/** Docker running, `image` built at `created`, the scout plugin there, its scan writing scoutSarif. */
-const docker = (o: { created?: string; sarif?: ScoutSarif } = {}): Handler[] => [
+/** Trivy's report when no other is given: a clean image */
+const CLEAN_TRIVY = JSON.stringify({ SchemaVersion: 2, Trivy: { Version: '0.76.2' }, Results: [] });
+
+/**
+ * Docker running, `image` built at `created`, the scout plugin there, its scan writing scoutSarif; Trivy saving the
+ * image and writing `trivy` (a clean report by default) into the work folder it mounts.
+ */
+const docker = (o: { created?: string; sarif?: ScoutSarif; trivy?: string } = {}): Handler[] => [
   tool('docker', { stdout: '28.3.0' }, (a) => a[0] === 'version'),
   tool(
     'docker',
@@ -173,6 +179,21 @@ const docker = (o: { created?: string; sarif?: ScoutSarif } = {}): Handler[] => 
     'docker',
     (c) => ({ effect: () => writeFileSync(argAfter(c, '--output'), JSON.stringify(o.sarif ?? scoutSarif)) }),
     (a) => a[0] === 'scout' && a[1] === 'cves',
+  ),
+  tool(
+    'docker',
+    (c) => ({ effect: () => writeFileSync(argAfter(c, '-o'), 'tar') }),
+    (a) => a[0] === 'save',
+  ),
+  tool(
+    'docker',
+    (c) => ({
+      effect: () => {
+        const work = /source=([^,]+),target=\/work$/.exec(c.args.find((x) => x.endsWith('target=/work')) ?? '')![1];
+        writeFileSync(join(work, 'results.json'), o.trivy ?? CLEAN_TRIVY);
+      },
+    }),
+    (a) => a[0] === 'run' && a.includes('image'),
   ),
 ];
 
@@ -234,7 +255,11 @@ describe('the arguments', () => {
 
     const check = await scan(repo, ['audit', 'lint']);
     expect(check.code).toBe(2);
-    expect(check.err).toMatch(/Unknown check "lint": use audit, eol, scout, trivy, secrets, iac, semgrep, codeql, sonarqube\./);
+    expect(check.err).toMatch(/Unknown check "lint": use audit, eol, image, secrets, iac, semgrep, codeql, sonarqube\./);
+    // the checks 0.10.0 merged: said where they went
+    const renamed = await scan(repo, ['trivy']);
+    expect(renamed.code).toBe(2);
+    expect(renamed.err).toMatch(/"trivy" is now part of "image", which runs Docker Scout and Trivy on the image: scanboard image/);
 
     const severity = await scan(repo, ['--fail-on', 'urgent']);
     expect(severity.code).toBe(2);
@@ -384,57 +409,60 @@ describe('--data-dir (SCANBOARD_DATA_DIR)', () => {
   });
 });
 
-describe('scout', () => {
-  it('the image scanned: its CVEs, the SARIF kept, an image older than the last commit said so, exit 1', async () => {
-    const repo = tempRepo({});
+describe('image', () => {
+  // ---------- Docker Scout alone (imageScanners)
+  it('Scout: the image scanned, its CVEs, the SARIF kept, an image older than the last commit said so, exit 1', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ imageScanners: ['scout'] }) });
     fakeTools(...docker({ created: '2020-01-02T03:04:05Z' }));
-    const r = await scan(repo, ['scout', '--image', 'web:1']);
+    const r = await scan(repo, ['image', '--image', 'web:1']);
     expect(r.code).toBe(1);
-    expect(results(r.out)).toEqual([expect.stringMatching(/^✔ scout: 2 finding\(s\) \(/)]);
+    expect(results(r.out)).toEqual([expect.stringMatching(/^✔ image: 2 finding\(s\) \(/)]);
     const [cves] = ran(/^docker scout cves/);
     expect(cves.args).toEqual(['scout', 'cves', 'web:1', '--format', 'sarif', '--output', security(repo, 'scout.sarif')]);
     expect(cves.cwd).toBe(repo);
-    const result = json(security(repo, 'checks', 'scout.json'));
-    expect(result).toMatchObject({ status: 'findings', tool: 'docker scout 1.28.0', report: '.scanboard/security/scout.sarif' });
+    // Trivy left out: not run
+    expect(ran(/^docker (save|run)/)).toEqual([]);
+    const result = json(security(repo, 'checks', 'image.json'));
+    expect(result).toMatchObject({ status: 'findings', tool: 'Docker Scout 1.28.0', report: '.scanboard/security/scout.sarif' });
+    expect(result.reason).toBeUndefined();
     expect(result.target).toMatch(/^image `web:1` built .*, older than the last commit: --build to rebuild it$/);
     const open = json(security(repo, 'findings.json')).open;
     expect(open.map((f: { rule: string }) => f.rule)).toEqual(['CVE-2026-107891', 'CVE-2026-2']);
-    expect(open[0]).toMatchObject({ check: 'scout', severity: 'high' });
+    expect(open[0]).toMatchObject({ check: 'image', severity: 'high', details: expect.stringMatching(/^found by Docker Scout · /) });
   });
 
-  it('the image from the config, recent: no note; a SARIF without a run: no tool', async () => {
-    const repo = tempRepo({ 'scanboard.json': config({ checks: ['scout'], image: { name: 'shop:2' } }) });
+  it('Scout: the image from the config, recent: no note; a SARIF without a run: no version', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image'], imageScanners: ['scout'], image: { name: 'shop:2' } }) });
     fakeTools(...docker({ sarif: { runs: [] } }));
     const r = await scan(repo, []);
     expect(r.code).toBe(0);
     expect(ran(/^docker scout cves shop:2 /)).toHaveLength(1);
-    const result = json(security(repo, 'checks', 'scout.json'));
-    expect(result).toMatchObject({ status: 'clean' });
-    expect(result.tool).toBeUndefined();
+    const result = json(security(repo, 'checks', 'image.json'));
+    expect(result).toMatchObject({ status: 'clean', tool: 'Docker Scout' });
     expect(result.target).not.toMatch(/older/);
   });
 
   it('Docker not running: an error when asked for by name (exit 2), skipped when only configured (exit 0)', async () => {
-    const repo = tempRepo({ 'scanboard.json': config({ checks: ['scout'] }) });
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image'] }) });
     fakeTools();
-    const named = await scan(repo, ['scout']);
+    const named = await scan(repo, ['image']);
     expect(named.code).toBe(2);
-    expect(results(named.out)).toEqual([expect.stringMatching(/^✖ scout: error \(Docker is not running\)/)]);
+    expect(results(named.out)).toEqual([expect.stringMatching(/^✖ image: error \(Docker is not running\)/)]);
 
     const configured = await scan(repo, []);
     expect(configured.code).toBe(0);
-    expect(results(configured.out)).toEqual([expect.stringMatching(/^✔ scout: skipped \(Docker is not running\)/)]);
-    expect(json(security(repo, 'checks', 'scout.json'))).toMatchObject({ status: 'skipped', reason: 'Docker is not running' });
+    expect(results(configured.out)).toEqual([expect.stringMatching(/^✔ image: skipped \(Docker is not running\)/)]);
+    expect(json(security(repo, 'checks', 'image.json'))).toMatchObject({ status: 'skipped', reason: 'Docker is not running' });
   });
 
-  it('no image, no plugin, a failed scan, no SARIF written: each an error with its reason', async () => {
-    const repo = tempRepo({});
+  it('Scout alone: no image, no plugin, a failed scan, no SARIF written: each an error with its reason', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ imageScanners: ['scout'] }) });
     const name = `${basename(repo).toLowerCase()}:latest`;
     const reason = async (...handlers: Handler[]) => {
       fakeTools(...handlers);
-      const r = await scan(repo, ['scout']);
+      const r = await scan(repo, ['image']);
       expect(r.code).toBe(2);
-      return json(security(repo, 'checks', 'scout.json')).reason as string;
+      return json(security(repo, 'checks', 'image.json')).reason as string;
     };
     const [version, inspect, plugin] = docker();
     expect(await reason(version)).toBe(`no local image "${name}": build it first (scanboard --build)`);
@@ -444,7 +472,7 @@ describe('scout', () => {
         inspect,
         tool('docker', { status: 1 }, (a) => a[0] === 'scout'),
       ),
-    ).toMatch(/^the docker scout plugin is not installed/);
+    ).toBe('the docker scout plugin is not installed, and "imageScanners" leaves Trivy out');
     expect(
       await reason(
         version,
@@ -460,11 +488,10 @@ describe('scout', () => {
         plugin,
         tool('docker', {}, (a) => a[1] === 'cves'),
       ),
-    ).toMatch(/ENOENT/);
+    ).toMatch(/^docker scout wrote no report: .*ENOENT/);
   });
-});
 
-describe('trivy', () => {
+  // ---------- Trivy alone
   const trivyTools = (repo: string, o: { save?: Reply; report?: string | null; run?: Reply } = {}): Handler[] => [
     ...docker().slice(0, 2),
     tool(
@@ -483,12 +510,14 @@ describe('trivy', () => {
     ),
   ];
 
-  it("the image saved and scanned from the archive: Trivy's vulnerabilities, trivy.json kept, the work files removed", async () => {
-    const repo = tempRepo({ 'scanboard.json': config({ checks: ['trivy'], image: { name: 'web:1' } }) });
+  it('Trivy: the image saved and scanned from the archive, trivy.json kept, the work files removed', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image'], imageScanners: ['trivy'], image: { name: 'web:1' } }) });
     fakeTools(...trivyTools(repo));
     const r = await scan(repo, []);
     expect(r.code).toBe(1);
-    expect(results(r.out)).toEqual([expect.stringMatching(/^✔ trivy: \d+ finding\(s\)/)]);
+    expect(results(r.out)).toEqual([expect.stringMatching(/^✔ image: \d+ finding\(s\)/)]);
+    // Scout left out: not even asked whether it's there
+    expect(ran(/^docker scout/)).toEqual([]);
     const [save] = ran(/^docker save/);
     expect(save.args).toEqual(['save', '-o', data(repo, 'trivy', 'image.tar'), 'web:1']);
     const [run] = ran(/^docker run/);
@@ -497,30 +526,30 @@ describe('trivy', () => {
     expect(existsSync(data(repo, 'trivy', 'image.tar'))).toBe(false);
     expect(existsSync(data(repo, 'trivy', 'results.json'))).toBe(false);
     expect(json(security(repo, 'trivy.json')).SchemaVersion).toBe(2);
-    const result = json(security(repo, 'checks', 'trivy.json'));
+    const result = json(security(repo, 'checks', 'image.json'));
     expect(result).toMatchObject({ tool: 'Trivy 0.76.2', report: '.scanboard/security/trivy.json' });
     expect(result.target).toMatch(/^image `web:1` built .* \(alpine 3\.16\.3, past its end of life\)$/);
-    expect(json(security(repo, 'findings.json')).open.every((f: { check: string }) => f.check === 'trivy')).toBe(true);
+    expect(json(security(repo, 'findings.json')).open.every((f: { check: string }) => f.check === 'image')).toBe(true);
   });
 
-  it('a report with no OS and no version: the target as it is, the pinned Trivy version', async () => {
-    const repo = tempRepo({ 'scanboard.json': config({ checks: ['trivy'], image: { name: 'web:1' } }) });
+  it('Trivy: a report with no OS and no version: the target as it is, the pinned Trivy version', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image'], imageScanners: ['trivy'], image: { name: 'web:1' } }) });
     fakeTools(...trivyTools(repo, { report: JSON.stringify({ SchemaVersion: 2, Results: [] }) }));
     const r = await scan(repo, []);
     expect(r.code).toBe(0);
-    const result = json(security(repo, 'checks', 'trivy.json'));
+    const result = json(security(repo, 'checks', 'image.json'));
     expect(result.status).toBe('clean');
     expect(result.target).toMatch(/^image `web:1` built [^(]*$/);
     expect(result.tool).toMatch(/^Trivy \d+\.\d+\.\d+$/);
   });
 
-  it('no image, docker save failing, trivy failing, no report, a report that is not one: errors, exit 2', async () => {
-    const repo = tempRepo({ 'scanboard.json': config({ image: { name: 'web:1' } }) });
+  it('Trivy alone: docker save failing, trivy failing, no report, a report that is not one: errors, exit 2', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ imageScanners: ['trivy'], image: { name: 'web:1' } }) });
     const reason = async (handlers: Handler[]) => {
       fakeTools(...handlers);
-      const r = await scan(repo, ['trivy']);
+      const r = await scan(repo, ['image']);
       expect(r.code).toBe(2);
-      return json(security(repo, 'checks', 'trivy.json')).reason as string;
+      return json(security(repo, 'checks', 'image.json')).reason as string;
     };
     expect(await reason([])).toBe('Docker is not running');
     expect(await reason(trivyTools(repo, { save: { status: 1, stderr: 'no space left on device' } }))).toBe(
@@ -532,6 +561,92 @@ describe('trivy', () => {
     expect(await reason(trivyTools(repo, { report: null }))).toMatch(/^trivy wrote no report: ENOENT/);
     expect(await reason(trivyTools(repo, { report: JSON.stringify({ SchemaVersion: 1 }) }))).toBe('trivy: report schema 1, expected 2');
     expect(existsSync(data(repo, 'trivy', 'image.tar'))).toBe(false);
+  });
+
+  // ---------- both, the default
+  const both = () => docker({ sarif: JSON.parse(sample('image-scout.sarif')) as ScoutSarif, trivy: sample('image-trivy.json') });
+
+  it("both, at once: one finding per CVE and package whichever found it, both versions named, Trivy's report", async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image'], image: { name: 'shop:1' } }) });
+    fakeTools(...both());
+    const r = await scan(repo, []);
+    expect(r.code).toBe(1);
+    expect(results(r.out)).toEqual([expect.stringMatching(/^✔ image: 6 finding\(s\) \(/)]);
+    expect(ran(/^docker scout cves shop:1 /)).toHaveLength(1);
+    expect(ran(/^docker run .* image --input/)).toHaveLength(1);
+    const result = json(security(repo, 'checks', 'image.json'));
+    expect(result).toMatchObject({
+      status: 'findings',
+      tool: 'Docker Scout 1.28.0, Trivy 0.76.2',
+      report: '.scanboard/security/trivy.json',
+      kevChecked: true,
+    });
+    expect(result.reason).toBeUndefined();
+    expect(result.target).toMatch(/^image `shop:1` built .* \(alpine 3\.21\.3, past its end of life\)$/);
+    // both reports kept
+    expect(existsSync(security(repo, 'scout.sarif'))).toBe(true);
+    expect(existsSync(security(repo, 'trivy.json'))).toBe(true);
+    const open = json(security(repo, 'findings.json')).open as { id: string; check: string; details: string; owasp: string }[];
+    expect(open.map((f) => f.id).sort()).toEqual(
+      ['image-35e2149f', 'image-7b61b437', 'image-8e3059ac', 'image-b13a3707', 'image-b1e5da7d', 'image-fa6858bb'].sort(),
+    );
+    expect(open.filter((f) => f.details.startsWith('found by Docker Scout and Trivy'))).toHaveLength(4);
+    for (const f of open) expect(f).toMatchObject({ check: 'image', owasp: 'A03:2025' });
+  });
+
+  it("no Scout plugin: Trivy's findings, a partial result that says so; what only Scout found isn't counted as fixed", async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image'], image: { name: 'shop:1' } }) });
+    fakeTools(...both());
+    await scan(repo, []);
+    const [version, inspect, , , save, run] = both();
+    fakeTools(
+      version,
+      inspect,
+      tool('docker', { status: 1 }, (a) => a[0] === 'scout'),
+      save,
+      run,
+    );
+    const r = await scan(repo, []);
+    expect(r.code).toBe(1);
+    const result = json(security(repo, 'checks', 'image.json'));
+    expect(result).toMatchObject({
+      status: 'findings',
+      tool: 'Trivy 0.76.2',
+      reason:
+        'Docker Scout not run: its plugin is not installed ("imageScanners": ["trivy"] leaves it out on purpose): Trivy\'s findings only',
+    });
+    expect(result.findings).toHaveLength(4);
+    expect(result.findings[0].details).toMatch(/^found by Trivy · /);
+    // busybox and express, found by Scout alone, aren't "fixed": Scout didn't look
+    expect(result.changes.fixed).toBeUndefined();
+    expect(r.out).not.toMatch(/fixed/);
+  });
+
+  it("one scanner failing: the other's findings and why; both failing: an error naming both", async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image'], image: { name: 'shop:1' } }) });
+    const [version, inspect, plugin, cves, save, run] = both();
+    const failedCves = tool('docker', { status: 1, stderr: 'unauthorized: log in first' }, (a) => a[1] === 'cves');
+    const failedRun = tool('docker', { status: 1, stderr: 'FATAL db download failed' }, (a) => a[0] === 'run');
+    fakeTools(version, inspect, plugin, failedCves, save, run);
+    expect((await scan(repo, [])).code).toBe(1);
+    expect(json(security(repo, 'checks', 'image.json'))).toMatchObject({
+      status: 'findings',
+      reason: "docker scout failed: unauthorized: log in first: Trivy's findings only",
+    });
+    fakeTools(version, inspect, plugin, cves, save, failedRun);
+    expect((await scan(repo, [])).code).toBe(1);
+    expect(json(security(repo, 'checks', 'image.json'))).toMatchObject({
+      status: 'findings',
+      tool: 'Docker Scout 1.28.0',
+      report: '.scanboard/security/scout.sarif',
+      reason: "trivy failed: FATAL db download failed: Docker Scout's findings only",
+    });
+    fakeTools(version, inspect, plugin, failedCves, save, failedRun);
+    expect((await scan(repo, ['image'])).code).toBe(2);
+    expect(json(security(repo, 'checks', 'image.json'))).toMatchObject({
+      status: 'error',
+      reason: 'docker scout failed: unauthorized: log in first; trivy failed: FATAL db download failed',
+    });
   });
 });
 
@@ -957,7 +1072,7 @@ describe('codeql', () => {
 });
 
 describe('--build', () => {
-  it('the image built first, with image.* from the config; scout waits for it', async () => {
+  it('the image built first, with image.* from the config; the image check waits for it', async () => {
     const repo = tempRepo({
       'scanboard.json': config({ image: { context: 'app', dockerfile: 'Dockerfile.prod', buildArgs: ['--build-arg', 'X=1'] } }),
     });
@@ -966,32 +1081,34 @@ describe('--build', () => {
       tool('docker', { stdout: '#1 building\n#2 done\n' }, (a) => a[0] === 'build'),
       ...docker(),
     );
-    const r = await scan(repo, ['--build', 'scout']);
+    const r = await scan(repo, ['--build', 'image']);
     expect(r.code).toBe(1);
     const [build] = ran(/^docker build/);
     expect(build.args).toEqual(['build', '--pull', '-t', name, '-f', 'Dockerfile.prod', '--build-arg', 'X=1', 'app']);
     expect(calls().indexOf(build)).toBeLessThan(calls().indexOf(ran(/^docker scout cves/)[0]));
+    expect(calls().indexOf(build)).toBeLessThan(calls().indexOf(ran(/^docker save/)[0]));
     expect(ran(/^docker scout cves/)[0].args[2]).toBe(name);
+    expect(ran(/^docker save/)[0].args.at(-1)).toBe(name);
     expect(r.out).toMatch(/\] ▶ image build: docker build --pull -t .* · log \.scanboard\/security\/logs\/build\.log\n/);
     expect(r.out).toMatch(/\] ✔ image build \(/);
     expect(readFileSync(security(repo, 'logs', 'build.log'), 'utf8')).toBe('#1 building\n#2 done\n');
   });
 
-  it('a failed build: its log, exit 2, scout on the image there (the legacy tag) or the one given', async () => {
+  it('a failed build: its log, exit 2, the image check on the image there (the legacy tag) or the one given', async () => {
     const repo = tempRepo({});
     const folder = basename(repo).toLowerCase();
     const failing = tool('docker', { status: 1, stdout: '#1 load\nERROR: failed to solve: not found\n' }, (a) => a[0] === 'build');
     const legacy = tool('docker', { stdout: 'sha256:1' }, (a) => a[0] === 'image' && a[2] === `${folder}:local` && a.includes('{{.Id}}'));
     fakeTools(failing, legacy, ...docker());
-    const r = await scan(repo, ['--build', 'scout']);
+    const r = await scan(repo, ['--build', 'image']);
     expect(r.code).toBe(2);
     expect(r.out).toMatch(
-      /✖ image build failed \(exit 1\): scout and the image scan use the previous image, if any\n {4}#1 load\n {4}ERROR: failed to solve: not found\n/,
+      /✖ image build failed \(exit 1\): the image check and the image secret scan use the previous image, if any\n {4}#1 load\n {4}ERROR: failed to solve: not found\n/,
     );
     expect(ran(/^docker scout cves/)[0].args[2]).toBe(`${folder}:local`);
 
     fakeTools(failing, ...docker());
-    expect((await scan(repo, ['--build', '--image', 'given:3', 'scout'])).code).toBe(2);
+    expect((await scan(repo, ['--build', '--image', 'given:3', 'image'])).code).toBe(2);
     expect(ran(/^docker scout cves/)[0].args[2]).toBe('given:3');
   });
 
@@ -1044,7 +1161,7 @@ describe('the assessment, at the end of a run', () => {
   it('from the findings.json just written: the document and its VDR; --report-only writes them again', async () => {
     const repo = tempRepo({});
     fakeTools(...docker());
-    const r = await scan(repo, ['scout', '--image', 'web:1']);
+    const r = await scan(repo, ['image', '--image', 'web:1']);
     expect(r.code).toBe(1);
     const page = readFileSync(security(repo, 'assessment.html'), 'utf8');
     expect(page).toMatch(/<dt>Container image<\/dt>\s*<dd><code>web:1<\/code><\/dd>/);
@@ -1106,13 +1223,13 @@ describe('every check at once', () => {
     const r = await scan(repo, []);
     expect(r.code).toBe(1);
     expect(r.out).toMatch(
-      /Security checks: audit, eol, scout, secrets, iac, semgrep, codeql, sonarqube, in parallel · main at [0-9a-f]+ \+ uncommitted changes\n/,
+      /Security checks: audit, eol, image, secrets, iac, semgrep, codeql, sonarqube, in parallel · main at [0-9a-f]+ \+ uncommitted changes\n/,
     );
     expect(results(r.out).map((l) => l.replace(/ \(\d.*$/, ''))).toEqual(
       expect.arrayContaining([
         '✔ audit: clean',
         '✔ eol: 1 finding(s)',
-        '✔ scout: 2 finding(s)',
+        '✔ image: 2 finding(s)',
         '✔ secrets: clean',
         '✔ iac: clean',
         '✔ semgrep: 1 finding(s)',
@@ -1121,13 +1238,13 @@ describe('every check at once', () => {
       ]),
     );
     expect(r.out).toMatch(
-      /Checks:\n {2}audit {5}clean\n {2}eol {7}1 finding\(s\)\n {2}scout {5}2 finding\(s\)\n {2}secrets {3}clean\n {2}iac {7}clean\n {2}semgrep {3}1 finding\(s\)\n {2}codeql {4}1 finding\(s\)\n {2}sonarqube 1 finding\(s\)\n/,
+      /Checks:\n {2}audit {5}clean\n {2}eol {7}1 finding\(s\)\n {2}image {5}2 finding\(s\)\n {2}secrets {3}clean\n {2}iac {7}clean\n {2}semgrep {3}1 finding\(s\)\n {2}codeql {4}1 finding\(s\)\n {2}sonarqube 1 finding\(s\)\n/,
     );
     expect(r.out).toMatch(/Open findings: 5\n/); // SonarQube's reliability finding is a quality one
     // each security finding with its OWASP Top 10:2025 category: the image's and the runtime's are components
     const open = json(security(repo, 'findings.json')).open as { check: string; owasp?: string }[];
-    expect(open.filter((f) => f.check === 'scout' || f.check === 'eol').map((f) => f.owasp)).toEqual(['A03:2025', 'A03:2025', 'A03:2025']);
-    for (const c of ['audit', 'eol', 'scout', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube']) {
+    expect(open.filter((f) => f.check === 'image' || f.check === 'eol').map((f) => f.owasp)).toEqual(['A03:2025', 'A03:2025', 'A03:2025']);
+    for (const c of ['audit', 'eol', 'image', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube']) {
       expect(existsSync(security(repo, 'logs', `${c}.log`))).toBe(true);
       expect(json(security(repo, 'checks', `${c}.json`))).toMatchObject({ check: c, commit: expect.any(String), dirty: true });
     }
@@ -1318,13 +1435,13 @@ describe('several images', () => {
   /** `worker:1` not there: its inspect fails, the others answer */
   const workerMissing = tool('docker', { status: 1 }, (a) => a[0] === 'image' && a[2] === 'worker:1');
 
-  it('scout reads each: one finding per CVE and package, naming every image; scout.sarif a run per image', async () => {
-    const repo = tempRepo({ 'scanboard.json': config({ checks: ['scout'], image: images }) });
+  it('Scout reads each: one finding per CVE and package, naming every image; scout.sarif a run per image', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image'], imageScanners: ['scout'], image: images }) });
     fakeTools(...docker());
     const r = await scan(repo, []);
     expect(r.code).toBe(1);
     expect(ran(/^docker scout cves/).map((c) => c.args[2])).toEqual(['web:1', 'worker:1']);
-    const result = json(security(repo, 'checks', 'scout.json'));
+    const result = json(security(repo, 'checks', 'image.json'));
     expect(result.target).toMatch(/^image `web:1` built [^;]+; image `worker:1` built [^;]+$/);
     expect(result.report).toBe('.scanboard/security/scout.sarif');
     const open = json(security(repo, 'findings.json')).open as { rule: string; location: string }[];
@@ -1335,11 +1452,11 @@ describe('several images', () => {
   });
 
   it('an image not built: the others scanned, the target says which; none built: skipped', async () => {
-    const repo = tempRepo({ 'scanboard.json': config({ checks: ['scout'], image: images }) });
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image'], imageScanners: ['scout'], image: images }) });
     fakeTools(workerMissing, ...docker());
     expect((await scan(repo, [])).code).toBe(1);
     expect(ran(/^docker scout cves/).map((c) => c.args[2])).toEqual(['web:1']);
-    const result = json(security(repo, 'checks', 'scout.json'));
+    const result = json(security(repo, 'checks', 'image.json'));
     expect(result.target).toMatch(/^image `web:1` built [^;]+; image `worker:1` not built \(scanboard --build builds it\): not scanned$/);
     expect(json(security(repo, 'findings.json')).open[0].location).toMatch(/^web:1: /);
 
@@ -1348,15 +1465,15 @@ describe('several images', () => {
       ...docker(),
     );
     expect((await scan(repo, [])).code).toBe(0);
-    expect(json(security(repo, 'checks', 'scout.json'))).toMatchObject({
+    expect(json(security(repo, 'checks', 'image.json'))).toMatchObject({
       status: 'skipped',
       reason: 'no local images "web:1", "worker:1": build them first (scanboard --build)',
       target: 'image `web:1`; image `worker:1`',
     });
   });
 
-  it("trivy reads each: trivy.json the list of Trivy's reports", async () => {
-    const repo = tempRepo({ 'scanboard.json': config({ checks: ['trivy'], image: images }) });
+  it("Trivy reads each: trivy.json the list of Trivy's reports", async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image'], imageScanners: ['trivy'], image: images }) });
     fakeTools(
       ...docker().slice(0, 2),
       tool(
@@ -1375,7 +1492,7 @@ describe('several images', () => {
     const reports = json(security(repo, 'trivy.json'));
     expect(Array.isArray(reports) && reports.map((x: { SchemaVersion: number }) => x.SchemaVersion)).toEqual([2, 2]);
     expect(reports.map((x: { ArtifactName: string }) => x.ArtifactName)).toEqual(['web:1', 'worker:1']); // not the archive's path
-    const result = json(security(repo, 'checks', 'trivy.json'));
+    const result = json(security(repo, 'checks', 'image.json'));
     expect(result.target).toMatch(/^image `web:1` built .* \(alpine [^)]+\); image `worker:1` built .* \(alpine [^)]+\)$/);
     const open = json(security(repo, 'findings.json')).open as { location: string }[];
     expect(open.length).toBeGreaterThan(0);
@@ -1402,7 +1519,7 @@ describe('several images', () => {
   });
 
   it('--build builds each, one log apiece; --image with --build needs a single image', async () => {
-    const repo = tempRepo({ 'scanboard.json': config({ checks: ['scout'], image: images }) });
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image'], imageScanners: ['scout'], image: images }) });
     fakeTools(
       tool('docker', { stdout: 'built\n' }, (a) => a[0] === 'build'),
       ...docker(),

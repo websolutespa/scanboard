@@ -29,7 +29,7 @@ import {
   type SonarMeasures,
   type SonarqubeResults,
 } from './sonarqube-server.mjs';
-import { trivyMisconfigurations, trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
+import { trivyMisconfigurations, trivySourcePackage, trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
 import { directDependents, fixedFromRange, installedVersions, type NpmAdvisory, type NpmAuditReport, type PackageLock } from './npm.mjs';
 import { cweIds } from './owasp.mjs';
 import { normalizeName, type PipAuditReport } from './python.mjs';
@@ -1183,10 +1183,23 @@ function scoutMessage(text: string | undefined): Record<string, string> {
 }
 
 /**
- * Findings from Scout's SARIF. One per vulnerability and package (the ID: the CVE, the package URL without its
- * qualifiers), whatever the number of places it was found: Scout reports each copy (npm's own glob and pnpm's, in an
- * image with both), and the copies' paths are merged into one finding.
+ * The image check's key for a vulnerability in a package, the same whether Scout or Trivy found it: the advisory ID,
+ * and the package URL without its qualifiers (distro, arch, os_version: each tool writes its own), percent-encoding
+ * undone (%40scope, 7%2Bdeb12u4), and a Debian or RPM version without its epoch. OS packages are named by their
+ * source package, as Scout names them (openssl, not libssl3 and libcrypto3: trivySourcePackage).
  */
+export function imageKey(vulnerability: string, purl: string): string {
+  let base = purl.split(/[?#]/)[0];
+  try {
+    base = decodeURIComponent(base);
+  } catch {
+    // a malformed escape: kept as written
+  }
+  const at = base.lastIndexOf('@');
+  if (at > 0 && /^pkg:(deb|rpm)\//.test(base)) base = `${base.slice(0, at + 1)}${base.slice(at + 1).replace(/^\d+:/, '')}`;
+  return `${vulnerability}\0${base}`;
+}
+
 /**
  * Scout's or Trivy's findings of several images as one list: the same CVE in the same package (one ID) is one finding,
  * its location naming every image that ships it (`web:1, worker:1: npm/x@1.0.0`), as an advisory in two projects is.
@@ -1204,6 +1217,11 @@ export function mergeImageFindings(perImage: { image: string; findings: Security
   return [...byId.values()].map(({ f, images, rest }) => (images.length > 1 ? { ...f, location: `${images.join(', ')}: ${rest}` } : f));
 }
 
+/**
+ * Findings from Scout's SARIF. One per vulnerability and package (imageKey), whatever the number of places it was
+ * found: Scout reports each copy (npm's own glob and pnpm's, in an image with both), and the copies' paths are merged
+ * into one finding.
+ */
 export function fromScout(sarif: ScoutSarif, image: string): SecurityFinding[] {
   const byId = new Map<string, { f: SecurityFinding; affected?: string; paths: Set<string> }>();
   for (const run of sarif.runs) {
@@ -1218,7 +1236,7 @@ export function fromScout(sarif: ScoutSarif, image: string): SecurityFinding[] {
       const fixedVersion = own['fixed version'] ?? (single ? p.fixed_version : undefined);
       const affected = own['affected range'] ?? (single ? p.affected_version : undefined);
       const paths = (res.locations ?? []).map((l) => l.physicalLocation?.artifactLocation?.uri).filter(Boolean) as string[];
-      const id = idOf('scout', `${res.ruleId}\0${purl.split('?')[0]}`);
+      const id = idOf('image', imageKey(res.ruleId, purl));
       const seen = byId.get(id);
       if (seen) {
         for (const path of paths) seen.paths.add(path);
@@ -1239,7 +1257,7 @@ export function fromScout(sarif: ScoutSarif, image: string): SecurityFinding[] {
       byId.set(id, {
         f: {
           id,
-          check: 'scout',
+          check: 'image',
           severity,
           score,
           area: 'image',
@@ -1318,20 +1336,23 @@ export function fromIac(
 // ---------- trivy image --format json (trivy.mts)
 
 /**
- * Findings from Trivy's report on the image. One per vulnerability and package (as Scout's: the ID, the package URL
- * without its qualifiers), whatever the number of places it was found (a package copied twice in node_modules). The
- * severity is Trivy's (the distribution's rating for OS packages); the score the CVSS 3 base score of the source it
- * rated with. The fix, the lowest fixed version above the installed one.
+ * Findings from Trivy's report on the image. One per vulnerability and package (imageKey, as Scout's), whatever the
+ * number of places it was found (a package copied twice in node_modules); an OS package by its source package, as
+ * Scout names it: OpenSSL's CVE is one finding in openssl, not one each in libssl3 and libcrypto3, which its details
+ * list. The severity is Trivy's (the distribution's rating for OS packages); the score the CVSS 3 base score of the
+ * source it rated with. The fix, the lowest fixed version above the installed one.
  */
 export function fromTrivy(report: TrivyReport, image: string): SecurityFinding[] {
-  const byId = new Map<string, { f: SecurityFinding; paths: Set<string>; status?: string }>();
+  const byId = new Map<string, { f: SecurityFinding; paths: Set<string>; binaries: Set<string>; status?: string }>();
   for (const { v, result } of trivyVulnerabilities(report)) {
-    const purl = v.PkgIdentifier?.PURL ?? '';
+    const source = trivySourcePackage(v, result);
+    const purl = source?.purl ?? v.PkgIdentifier?.PURL ?? '';
     const pkg = purl ? parsePurl(purl) : { ecosystem: result.Type ?? 'unknown', name: v.PkgName, version: v.InstalledVersion };
-    const id = idOf('trivy', `${v.VulnerabilityID}\0${purl ? purl.split('?')[0] : `${pkg.ecosystem}/${pkg.name}@${pkg.version}`}`);
+    const id = idOf('image', imageKey(v.VulnerabilityID, purl || `${pkg.ecosystem}/${pkg.name}@${pkg.version}`));
     const seen = byId.get(id);
     if (seen) {
       if (v.PkgPath) seen.paths.add(v.PkgPath);
+      if (source) seen.binaries.add(v.PkgName);
       continue;
     }
     const cvss = v.CVSS ?? {};
@@ -1359,7 +1380,7 @@ export function fromTrivy(report: TrivyReport, image: string): SecurityFinding[]
           : `Upgrade ${pkg.name} to ${fixedIn} (via the dependency that ships it), rebuild the image and re-scan.`;
     const f: SecurityFinding = {
       id,
-      check: 'trivy',
+      check: 'image',
       severity,
       score,
       area: 'image',
@@ -1374,17 +1395,94 @@ export function fromTrivy(report: TrivyReport, image: string): SecurityFinding[]
       url: v.PrimaryURL,
       ...withCwe(v.CweIDs),
     };
-    byId.set(id, { f, paths: new Set(v.PkgPath ? [v.PkgPath] : []), status: v.Status });
+    byId.set(id, { f, paths: new Set(v.PkgPath ? [v.PkgPath] : []), binaries: new Set(source ? [v.PkgName] : []), status: v.Status });
   }
-  return [...byId.values()].map(({ f, paths, status }) => {
+  return [...byId.values()].map(({ f, paths, binaries, status }) => {
     const list = [...paths].sort(byCodeUnit);
+    // the binary packages built from the source one, when they aren't just it
+    const built = [...binaries].sort(byCodeUnit);
     f.details = [
+      built.length && (built.length > 1 || built[0] !== f.package?.name) ? `packages: ${built.join(', ')}` : '',
       list.length ? `files: ${list.slice(0, 3).join(', ')}${list.length > 3 ? '…' : ''}` : '',
       status && status !== 'fixed' && status !== 'affected' ? `status: ${status.replace(/_/g, ' ')}` : '',
     ]
       .filter(Boolean)
       .join(' · ');
     return f;
+  });
+}
+
+// ---------- the image check: Scout's and Trivy's findings as one list
+
+export type ImageScanner = 'scout' | 'trivy';
+const SCANNER_LABEL: Record<ImageScanner, string> = { scout: 'Docker Scout', trivy: 'Trivy' };
+/** a distribution's own packages: their severity and fixed version are the distribution's, which Trivy reads */
+const OS_ECOSYSTEMS = new Set(['apk', 'deb', 'rpm']);
+const RANK = (s: Severity) => SEVERITIES.indexOf(s);
+
+/**
+ * The image check's findings: each scanner's (fromScout, fromTrivy, already merged across images) as one list. Their
+ * IDs are computed alike (imageKey), so the same CVE in the same package is one finding, whichever found it and
+ * whichever ran. Found by both: the title, link and CWEs are Trivy's (its pages need no login); the severity, for an
+ * OS package, the distribution's (Trivy's), else the higher of the two; the fixed version, for an OS package, the
+ * distribution's when it names one, else the lowest either names. Its details say which found it: one found by a
+ * single scanner while both ran is worth a look (Scout's OS findings Trivy doesn't list are often fixed only in a
+ * newer release of the distribution).
+ */
+export function mergeImageScans(scans: { scanner: ImageScanner; findings: SecurityFinding[] }[]): SecurityFinding[] {
+  const byId = new Map<string, Partial<Record<ImageScanner, SecurityFinding>>>();
+  for (const { scanner, findings } of scans)
+    for (const f of findings) {
+      const seen = byId.get(f.id) ?? {};
+      seen[scanner] ??= f;
+      byId.set(f.id, seen);
+    }
+  const ran = scans.map((s) => s.scanner);
+  const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
+  return [...byId.values()].map(({ scout, trivy }) => {
+    if (!scout || !trivy) {
+      const f = (scout ?? trivy)!;
+      const by = scout ? 'scout' : 'trivy';
+      const alone =
+        ran.length < 2
+          ? `found by ${SCANNER_LABEL[by]}`
+          : by === 'scout' && OS_ECOSYSTEMS.has(f.package?.ecosystem ?? '')
+            ? "found by Docker Scout only: Trivy, which reads the distribution's own security data, doesn't list it"
+            : `found by ${SCANNER_LABEL[by]} only`;
+      return { ...f, details: join(alone, f.details) };
+    }
+    const os = OS_ECOSYSTEMS.has(trivy.package?.ecosystem ?? '');
+    const rated = os || RANK(trivy.severity) <= RANK(scout.severity) ? trivy : scout;
+    const installed = trivy.package?.version;
+    const fixedBy =
+      os && trivy.package?.fixedIn
+        ? trivy
+        : [trivy, scout]
+            .filter((f) => f.package?.fixedIn)
+            .find(
+              (f) =>
+                f.package!.fixedIn ===
+                lowestAbove(
+                  [trivy, scout].map((x) => x.package?.fixedIn).filter((v): v is string => !!v),
+                  installed,
+                ),
+            );
+    const fixedIn = fixedBy?.package?.fixedIn;
+    return {
+      ...trivy,
+      severity: rated.severity,
+      score: rated.score ?? (rated === trivy ? scout : trivy).score,
+      ...(trivy.package ? { package: { ...trivy.package, fixedIn } } : {}),
+      fixable: !!fixedIn,
+      fix: (fixedBy ?? trivy).fix,
+      url: trivy.url ?? scout.url,
+      details: join(
+        'found by Docker Scout and Trivy',
+        fixedBy === scout && os ? "the fixed version is Docker Scout's: the distribution's data names none" : undefined,
+        trivy.details,
+        scout.details?.split(' · ').find((d) => d.startsWith('affected: ')),
+      ),
+    };
   });
 }
 
@@ -1546,8 +1644,7 @@ export function byPriority(a: SecurityFinding, b: SecurityFinding): number {
 export const CHECK_LABEL: Record<Check, string> = {
   audit: 'dependency audit',
   eol: 'end of life',
-  trivy: 'Trivy',
-  scout: 'Docker Scout',
+  image: 'container image',
   secrets: 'gitleaks',
   iac: 'IaC',
   semgrep: 'Semgrep',

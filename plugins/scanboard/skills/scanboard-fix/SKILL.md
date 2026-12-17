@@ -30,17 +30,17 @@ security`; in an npm project, one with `package-lock.json`, `npx scanboard`, sin
 ## Arguments
 
 - none: every open security finding (`open` in findings.json), most urgent first
-- finding IDs (`codeql-382e05d9 scout-69d2405a`): only those
-- a check (`codeql`, `semgrep`, `secrets`, `audit`, `eol`, `scout`, `trivy`, `iac`) or a minimum severity (`high`): that subset
+- finding IDs (`codeql-382e05d9 image-a8ccf606`): only those
+- a check (`codeql`, `semgrep`, `secrets`, `audit`, `eol`, `image`, `iac`) or a minimum severity (`high`): that subset
 - `new`: only the open findings marked `"new": true` (new since their check's previous run)
 - `quality`: the open code quality findings (`quality` in findings.json: SonarQube's, and CodeQL's code-quality
   rules); `sonarqube` or `codeql quality` narrows them to one check. Alone or with a severity
   or `new`. Never selected otherwise: they don't decide the exit code, and fixing them is refactoring the user asks
   for on purpose.
 - a check to leave out: `-secrets`, or in words (`skip secrets`, `except audit`, `no gitleaks`): every selected finding
-  but that check's. The user may name a check by its tool (gitleaks is `secrets`, Docker Scout `scout`, pip-audit,
-  NuGet and composer audit `audit`, endoflife.date `eol`, Trivy `trivy` for the image and `iac` for the
-  configuration files): map it to the check.
+  but that check's. The user may name a check by its tool (gitleaks is `secrets`, Docker Scout `image`, pip-audit,
+  NuGet and composer audit `audit`, endoflife.date `eol`, Trivy `image` for the image and `iac` for the
+  configuration files; `scout` and `trivy`, the checks before 0.10.0, are `image`): map it to the check.
 - instructions in words (`resolve only critical`, `don't touch the Dockerfile`, `escalate, don't suppress`): read
   them as the forms above where they match (`only critical` is the severity `critical`), and follow the rest as limits
   on the work.
@@ -94,9 +94,9 @@ instructions.
 - Read `<dataDir>/security/findings.json`. Each `checks[]` entry has the `commit` and `dirty` state the check saw
   when it started (trust these, not the headers of the tools' own reports), and `runningSince` if it's running now.
   Then decide what to re-run:
-  - **audit, eol, scout (or trivy), secrets, iac, semgrep** take seconds to a few minutes: re-run them if they ran on
-    another commit or with uncommitted changes (`scanboard audit eol scout secrets iac semgrep`, the project's image
-    check in place of scout, with `--build` if the code or the Dockerfile changed since the image was built).
+  - **audit, eol, image, secrets, iac, semgrep** take seconds to a few minutes: re-run them if they ran on
+    another commit or with uncommitted changes (`scanboard audit eol image secrets iac semgrep`, with `--build` if
+    the code or the Dockerfile changed since the image was built).
   - **sonarqube** (quality findings only) takes a minute or two (it starts SonarQube's server, in Docker): re-run it
     as audit and the others, `scanboard sonarqube`, when it ran on another commit.
   - **codeql** takes a minute or more per language (much longer if its CLI isn't in a folder of its own: it warns). Don't re-run it
@@ -118,16 +118,18 @@ For each, read the flagged code and enough context to decide, and the rule docum
 - semgrep: the `url` (the rule's page: what it matches and the safe pattern) and the `details` (CWE, confidence).
 - audit: the advisory `url`, `package.ecosystem` (`npm`, `pypi`, `nuget`, `packagist`), `package.fixedIn`; for npm
   and Composer, `package.via` (which direct dependency pulls it in); for NuGet, `details` (direct or transitive, and
-  in which projects); `area` (a dev dependency is used by dev tooling or test projects only). For audit, scout and
-  trivy alike: `cve`, `kev` (known to be exploited: which CVE, since when, `ransomware`) and `epss` (`score`: the
+  in which projects); `area` (a dev dependency is used by dev tooling or test projects only). For audit and image
+  alike: `cve`, `kev` (known to be exploited: which CVE, since when, `ransomware`) and `epss` (`score`: the
   probability of an exploit in the next 30 days, 0 to 1). They rank the work; they don't say the app is reachable
   that way, which is still yours to check.
 - eol: the `title` (what ended, and when), the `fix` (the smallest supported step and the latest), `details` (what
   sets the version: `.nvmrc`, `engines.node`, a `FROM` line, a dependency), the `url` (endoflife.date's page).
-- scout, trivy: `package` and `fixedIn`; trivy's `details` also list the files a language package was found in
-  (`usr/local/lib/node_modules/npm/…` is the npm the Node.js base image ships, not the app's). The advisory pages on
-  scout.docker.com may need a login; for an OS package, what decides is whether the base image's repository already
-  has the fixed version (step 3, by kind).
+- image: `package` and `fixedIn`; the `details` say which scanner found it (Docker Scout, Trivy or both), list the
+  files a language package was found in (`usr/local/lib/node_modules/npm/…` is the npm the Node.js base image ships,
+  not the app's) and, for an OS package (named by its source package, `openssl`), the binary packages built from it
+  (`packages: libcrypto3, libssl3`). An OS package only Docker Scout lists is often fixed only in a newer release of
+  the distribution. The advisory pages on scout.docker.com may need a login; for an OS package, what decides is
+  whether the base image's repository already has the fixed version (step 3, by kind).
 - secrets: rule, location, `rotate` (never the value: rule 1).
 - iac: the `rule` (Trivy's check ID: `DS-0002`, `KSV-0017`, `AWS-0107`), the `url` (the check's page, with the
   compliant setting), the `details` (Trivy's message and the resource, `Deployment/web` or `aws_s3_bucket.assets`).
@@ -153,7 +155,7 @@ unless a decision needs their input (escalations, rule 5).
      on every path you changed and say how in the commit body.
 3. Verify (typecheck, lint, tests) must pass.
 4. Confirm with the check that reported it, then commit:
-   - audit, eol, scout, trivy, secrets, iac, semgrep: re-run that check now (`scanboard <check>`); its IDs must be gone and
+   - audit, eol, image, secrets, iac, semgrep: re-run that check now (`scanboard <check>`); its IDs must be gone and
      nothing new appear in what you touched. Then commit.
    - codeql: re-run it too (`scanboard codeql`, a minute or more per language) unless several CodeQL fixes are in progress:
      then commit each after verify, and let one scan confirm the batch in step 5.
@@ -170,7 +172,7 @@ unless a decision needs their input (escalations, rule 5).
 
 By kind:
 
-- **Dependencies (audit; scout's and trivy's npm, PyPI and NuGet packages),** in the project's folder, by ecosystem. Then
+- **Dependencies (audit; the image's npm, PyPI and NuGet packages),** in the project's folder, by ecosystem. Then
   verify, and any check the project's docs ask for after a dependency change.
   - **npm packages, pnpm project** (`pnpm-lock.yaml`). Direct: `pnpm up <pkg>@<fixed>`. Transitive: upgrade the
     direct dependency in `package.via` if a release carries the fix; else a pnpm override (`overrides:` in
@@ -214,8 +216,9 @@ By kind:
   don't start it. Escalate it with the finding, the smallest supported step, the framework's upgrade guide and what
   it touches here, unless the user asked for that upgrade. The same for a runtime whose move breaks the build or the
   tests.
-- **Image OS packages (scout or trivy, apk / deb).** Find the base image in the Dockerfile (`FROM`). Check whether its
-  repository has the fixed version:
+- **Image OS packages (image, apk / deb).** Find the base image in the Dockerfile (`FROM`). Check whether its
+  repository has the fixed version, asking for one of the binary packages its `details` list (`packages:`), or the
+  package itself when there is no such list:
 
   ```
   docker pull <base image>
@@ -224,7 +227,7 @@ By kind:
   ```
 
   If it lists the fixed version, make sure the Dockerfile upgrades packages (`apk upgrade` / `apt-get upgrade`) and
-  rebuild and re-scan (`scanboard scout --build`, or `trivy`; `--build` pulls the newest base image). If not, there is
+  rebuild and re-scan (`scanboard image --build`; `--build` pulls the newest base image). If not, there is
   nothing to change: suppress with an `expires` date and the reason (`fixed in <version>, not yet in <distro x.y>;
 picked up by the next build`).
 

@@ -102,6 +102,9 @@ describe('OSV', () => {
     expect(osvFixed(record('GHSA-cmhx-cq75-c4mj'), 'NuGet', 'System.Text.RegularExpressions')).toBe('4.3.1');
     expect(osvFixed(record('GHSA-cmhx-cq75-c4mj'), 'NuGet', 'Other')).toBeUndefined();
     expect(['4.10.0', '4.9.1', '4.9.10', '10.0'].sort(compareVersions)).toEqual(['4.9.1', '4.9.10', '4.10.0', '10.0']);
+    // Alpine's revisions: the number after the r
+    expect(['1.2.5-r12', '1.2.5-r9', '1.2.5-r10'].sort(compareVersions)).toEqual(['1.2.5-r9', '1.2.5-r10', '1.2.5-r12']);
+    expect(lowestAbove(['1.2.5-r12'], '1.2.5-r9')).toBe('1.2.5-r12');
     // one fix per release line: the one above what's installed, never an older line's
     const lines = {
       ...record('GHSA-cmhx-cq75-c4mj'),

@@ -1,0 +1,283 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.76.2"
+  },
+  "ArtifactName": "scanboard-fixture-node-npm:latest",
+  "ArtifactType": "container_image",
+  "Metadata": {
+    "OS": {
+      "Family": "alpine",
+      "Name": "3.21.3",
+      "EOSL": true
+    }
+  },
+  "Results": [
+    {
+      "Target": "/work/image.tar (alpine 3.21.3)",
+      "Class": "os-pkgs",
+      "Type": "alpine",
+      "Packages": [
+        {
+          "ID": "libcrypto3@3.3.3-r0",
+          "Name": "libcrypto3",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/libcrypto3@3.3.3-r0?arch=x86_64&distro=3.21.3",
+            "UID": "b6dee14d788cd234"
+          },
+          "Version": "3.3.3-r0",
+          "Arch": "x86_64",
+          "SrcName": "openssl",
+          "SrcVersion": "3.3.3-r0",
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "libssl3@3.3.3-r0",
+          "Name": "libssl3",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/libssl3@3.3.3-r0?arch=x86_64&distro=3.21.3",
+            "UID": "c19c85db06279baa"
+          },
+          "Version": "3.3.3-r0",
+          "Arch": "x86_64",
+          "SrcName": "openssl",
+          "SrcVersion": "3.3.3-r0",
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "musl@1.2.5-r9",
+          "Name": "musl",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/musl@1.2.5-r9?arch=x86_64&distro=3.21.3",
+            "UID": "d0316c4ab0862e6b"
+          },
+          "Version": "1.2.5-r9",
+          "Arch": "x86_64",
+          "SrcName": "musl",
+          "SrcVersion": "1.2.5-r9",
+          "AnalyzedBy": "apk"
+        },
+        {
+          "ID": "musl-utils@1.2.5-r9",
+          "Name": "musl-utils",
+          "Identifier": {
+            "PURL": "pkg:apk/alpine/musl-utils@1.2.5-r9?arch=x86_64&distro=3.21.3",
+            "UID": "8991799c5350cf95"
+          },
+          "Version": "1.2.5-r9",
+          "Arch": "x86_64",
+          "SrcName": "musl",
+          "SrcVersion": "1.2.5-r9",
+          "AnalyzedBy": "apk"
+        }
+      ],
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2026-31789",
+          "PkgID": "libcrypto3@3.3.3-r0",
+          "PkgName": "libcrypto3",
+          "PkgIdentifier": {
+            "PURL": "pkg:apk/alpine/libcrypto3@3.3.3-r0?arch=x86_64&distro=3.21.3",
+            "UID": "b6dee14d788cd234"
+          },
+          "InstalledVersion": "3.3.3-r0",
+          "FixedVersion": "3.3.7-r0",
+          "Status": "fixed",
+          "SeveritySource": "nvd",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-31789",
+          "Fingerprint": "sha256:725dd4891586fbc37084b49792259533d36e6b0f5b7b6adeb46faf6c8e236aed",
+          "Title": "openssl: OpenSSL: Heap buffer overflow on 32-bit systems from large X.509 certificate processing",
+          "Severity": "CRITICAL",
+          "CweIDs": ["CWE-787"],
+          "CVSS": {
+            "julia": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 9.8
+            },
+            "nvd": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 9.8
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:H",
+              "V3Score": 5.8
+            }
+          }
+        },
+        {
+          "VulnerabilityID": "CVE-2026-31789",
+          "PkgID": "libssl3@3.3.3-r0",
+          "PkgName": "libssl3",
+          "PkgIdentifier": {
+            "PURL": "pkg:apk/alpine/libssl3@3.3.3-r0?arch=x86_64&distro=3.21.3",
+            "UID": "c19c85db06279baa"
+          },
+          "InstalledVersion": "3.3.3-r0",
+          "FixedVersion": "3.3.7-r0",
+          "Status": "fixed",
+          "SeveritySource": "nvd",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-31789",
+          "Fingerprint": "sha256:449fcf17c02e8e781dd0f60f957eea8479f5ef02059fb003e4f84a03a5db0154",
+          "Title": "openssl: OpenSSL: Heap buffer overflow on 32-bit systems from large X.509 certificate processing",
+          "Severity": "CRITICAL",
+          "CweIDs": ["CWE-787"],
+          "CVSS": {
+            "julia": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 9.8
+            },
+            "nvd": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 9.8
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:H",
+              "V3Score": 5.8
+            }
+          }
+        },
+        {
+          "VulnerabilityID": "CVE-2026-107891",
+          "PkgID": "musl@1.2.5-r9",
+          "PkgName": "musl",
+          "PkgIdentifier": {
+            "PURL": "pkg:apk/alpine/musl@1.2.5-r9?arch=x86_64&distro=3.21.3",
+            "UID": "d0316c4ab0862e6b"
+          },
+          "InstalledVersion": "1.2.5-r9",
+          "FixedVersion": "1.2.5-r12",
+          "Status": "fixed",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-107891",
+          "Fingerprint": "sha256:35f387522146b047235691cd1132acbc9526ead12ddb9cd6684c542287ec20e5",
+          "Title": "musl: musl: Arbitrary code execution via integer overflow in regcomp",
+          "Severity": "HIGH",
+          "CweIDs": ["CWE-190"],
+          "CVSS": {
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 8.1
+            }
+          }
+        },
+        {
+          "VulnerabilityID": "CVE-2026-107891",
+          "PkgID": "musl-utils@1.2.5-r9",
+          "PkgName": "musl-utils",
+          "PkgIdentifier": {
+            "PURL": "pkg:apk/alpine/musl-utils@1.2.5-r9?arch=x86_64&distro=3.21.3",
+            "UID": "8991799c5350cf95"
+          },
+          "InstalledVersion": "1.2.5-r9",
+          "FixedVersion": "1.2.5-r12",
+          "Status": "fixed",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-107891",
+          "Fingerprint": "sha256:e0a6c38173096ded862cc47e59ac7248af0a67dec0a234b1a9268caef8ddb235",
+          "Title": "musl: musl: Arbitrary code execution via integer overflow in regcomp",
+          "Severity": "HIGH",
+          "CweIDs": ["CWE-190"],
+          "CVSS": {
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 8.1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "Target": "Node.js",
+      "Class": "lang-pkgs",
+      "Type": "node-pkg",
+      "Packages": [
+        {
+          "ID": "glob@10.4.2",
+          "Name": "glob",
+          "Identifier": {
+            "PURL": "pkg:npm/glob@10.4.2",
+            "UID": "2e1bc350feb83f8f"
+          },
+          "Version": "10.4.2",
+          "FilePath": "usr/local/lib/node_modules/npm/node_modules/glob/package.json",
+          "AnalyzedBy": "node-pkg"
+        },
+        {
+          "ID": "qs@6.7.0",
+          "Name": "qs",
+          "Identifier": {
+            "PURL": "pkg:npm/qs@6.7.0",
+            "UID": "3257f32df9b88231"
+          },
+          "Version": "6.7.0",
+          "FilePath": "app/node_modules/qs/package.json",
+          "AnalyzedBy": "node-pkg"
+        }
+      ],
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2025-64756",
+          "VendorIDs": ["GHSA-5j98-mcp5-4vw2"],
+          "PkgID": "glob@10.4.2",
+          "PkgName": "glob",
+          "PkgPath": "usr/local/lib/node_modules/npm/node_modules/glob/package.json",
+          "PkgIdentifier": {
+            "PURL": "pkg:npm/glob@10.4.2",
+            "UID": "2e1bc350feb83f8f"
+          },
+          "InstalledVersion": "10.4.2",
+          "FixedVersion": "11.1.0, 10.5.0",
+          "Status": "fixed",
+          "SeveritySource": "ghsa",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2025-64756",
+          "Fingerprint": "sha256:31a71536a3689bac772259a5e531245838cce3793b670c79f9c852a8a73d1574",
+          "Title": "glob: glob: Command Injection Vulnerability via Malicious Filenames",
+          "Severity": "HIGH",
+          "CweIDs": ["CWE-78"],
+          "CVSS": {
+            "ghsa": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 7.5
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 7.5
+            }
+          }
+        },
+        {
+          "VulnerabilityID": "CVE-2022-24999",
+          "VendorIDs": ["GHSA-hrpp-h998-j3pp"],
+          "PkgID": "qs@6.7.0",
+          "PkgName": "qs",
+          "PkgPath": "app/node_modules/qs/package.json",
+          "PkgIdentifier": {
+            "PURL": "pkg:npm/qs@6.7.0",
+            "UID": "3257f32df9b88231"
+          },
+          "InstalledVersion": "6.7.0",
+          "FixedVersion": "6.10.3, 6.9.7, 6.8.3, 6.7.3, 6.6.1, 6.5.3, 6.4.1, 6.3.3, 6.2.4",
+          "Status": "fixed",
+          "SeveritySource": "ghsa",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2022-24999",
+          "Fingerprint": "sha256:f6be039a8450baa1b02669dce45bc909f2139f76458eecd59d8b7201701f14ae",
+          "Title": "express: \"qs\" prototype poisoning causes the hang of the node process",
+          "Severity": "HIGH",
+          "CweIDs": ["CWE-1321"],
+          "CVSS": {
+            "ghsa": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+              "V3Score": 7.5
+            },
+            "nvd": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+              "V3Score": 7.5
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+              "V3Score": 7.5
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

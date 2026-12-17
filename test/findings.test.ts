@@ -537,7 +537,7 @@ describe('converting each tool', () => {
   it('Docker Scout: severity from the score, package from the purl, fixed or not', () => {
     const [musl, npm] = fromScout(scout, 'ollama-bench:local');
     expect(musl).toMatchObject({
-      check: 'scout',
+      check: 'image',
       severity: 'high',
       score: 8.1,
       area: 'image',
@@ -818,12 +818,13 @@ describe('converting each tool', () => {
     expect(sonarRuleUrl('nope:S1')).toBeUndefined();
   });
 
-  // finding IDs are a public API (suppressions and commits refer to them): pinned as 0.2.0 computes them
+  // finding IDs are a public API (suppressions and commits refer to them): pinned as 0.2.0 computes them, the image
+  // check's as 0.10.0 does (Scout's and Trivy's alike: imageKey)
   it('IDs stay as 0.2.0 computed them, for every tool', () => {
     const ids = {
       codeql: fromCodeql([codeqlFinding()]).map((f) => f.id),
       audit: fromAudit(audit, new Set(['1101'])).map((f) => f.id),
-      scout: fromScout(scout, 'web:local').map((f) => f.id),
+      image: fromScout(scout, 'web:local').map((f) => f.id),
       secrets: fromGitleaks(gitleaks).map((f) => f.id),
       semgrep: fromSemgrep(semgrep).map((f) => f.id),
       sonarqube: fromSonarqube(sonarqube).map((f) => f.id),
@@ -838,9 +839,9 @@ describe('converting each tool', () => {
         "codeql": [
           "codeql-8e7688a8",
         ],
-        "scout": [
-          "scout-69d2405a",
-          "scout-e7bff3bd",
+        "image": [
+          "image-a8ccf606",
+          "image-39ccf352",
         ],
         "secrets": [
           "secrets-bbdc9f4c",
@@ -948,7 +949,7 @@ describe('priority and report', () => {
     };
     const md = renderReport(
       results,
-      { open, suppressed, unused: [{ id: 'scout-44444444', reason: 'x'.repeat(30) }], expired: [], invalid: [] },
+      { open, suppressed, unused: [{ id: 'image-44444444', reason: 'x'.repeat(30) }], expired: [], invalid: [] },
       { generatedAt: 0, commit: 'aaa', dirty: false, rootFromReport: '../..' },
     );
     expect(md).toContain('[src/a.ts:3](../../src/a.ts#L3)');
@@ -957,8 +958,8 @@ describe('priority and report', () => {
     expect(md).toContain('⏭ skipped: offline');
     expect(md).toMatch(/bbb ⚠️/); // ran on another commit
     expect(md).toContain('Dev only, never shipped');
-    expect(md).toContain('`scout-44444444`: matches no current finding');
-    expect(md).toContain('— not run yet'); // scout, secrets
+    expect(md).toContain('`image-44444444`: matches no current finding');
+    expect(md).toContain('— not run yet'); // image, secrets
     // only the checks the report covers (the configured ones, and any named or running)
     const only = renderReport(
       results,
@@ -966,7 +967,7 @@ describe('priority and report', () => {
       { generatedAt: 0, rootFromReport: '../..', checks: ['codeql'] },
     );
     expect(only).toContain('| CodeQL |');
-    expect(only).not.toContain('Docker Scout');
+    expect(only).not.toContain('container image');
   });
 
   it('a running check: noted at the top, and "running since" under its last run (or under nothing yet)', () => {

@@ -98,35 +98,29 @@ const MANAGER = MANAGERS[manager];
 /** how scanboard runs here, for the VS Code entries and the next steps */
 const runCommand = installedHere && hasPackageJson ? MANAGER.run : `npx -y @websolutespa/scanboard@${version}`;
 
-/** whether the docker command (not the engine: init needs none running) and its Scout plugin are installed */
-const dockerCli = () => spawnSync('docker', ['--version'], { encoding: 'utf8' }).status === 0;
-const scoutPlugin = () => spawnSync('docker', ['scout', 'version'], { encoding: 'utf8' }).status === 0;
-
 // ---------- scanboard.json: an existing one is left as it is ("suppressions" is optional there)
 if (!read(CONFIG_FILE)) {
   const dataDir = opts['data-dir'] ?? DEFAULTS.dataDir;
   // written once, so runs are predictable and the list can be edited; doctor warns when the repository changes
   const projects = detectProjects(repositoryFiles(root));
-  // no Dockerfile: no image for Scout to scan, so it starts out of "checks" (added back once the project has one)
+  // no Dockerfile: no image to scan, so the image check starts out of "checks" (added back once the project has one)
   const noImage = !existsSync(join(root, 'Dockerfile'));
-  // a Dockerfile, Docker, but no Scout plugin (Docker Engine on Linux, a CI runner): Trivy reads the image instead
-  const trivy = !noImage && dockerCli() && !scoutPlugin();
   // only projects CodeQL has no language for (php), and no workflows for it to read: codeql starts out of "checks" too
   const noCodeql = projects.length > 0 && !codeqlLanguages(projects, hasWorkflows(root)).length;
-  const left = [...(noImage ? ['scout'] : []), ...(noCodeql ? ['codeql'] : [])];
-  const checks: string[] = DEFAULTS.checks.filter((c) => !left.includes(c)).map((c) => (trivy && c === 'scout' ? 'trivy' : c));
+  const left = [...(noImage ? ['image'] : []), ...(noCodeql ? ['codeql'] : [])];
+  const checks: string[] = DEFAULTS.checks.filter((c) => !left.includes(c));
   const config = {
     $schema: schemaUrl(root),
     dataDir,
     ...(projects.length ? { projects } : {}),
-    ...(left.length || trivy ? { checks } : {}),
+    ...(left.length ? { checks } : {}),
     // last: the part that grows
     suppressions: [],
   };
   writeFileSync(join(root, CONFIG_FILE), `${JSON.stringify(config, null, 2)}\n`);
   const found = projects.length ? `projects ${projects.map((p) => `${p.type} ${p.path}`).join(', ')}` : 'no project detected';
   done.push(
-    `${CONFIG_FILE}: created (dataDir ${dataDir}; ${found}${noImage ? '; no Dockerfile, so scout is left out of "checks": add it when there is one' : ''}${trivy ? '; no Docker Scout plugin, so trivy reads the image instead' : ''}${noCodeql ? '; CodeQL has no PHP, so codeql is left out of "checks" (Semgrep covers PHP)' : ''}; an accepted finding goes in "suppressions", with its reason; every other setting has a default, see the README)`,
+    `${CONFIG_FILE}: created (dataDir ${dataDir}; ${found}${noImage ? '; no Dockerfile, so image is left out of "checks": add it when there is one' : ''}${noCodeql ? '; CodeQL has no PHP, so codeql is left out of "checks" (Semgrep covers PHP)' : ''}; an accepted finding goes in "suppressions", with its reason; every other setting has a default, see the README)`,
   );
 }
 let project;
@@ -199,9 +193,7 @@ const entries = [
     'every check in parallel, after rebuilding the image: one report of every open finding',
   ),
   entry('security:audit', `${runCommand} audit`, 2, "known vulnerabilities in each project's dependencies"),
-  project.config.checks.includes('trivy') && !project.config.checks.includes('scout')
-    ? entry('security:trivy', `${runCommand} trivy`, 3, 'Trivy: CVEs in the image as built (security:all rebuilds it)')
-    : entry('security:scout', `${runCommand} scout`, 3, 'Docker Scout: CVEs in the image as built (security:all rebuilds it)'),
+  entry('security:image', `${runCommand} image`, 3, 'Docker Scout and Trivy: CVEs in the image as built (security:all rebuilds it)'),
   entry('security:secrets', `${runCommand} secrets`, 4, 'gitleaks: git history, working tree and image, including own .env values'),
   entry('security:semgrep', `${runCommand} semgrep`, 5, 'Semgrep registry rulesets on the sources, in Docker'),
   entry('security:codeql', `${runCommand} codeql`, 6, 'CodeQL security-extended and code-quality queries on the sources'),

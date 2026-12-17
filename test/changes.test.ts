@@ -112,7 +112,7 @@ describe('the baseline and the exit code', () => {
       vuln('a'),
       vuln('b', { kev: { cve: 'CVE-2021-44228', added: '2021-12-10' } }),
       vuln('c', { severity: 'critical' }),
-      vuln('s', { check: 'scout' }),
+      vuln('s', { check: 'image' }),
       vuln('e', { check: 'eol' }),
       finding('m', { check: 'semgrep' }),
       vuln('q', { check: 'sonarqube', quality: true }),
@@ -120,9 +120,9 @@ describe('the baseline and the exit code', () => {
     const ids = (r: Parameters<typeof notCheckedForKev>[2], rule: ExitRule = { exploited: true }) =>
       notCheckedForKev(list, rule, r).map((f) => f.id);
     // KEV read by both checks: every one is told
-    expect(ids({ audit: { kevChecked: true }, scout: { kevChecked: true } })).toEqual([]);
-    // not read by audit, a result without the mark for scout: their vulnerabilities, but the listed one (it counts)
-    expect(ids({ audit: { kevChecked: false }, scout: {} })).toEqual(['a', 'c', 's']);
+    expect(ids({ audit: { kevChecked: true }, image: { kevChecked: true } })).toEqual([]);
+    // not read by audit, a result without the mark for image: their vulnerabilities, but the listed one (it counts)
+    expect(ids({ audit: { kevChecked: false }, image: {} })).toEqual(['a', 'c', 's']);
     expect(ids({})).toEqual(['a', 'c', 's']);
     // with a severity: not the ones that count for it anyway
     expect(ids({}, { failOn: 'high', exploited: true })).toEqual(['a', 's']);

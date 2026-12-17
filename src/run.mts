@@ -1,9 +1,9 @@
 /**
  * Every security check in one run, and one report of what they found.
  *
- *   scanboard                       # the configured checks (default all eight: audit, eol, scout, secrets, iac, semgrep, codeql, sonarqube)
- *   scanboard audit scout           # some of them (the others keep their last result in the report)
- *   scanboard --build               # rebuild the Docker images first (scout, trivy and the image secret scan read them)
+ *   scanboard                       # the configured checks (default all eight: audit, eol, image, secrets, iac, semgrep, codeql, sonarqube)
+ *   scanboard audit image           # some of them (the others keep their last result in the report)
+ *   scanboard --build               # rebuild the Docker images first (the image check and the image secret scan read them)
  *   scanboard --report-only         # no scan: rebuild the report from the last results (after editing suppressions)
  *   scanboard --open                # then open report.html and assessment.html in the browser (also with --report-only)
  *   scanboard --fail-on high        # exit 1 only for open findings of that severity or above
@@ -13,8 +13,8 @@
  *
  *   audit    pnpm, npm, yarn, bun, pip-audit, dotnet, composer: known vulnerabilities in the dependencies (production and dev, told apart)
  *   eol      endoflife.date (eol.mts): runtimes, frameworks and base images past their end of life
- *   scout    Docker Scout: CVEs in the image (OS packages, Node, the npm packages it ships)
- *   trivy    Trivy (trivy.mts), the alternative to scout a config chooses: the same, free, nothing leaves the machine
+ *   image    Docker Scout (when installed) and Trivy (trivy.mts) on the image, at the same time: CVEs in its OS
+ *            packages and the npm, PyPI or NuGet packages it ships, as one list (mergeImageScans)
  *   secrets  gitleaks (gitleaks.mts): git history, working tree and image, including own .env values
  *   iac      Trivy's `config` (trivy.mts): misconfigurations in Dockerfiles, Kubernetes, Helm, Terraform… in Docker,
  *            with its built-in checks and no network
@@ -22,8 +22,8 @@
  *   codeql   CodeQL security-extended queries on the sources (codeql.mts; reuses the database when unchanged)
  *   sonarqube  code quality: SonarQube's issues and measures (sonarqube.mts); its security issues are security findings
  *
- * Settings: scanboard.json (src/config.mts). The checks run in parallel (with --build, scout, trivy and secrets wait
- * for the image), each one's output in its own log.
+ * Settings: scanboard.json (src/config.mts). The checks run in parallel (with --build, image and secrets wait for
+ * the image), each one's output in its own log.
  *
  * Output in <dataDir>/security/:
  *   report.md        every check's status and every open finding, most urgent first, with its fix; rewritten when
@@ -81,6 +81,7 @@ import {
   imageSlug,
   loadProjectOrExit,
   projectDir,
+  RENAMED_CHECKS,
   repositoryFiles,
   scannedImages,
   scannerArgs,
@@ -107,6 +108,8 @@ import {
   fromIac,
   fromTrivy,
   mergeImageFindings,
+  mergeImageScans,
+  type ImageScanner,
   fromComposerAudit,
   fromDotnetAudit,
   fromEol,
@@ -163,13 +166,13 @@ import type { SonarqubeResults } from './sonarqube-server.mjs';
 import { toSarif } from './sarif.mjs';
 import { byCodeUnit } from './text.mjs';
 
-const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [iac] [semgrep] [codeql] [sonarqube] [--build] [--image <name>]... [--report-only] [--open]
+const USAGE = `Usage: scanboard [audit] [eol] [image] [secrets] [iac] [semgrep] [codeql] [sonarqube] [--build] [--image <name>]... [--report-only] [--open]
                  [--fail-on <severity|exploited>] [--baseline] [--save-baseline] [--data-dir <folder> | --tmp]
 
-  audit | eol | scout | trivy | secrets | iac | semgrep | codeql | sonarqube
-                   the checks to run (default: "checks" in scanboard.json, or all but trivy)
+  audit | eol | image | secrets | iac | semgrep | codeql | sonarqube
+                   the checks to run (default: "checks" in scanboard.json, or all of them)
   --build          rebuild the Docker images first (docker build --pull, with "image" from scanboard.json)
-  --image <name>   an image for scout, trivy and the image secret scan, in place of the configured ones (repeatable;
+  --image <name>   an image for the image check and the image secret scan, in place of the configured ones (repeatable;
                    default: the names in "image", or <folder>:latest, or <folder>:local when only that exists);
                    with --build, the one configured image is tagged with it
   --report-only    run nothing: rebuild the reports, findings.json and the assessment from the last results
@@ -228,7 +231,12 @@ if (opts.help) {
 }
 const unknown = positionals.find((p) => !CHECKS.includes(p as Check));
 if (unknown !== undefined) {
-  console.error(`Unknown check "${unknown}": use ${CHECKS.join(', ')}.\n\n${USAGE}`);
+  const renamed = RENAMED_CHECKS[unknown];
+  console.error(
+    renamed
+      ? `"${unknown}" is now part of "${renamed}", which runs Docker Scout and Trivy on the image: scanboard ${renamed}`
+      : `Unknown check "${unknown}": use ${CHECKS.join(', ')}.\n\n${USAGE}`,
+  );
   process.exit(2);
 }
 // --fail-on: a severity, "exploited", or both with a comma
@@ -260,7 +268,7 @@ const logsDir = join(out, 'logs');
 const areas = project.config.areas;
 const rel = (p: string) => relative(root, p).replace(/\\/g, '/');
 
-const needsImage = selected.includes('scout') || selected.includes('trivy') || selected.includes('secrets');
+const needsImage = selected.includes('image') || selected.includes('secrets');
 if (opts.build && needsImage && opts.image && (opts.image.length > 1 || project.images.length > 1)) {
   console.error('--build with --image tags the one image in scanboard.json with that name: give one --image, or drop it.');
   process.exit(2);
@@ -944,65 +952,57 @@ async function auditNpm(p: ProjectSpec, lockFile: string, logFile: WriteStream, 
   return { project: label, target, tool: `npm ${version}`, report: rel(report), findings };
 }
 
-const runScout: Runner = async (logFile) => {
-  const state = imagesState();
-  if (!state.ok) return unavailable(state.reason, imagesNamed());
-  if (runSync('docker', ['scout', 'version']).status !== 0)
-    return unavailable('the docker scout plugin is not installed (or list "trivy" in "checks" instead)', imagesNamed());
-  const target = imagesTarget(
-    state.ready.map((x) => x.target),
-    state.missing,
-  );
-  const many = state.ready.length > 1;
+/** One scanner's findings on the images (merged across them), its report, its version; a string: why it failed. */
+type ImageScan = { scanner: ImageScanner; findings: SecurityFinding[]; report: string; tool: string; parts?: string[] };
+type ReadyImage = { name: string; target: string };
+
+/** Docker Scout on each image, one after the other, into scout.sarif (with several images, a run per image). */
+async function scoutScan(ready: ReadyImage[], logFile: WriteStream): Promise<ImageScan | string> {
+  const many = ready.length > 1;
   const sarifPath = join(out, 'scout.sarif');
-  // one image after the other, each into scout.sarif; with several, the file then keeps them all: a run per image
+  clearResults(sarifPath);
   const sarifs: ScoutSarif[] = [];
   const perImage: { image: string; findings: SecurityFinding[] }[] = [];
-  for (const { name } of state.ready) {
+  for (const { name } of ready) {
     const r = await run('docker', ['scout', 'cves', name, '--format', 'sarif', '--output', sarifPath], { logFile });
-    if (r.status !== 0)
-      return { status: 'error', reason: `docker scout failed${many ? ` on ${name}` : ''}: ${tail(r.err)}`, target, findings: [] };
-    const sarif = JSON.parse(readFileSync(sarifPath, 'utf8')) as ScoutSarif;
+    if (r.status !== 0) return `docker scout failed${many ? ` on ${name}` : ''}: ${tail(r.err)}`;
+    let sarif: ScoutSarif;
+    try {
+      sarif = JSON.parse(readFileSync(sarifPath, 'utf8')) as ScoutSarif;
+    } catch (e) {
+      return `docker scout wrote no report${many ? ` on ${name}` : ''}: ${(e as Error).message}`;
+    }
+    if (!Array.isArray(sarif?.runs)) return `docker scout${many ? ` on ${name}` : ''}: its report has no "runs"`;
     sarifs.push({ ...sarif, runs: sarif.runs.map((x) => ({ ...x, properties: { ...x.properties, image: name } })) });
     perImage.push({ image: name, findings: fromScout(sarif, name) });
   }
   if (many) writeFileSync(sarifPath, JSON.stringify({ ...sarifs[0], runs: sarifs.flatMap((x) => x.runs) }, null, 2));
   const driver = sarifs[0].runs[0]?.tool.driver;
-  return withFindings({
-    target,
-    tool: driver ? `${driver.name ?? 'docker scout'} ${driver.version ?? ''}`.trim() : undefined,
-    report: rel(sarifPath),
+  return {
+    scanner: 'scout',
     findings: mergeImageFindings(perImage),
-  });
-};
+    report: rel(sarifPath),
+    tool: `Docker Scout${driver?.version ? ` ${driver.version}` : ''}`,
+  };
+}
 
 /**
- * Trivy (trivy.mts) from its image pinned by digest. The image goes in as a `docker save` archive, so the Docker
- * socket is never handed to a container; the vulnerability database stays in a shared volume between runs.
+ * Trivy (trivy.mts) from its image pinned by digest, into trivy.json (with several images, the list of its reports).
+ * Each image goes in as a `docker save` archive, so the Docker socket is never handed to a container; the
+ * vulnerability database stays in a shared volume between runs.
  */
-const runTrivy: Runner = async (logFile) => {
-  const state = imagesState();
-  if (!state.ok) return unavailable(state.reason, imagesNamed());
-  const target = imagesTarget(
-    state.ready.map((x) => x.target),
-    state.missing,
-  );
-  const many = state.ready.length > 1;
+async function trivyScan(ready: ReadyImage[], logFile: WriteStream): Promise<ImageScan | string> {
+  const many = ready.length > 1;
   const work = join(project.dirs.data, 'trivy');
   mkdirSync(work, { recursive: true });
   const archive = join(work, 'image.tar');
   const resultsPath = join(work, 'results.json');
-  const failed = (reason: string, name: string): Outcome => ({
-    status: 'error',
-    reason: many ? reason.replace(/^(.+?): /, `$1 on ${name}: `) : reason,
-    target,
-    findings: [],
-  });
+  const failed = (reason: string, name: string) => (many ? reason.replace(/^(.+?): /, `$1 on ${name}: `) : reason);
   // one image after the other: each saved, scanned and removed (about 1 GB each)
   const reports: TrivyReport[] = [];
   const parts: string[] = [];
   const perImage: { image: string; findings: SecurityFinding[] }[] = [];
-  for (const { name, target: built } of state.ready) {
+  for (const { name, target: built } of ready) {
     rmSync(resultsPath, { force: true });
     try {
       const saved = await run('docker', ['save', '-o', archive, name], { logFile, keepOut: false });
@@ -1054,14 +1054,49 @@ const runTrivy: Runner = async (logFile) => {
     parts.push(os ? `${built} (${os})` : built);
     perImage.push({ image: name, findings: fromTrivy(report, name) });
   }
-  // Trivy's report of the image; of several, the list of them, each naming its image (ArtifactName)
   const reportPath = join(out, 'trivy.json');
   writeFileSync(reportPath, JSON.stringify(many ? reports : reports[0], null, 2));
-  return withFindings({
-    target: imagesTarget(parts, state.missing),
-    tool: `Trivy ${reports[0].Trivy?.Version ?? TRIVY_VERSION}`,
-    report: rel(reportPath),
+  return {
+    scanner: 'trivy',
     findings: mergeImageFindings(perImage),
+    report: rel(reportPath),
+    tool: `Trivy ${reports[0].Trivy?.Version ?? TRIVY_VERSION}`,
+    parts,
+  };
+}
+
+const SCANNER_NAME: Record<ImageScanner, string> = { scout: 'Docker Scout', trivy: 'Trivy' };
+
+/**
+ * The image check: Docker Scout and Trivy on each image, at the same time, their findings as one list
+ * (mergeImageScans). Scout runs when its plugin is installed, Trivy always ("imageScanners" can leave either out).
+ * One that couldn't run (Scout's plugin missing) or failed leaves a partial result: the other's findings, and why, so
+ * the ones only it finds don't read as fixed. Both failing is the check's failure.
+ */
+const runImage: Runner = async (logFile) => {
+  const state = imagesState();
+  if (!state.ok) return unavailable(state.reason, imagesNamed());
+  const wanted = project.config.imageScanners;
+  const noScout = wanted.includes('scout') && runSync('docker', ['scout', 'version']).status !== 0;
+  const scanners = wanted.filter((s) => s !== 'scout' || !noScout);
+  if (!scanners.length) return unavailable('the docker scout plugin is not installed, and "imageScanners" leaves Trivy out', imagesNamed());
+  const scans = await Promise.all(scanners.map((s) => (s === 'scout' ? scoutScan(state.ready, logFile) : trivyScan(state.ready, logFile))));
+  const ok = scans.filter((x): x is ImageScan => typeof x !== 'string');
+  const problems = scans.filter((x): x is string => typeof x === 'string');
+  const trivy = ok.find((x) => x.scanner === 'trivy');
+  const target = imagesTarget(trivy?.parts ?? state.ready.map((x) => x.target), state.missing);
+  if (!ok.length) return { status: 'error', reason: problems.join('; '), target, findings: [] };
+  const missing = [
+    ...(noScout ? ['Docker Scout not run: its plugin is not installed ("imageScanners": ["trivy"] leaves it out on purpose)'] : []),
+    ...problems,
+  ];
+  return withFindings({
+    ...(missing.length ? { reason: `${missing.join('; ')}: ${ok.map((x) => SCANNER_NAME[x.scanner]).join(' and ')}'s findings only` } : {}),
+    target,
+    tool: ok.map((x) => x.tool).join(', '),
+    // Trivy's report when it ran (no login to read its links), else Scout's; the other is next to it
+    report: (trivy ?? ok[0]).report,
+    findings: mergeImageScans(ok),
   });
 };
 
@@ -1342,16 +1377,15 @@ const runEol: Runner = async () => {
 const RUNNERS: Record<Check, Runner> = {
   audit: runAudit,
   eol: runEol,
-  scout: runScout,
-  trivy: runTrivy,
+  image: runImage,
   iac: runIac,
   secrets: runSecrets,
   semgrep: runSemgrep,
   codeql: runCodeql,
   sonarqube: runSonarqube,
 };
-/** Scout, Trivy and the image secret scan read the image: with --build they wait for it, the others start at once. */
-const NEEDS_IMAGE: Check[] = ['scout', 'trivy', 'secrets'];
+/** The image check and the image secret scan read the image: with --build they wait for it, the others start at once. */
+const NEEDS_IMAGE: Check[] = ['image', 'secrets'];
 
 // ---------- running checks: one marker file each, so the report (and another run) can tell
 
@@ -1566,7 +1600,9 @@ const imageReady: Promise<void> =
           if (r.status === 0) log(`✔ image build${which} (${fmt(performance.now() - start)})`);
           else {
             buildFailed = true;
-            log(`✖ image build${which} failed (exit ${r.status}): scout and the image scan use the previous image, if any`);
+            log(
+              `✖ image build${which} failed (exit ${r.status}): the image check and the image secret scan use the previous image, if any`,
+            );
             for (const l of lastLines(logName)) console.log(`    ${l}`);
           }
         }

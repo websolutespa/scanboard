@@ -36,17 +36,17 @@
       }
     },
     "checks": {
-      "description": "The checks `scanboard` runs when none is named. `trivy` is the alternative to `scout`: list one of them. `iac` (Trivy's misconfiguration checks on the repository's Dockerfiles, Kubernetes, Helm, Terraform…) goes with either.",
+      "description": "The checks `scanboard` runs when none is named. `image` runs Docker Scout and Trivy on the built image (`imageScanners` chooses), `iac` Trivy's misconfiguration checks on the repository's Dockerfiles, Kubernetes, Helm, Terraform…",
       "type": "array",
       "items": {
-        "enum": ["audit", "eol", "scout", "trivy", "secrets", "iac", "semgrep", "codeql", "sonarqube"]
+        "enum": ["audit", "eol", "image", "secrets", "iac", "semgrep", "codeql", "sonarqube"]
       },
       "minItems": 1,
       "uniqueItems": true,
-      "default": ["audit", "eol", "scout", "secrets", "iac", "semgrep", "codeql", "sonarqube"]
+      "default": ["audit", "eol", "image", "secrets", "iac", "semgrep", "codeql", "sonarqube"]
     },
     "image": {
-      "description": "The Docker image Scout (or Trivy) and the image secret scan read, and how `scanboard --build` builds it; or a list of images, each with its name (a repository with an image per app). The same CVE in the same package of two images is one finding naming both.",
+      "description": "The Docker image the image check and the image secret scan read, and how `scanboard --build` builds it; or a list of images, each with its name (a repository with an image per app). The same CVE in the same package of two images is one finding naming both.",
       "oneOf": [
         {
           "$ref": "#/definitions/image"
@@ -64,6 +64,16 @@
           }
         }
       ]
+    },
+    "imageScanners": {
+      "description": "What the image check runs: Docker Scout (when its plugin is installed: it sends the image's package list to Docker) and Trivy (nothing about the image leaves the machine). A finding both report is one finding. Without Scout's plugin, Trivy runs alone and the result says so; [\"trivy\"] leaves Scout out on purpose.",
+      "type": "array",
+      "items": {
+        "enum": ["scout", "trivy"]
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "default": ["scout", "trivy"]
     },
     "areas": {
       "description": "Path prefixes (or exact file names) that decide a finding's area, hence how urgent it is. Test files (*.test.*, *.spec.*) are tests wherever they are.",

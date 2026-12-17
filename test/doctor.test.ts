@@ -69,6 +69,7 @@ describe('scanboard doctor', () => {
     expect(line(r.out, 'pnpm')).toMatch(/✔ pnpm +10\.12\.1/);
     expect(line(r.out, 'docker ')).toMatch(/engine 28\.3\.0/);
     expect(line(r.out, 'docker scout')).toMatch(/version v1\.18\.0/);
+    expect(line(r.out, 'trivy')).toMatch(/✔ trivy +\d+\.\d+\.\d+, its image pinned by digest; database in the Docker volume/);
     expect(line(r.out, 'image')).toMatch(/web:latest built/);
     expect(line(r.out, 'gitleaks')).toMatch(/8\.30\.1/);
     expect(line(r.out, 'codeql ')).toMatch(/2\.23\.0 \(/);
@@ -89,7 +90,7 @@ describe('scanboard doctor', () => {
     expect(line(r.out, 'data folder')).toMatch(/✖ .*not git-ignored: add \/\.scanboard\/ to \.gitignore/);
     expect(line(r.out, 'projects')).toMatch(/detected/);
     expect(line(r.out, 'pnpm')).toMatch(/✖ .*the audit check needs it/);
-    expect(line(r.out, 'docker ')).toMatch(/⚠ .*not running or not installed: scout, secrets, iac, semgrep, sonarqube skipped/);
+    expect(line(r.out, 'docker ')).toMatch(/⚠ .*not running or not installed: image, secrets, iac, semgrep, sonarqube skipped/);
     expect(line(r.out, 'gitleaks')).toMatch(/⚠ .*secrets check is skipped/);
     expect(line(r.out, 'codeql ')).toMatch(/⚠ .*CodeQL CLI not found/);
     expect(r.out).toMatch(/\d+ thing\(s\) to look at/);
@@ -193,17 +194,25 @@ describe('scanboard doctor', () => {
     expect(r.code).toBe(0);
   });
 
-  it('the image: scout and trivy both, no Dockerfile, not built, the legacy tag, the Trivy cache', async () => {
-    const repo = tempRepo({ 'scanboard.json': config({ checks: ['scout', 'trivy', 'secrets'] }), '.gitignore': '/.scanboard/\n' });
+  it('the image: no Scout plugin (Trivy alone), no Dockerfile, not built, the legacy tag, the Trivy cache', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['image', 'secrets'] }), '.gitignore': '/.scanboard/\n' });
     fakeTools(
       tool('docker', { status: 1 }, (a) => a[0] === 'scout' || a[0] === 'volume' || a[0] === 'image'),
       ...allTools(),
     );
     const r = await doctor(repo);
-    expect(line(r.out, 'docker scout')).toMatch(/⚠ .*plugin missing/);
+    // Trivy still runs: a note, not a warning
+    expect(line(r.out, 'docker scout')).toMatch(/ℹ docker scout +plugin missing: the image check runs Trivy alone, a partial result/);
     expect(line(r.out, 'trivy')).toMatch(/database downloaded at the first run/);
-    expect(r.out).toMatch(/scout and trivy are both in "checks"/);
-    expect(line(r.out, 'image')).toMatch(/scout and trivy are in "checks" but there's no Dockerfile/);
+    expect(line(r.out, 'image')).toMatch(/image is in "checks" but there's no Dockerfile/);
+
+    // Scout alone, missing: the check is skipped; Trivy alone: nothing to say about Scout
+    writeFileSync(join(repo, 'scanboard.json'), config({ checks: ['image'], imageScanners: ['scout'] }));
+    const scoutOnly = await doctor(repo);
+    expect(line(scoutOnly.out, 'docker scout')).toMatch(/⚠ docker scout +plugin missing: the image check is skipped/);
+    expect(line(scoutOnly.out, 'trivy')).toBe('');
+    writeFileSync(join(repo, 'scanboard.json'), config({ checks: ['image', 'secrets'], imageScanners: ['trivy'] }));
+    expect(line((await doctor(repo)).out, 'docker scout')).toBe('');
 
     // a Dockerfile, the image not built yet
     writeFileSync(join(repo, 'Dockerfile'), 'FROM node:24\n');
@@ -231,7 +240,7 @@ describe('scanboard doctor', () => {
   it('several images: a line each, built, not built, or without its Dockerfile', async () => {
     const repo = tempRepo({
       'scanboard.json': config({
-        checks: ['scout'],
+        checks: ['image'],
         image: [
           { name: 'web:1', dockerfile: 'src/web/Dockerfile' },
           { name: 'worker:1', context: 'src/worker' },

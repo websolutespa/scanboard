@@ -238,15 +238,15 @@ if (phpProjects.length && uses('audit')) {
 if (phpProjects.length && uses('codeql'))
   add('note', 'codeql', 'CodeQL has no PHP analysis: the php projects are covered by Semgrep (p/php)');
 
-// the images: Scout or Trivy reads them, and the secret scan too when the project builds one
+// the images: the image check reads them (Scout and Trivy), and the secret scan too when the project builds one
 const images = (project?.images ?? []).map((image) => {
   const dockerfile = (image.dockerfile ?? join(image.context, 'Dockerfile')).replace(/\\/g, '/');
   return { name: image.name, dockerfile, hasDockerfile: existsSync(join(root, dockerfile)) };
 });
 const hasDockerfile = images.some((i) => i.hasDockerfile);
-const imageUsers: Check[] = (['scout', 'trivy'] as const).filter((c) => uses(c));
-const scanners = imageUsers.join(' and ');
+const imageUsers: Check[] = uses('image') ? ['image'] : [];
 if (uses('secrets') && hasDockerfile) imageUsers.push('secrets');
+const imageScanners = project?.config.imageScanners ?? ['scout', 'trivy'];
 
 const docker = run('docker', ['version', '--format', '{{.Server.Version}}']);
 const dockerUsers = [...new Set<Check>([...imageUsers, ...(['iac', 'semgrep', 'sonarqube'] as const).filter((c) => uses(c))])];
@@ -254,18 +254,21 @@ if (docker.ok) add('ok', 'docker', `engine ${docker.out}`);
 else if (dockerUsers.length) add('warn', 'docker', `not running or not installed: ${dockerUsers.join(', ')} skipped until then`);
 else add('ok', 'docker', 'not running or not installed: not needed by the configured checks');
 
-if (docker.ok && uses('scout')) {
+if (docker.ok && uses('image') && imageScanners.includes('scout')) {
   const scout = run('docker', ['scout', 'version']);
-  add(
-    scout.ok ? 'ok' : 'warn',
-    'docker scout',
-    scout.ok
-      ? firstLine(scout.out.replace(/^.*?version:?\s*/is, 'version '))
-      : 'plugin missing: the scout check is skipped (it comes with Docker Desktop; without it: ' +
-          'https://github.com/websolutespa/scanboard/blob/main/docs/install-docker-scout.md, or "trivy" in "checks" instead)',
-  );
+  const alone = imageScanners.length === 1;
+  const install =
+    'it comes with Docker Desktop; without it: https://github.com/websolutespa/scanboard/blob/main/docs/install-docker-scout.md';
+  if (scout.ok) add('ok', 'docker scout', firstLine(scout.out.replace(/^.*?version:?\s*/is, 'version ')));
+  else if (alone) add('warn', 'docker scout', `plugin missing: the image check is skipped (${install}; or "trivy" in "imageScanners")`);
+  else
+    add(
+      'note',
+      'docker scout',
+      `plugin missing: the image check runs Trivy alone, a partial result (${install}; "imageScanners": ["trivy"] leaves it out on purpose)`,
+    );
 }
-if (docker.ok && uses('trivy')) {
+if (docker.ok && uses('image') && imageScanners.includes('trivy')) {
   // its database: downloaded at the first run into a volume every repository shares, refreshed when a day old
   const cache = run('docker', ['volume', 'inspect', TRIVY_CACHE_VOLUME, '--format', '{{.CreatedAt}}']);
   add(
@@ -333,8 +336,6 @@ if (docker.ok && uses('sonarqube')) {
       `the dotnet projects are built for it, from a copy in the data folder, by SonarScanner for .NET ${SONAR_SCANNER_DOTNET_VERSION} (installed there at the first scan, from nuget.org): their build runs as dotnet build does`,
     );
 }
-if (uses('scout') && uses('trivy'))
-  add('note', 'image', `scout and trivy are both in "checks": they report the image's CVEs twice, keep one of them`);
 if (project) {
   const scanned = docker.ok ? scannedImages(project) : images.map((i) => i.name);
   const many = images.length > 1;
@@ -348,15 +349,14 @@ if (project) {
           scanned[i] === name ? '' : ` (no ${name}; the next scanboard --build tags that one)`
         }`,
       );
-    else if (!imageUsers.length)
-      add('ok', 'image', `${many ? `${name}: ` : ''}not used: no ${dockerfile}, and neither scout nor trivy is in "checks"`);
+    else if (!imageUsers.length) add('ok', 'image', `${many ? `${name}: ` : ''}not used: no ${dockerfile}, and image isn't in "checks"`);
     else if (!buildable)
       add(
         'warn',
         'image',
         many
           ? `${name}: there's no ${dockerfile} to build it: set its context or dockerfile in "image"`
-          : `${scanners} ${imageUsers.length > 1 ? 'are' : 'is'} in "checks" but there's no ${dockerfile} to build ${name}: set image.context or image.dockerfile, or take ${scanners} out of "checks"`,
+          : `${imageUsers.join(' and ')} ${imageUsers.length > 1 ? 'are' : 'is'} in "checks" but there's no ${dockerfile} to build ${name}: set image.context or image.dockerfile, or take image out of "checks"`,
       );
     else if (docker.ok) add('warn', 'image', `${name} not built yet: scanboard --build builds it`);
   }

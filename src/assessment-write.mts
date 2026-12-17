@@ -35,10 +35,10 @@ export interface AssessmentFiles {
 export function writeAssessment(project: Project, data: FindingsFile): AssessmentFiles {
   const { root } = project;
   const out = project.dirs.security;
-  // the images the image checks read, as their target names them: image `shop:latest` built …; image `worker:1` built …
+  // the images the image check read, as their target names them: image `shop:latest` built …; image `worker:1` built …
   // (no docker needed); not the ones it says weren't built
   const images = data.checks
-    .filter((c) => (c.check === 'scout' || c.check === 'trivy') && (c.status === 'clean' || c.status === 'findings'))
+    .filter((c) => c.check === 'image' && (c.status === 'clean' || c.status === 'findings'))
     .map((c) =>
       (c.target ?? '')
         .split('; ')

@@ -72,7 +72,7 @@ describe('scanboard init: a new repository', () => {
     const r = await init(repo);
     expect(r.code).toBeUndefined();
 
-    // no Dockerfile: scout left out of "checks"; no project: codeql stays
+    // no Dockerfile: image left out of "checks"; no project: codeql stays
     expect(json(repo, 'scanboard.json')).toEqual({
       $schema: `${UNPKG}/scanboard.schema.json`,
       dataDir: '.scanboard',
@@ -91,7 +91,7 @@ describe('scanboard init: a new repository', () => {
     for (const [name, cmd] of [
       ['security:all', '--build'],
       ['security:audit', 'audit'],
-      ['security:scout', 'scout'],
+      ['security:image', 'image'],
       ['security:secrets', 'secrets'],
       ['security:semgrep', 'semgrep'],
       ['security:codeql', 'codeql'],
@@ -101,7 +101,7 @@ describe('scanboard init: a new repository', () => {
       expect(launch).toContain(
         `"name": "${name}",\n      "type": "node-terminal",\n      "request": "launch",\n      "command": "${NPX} ${cmd}"`,
       );
-    expect(launch).not.toMatch(/security:trivy/);
+    expect(launch).not.toMatch(/security:(scout|trivy)/);
 
     // docker isn't asked about without a Dockerfile
     expect(calls().some((c) => c.cmd === 'docker')).toBe(false);
@@ -111,7 +111,7 @@ describe('scanboard init: a new repository', () => {
     expect(existsSync(join(repo, '.claude'))).toBe(false);
 
     expect(r.out).toMatch(
-      /Done:\n {2}✔ scanboard.json: created \(dataDir \.scanboard; no project detected; no Dockerfile, so scout is left out/,
+      /Done:\n {2}✔ scanboard.json: created \(dataDir \.scanboard; no project detected; no Dockerfile, so image is left out/,
     );
     expect(r.out).toMatch(/✔ \.gitignore: \/\.scanboard\/ added/);
     expect(r.out).toMatch(/an accepted finding goes in "suppressions", with its reason/);
@@ -164,36 +164,19 @@ describe('scanboard init: a new repository', () => {
 });
 
 describe('scanboard init: the checks it starts with', () => {
-  it('a Dockerfile, docker and its Scout plugin: every default check, no "checks" written', async () => {
-    const repo = tempRepo({ Dockerfile: 'FROM node:24\n' });
-    fakeTools(...docker(true));
-    const r = await init(repo);
-    expect(json(repo, 'scanboard.json')).not.toHaveProperty('checks');
-    expect(text(repo, '.vscode/launch.json')).toMatch(/"name": "security:scout"/);
-    expect(r.out).not.toMatch(/no Dockerfile|trivy/);
-  });
-
-  it('a Dockerfile, docker without Scout: trivy in place of scout, and its VS Code entry', async () => {
-    const repo = tempRepo({ Dockerfile: 'FROM node:24\n' });
-    fakeTools(...docker(false));
-    const r = await init(repo);
-    expect(json(repo, 'scanboard.json').checks).toEqual(['audit', 'eol', 'trivy', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube']);
-    const launch = text(repo, '.vscode/launch.json');
-    expect(launch).toMatch(/"name": "security:trivy",[\s\S]*"command": "npx -y @websolutespa\/scanboard@[^"]+ trivy"/);
-    expect(launch).not.toMatch(/security:scout/);
-    expect(r.out).toMatch(/no Docker Scout plugin, so trivy reads the image instead/);
-  });
-
-  it('a Dockerfile and no docker at all: scout kept (doctor tells what is missing)', async () => {
-    const repo = tempRepo({ Dockerfile: 'FROM node:24\n' });
-    fakeTools();
-    await init(repo);
-    expect(json(repo, 'scanboard.json')).not.toHaveProperty('checks');
-    expect(
-      calls()
-        .filter((c) => c.cmd === 'docker')
-        .map((c) => c.args),
-    ).toEqual([['--version']]);
+  it('a Dockerfile: every default check, no "checks" written, whatever Docker has (the image check runs Trivy without Scout)', async () => {
+    for (const scout of [true, false]) {
+      const repo = tempRepo({ Dockerfile: 'FROM node:24\n' });
+      fakeTools(...docker(scout));
+      const r = await init(repo);
+      expect(json(repo, 'scanboard.json')).not.toHaveProperty('checks');
+      expect(json(repo, 'scanboard.json')).not.toHaveProperty('imageScanners');
+      const launch = text(repo, '.vscode/launch.json');
+      expect(launch).toMatch(/"name": "security:image",[\s\S]*"command": "npx -y @websolutespa\/scanboard@[^"]+ image"/);
+      expect(r.out).not.toMatch(/no Dockerfile|trivy|scout/i);
+      // nothing to ask docker: the choice is the run's, on the machine that runs it
+      expect(calls().some((c) => c.cmd === 'docker')).toBe(false);
+    }
   });
 
   it('only PHP: codeql left out, said why', async () => {
@@ -202,7 +185,7 @@ describe('scanboard init: the checks it starts with', () => {
     const r = await init(repo);
     const config = json(repo, 'scanboard.json');
     expect(config.projects).toEqual([{ type: 'php', path: '.' }]);
-    expect(config.checks).toEqual(['audit', 'eol', 'scout', 'secrets', 'iac', 'semgrep', 'sonarqube']);
+    expect(config.checks).toEqual(['audit', 'eol', 'image', 'secrets', 'iac', 'semgrep', 'sonarqube']);
     expect(r.out).toMatch(/CodeQL has no PHP, so codeql is left out of "checks" \(Semgrep covers PHP\)/);
   });
 

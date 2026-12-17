@@ -28,7 +28,7 @@ describe('OWASP Top 10:2025', () => {
   });
 
   it("a component's finding is A03, whatever its advisory's CWE; code by its first mapped CWE; else none", () => {
-    for (const check of ['audit', 'eol', 'scout', 'trivy']) expect(owaspOf({ check, cwe: ['CWE-79'] })).toBe('A03:2025');
+    for (const check of ['audit', 'eol', 'image']) expect(owaspOf({ check, cwe: ['CWE-79'] })).toBe('A03:2025');
     expect(owaspOf({ check: 'codeql', cwe: ['CWE-79', 'CWE-116'] })).toBe('A05:2025');
     expect(owaspOf({ check: 'secrets', cwe: ['CWE-798'] })).toBe('A07:2025');
     // an infrastructure misconfiguration: A02, with no CWE from Trivy

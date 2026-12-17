@@ -86,7 +86,7 @@ export interface AssessmentContext {
   version: string;
   generatedAt: number;
   projects: { type: string; path: string }[];
-  /** the images Scout or Trivy read (the image secret scan reads them too) */
+  /** the images the image check read (the image secret scan reads them too) */
   images?: string[];
   /** the folder of findings.json, from the repository root: .scanboard/security */
   outDir: string;
@@ -284,8 +284,8 @@ const METHOD: Record<Check, string> = {
   audit:
     "Known vulnerabilities in each project's dependencies, from its package manager's audit (npm, pnpm, yarn, bun, pip-audit with OSV, dotnet list package, composer audit), production and development dependencies told apart.",
   eol: 'Runtimes, frameworks and base images past or near their end of life (endoflife.date), as the projects and the Dockerfile pin them.',
-  scout: 'Docker Scout: known vulnerabilities in the operating system and application packages of the container image as built.',
-  trivy: 'Trivy: known vulnerabilities in the operating system and application packages of the container image as built.',
+  image:
+    "Docker Scout and Trivy: known vulnerabilities in the operating system and application packages of the container image as built, the two scanners' findings as one list.",
   iac: 'Trivy: misconfigurations in the infrastructure as code (Dockerfiles, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM templates, Ansible), with the checks built into Trivy.',
   secrets:
     "gitleaks: secrets in the git history, the working tree and the container image, including the values of the project's own environment files.",

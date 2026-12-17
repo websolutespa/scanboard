@@ -16,8 +16,7 @@ suppressions or escalations.
 | ----------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `audit`     | pnpm, npm, yarn or bun's audit · uv + pip-audit · `dotnet list package` · `composer audit` | each project's lockfile or packages                                                                  | published advisories for the dependencies, production and dev told apart                                                       |
 | `eol`       | endoflife.date                                                                             | runtimes, frameworks, base images                                                                    | Node, Python, PHP, .NET; Laravel, Drupal, Next.js, Django, Umbraco…; base images past (or within 90 days of) their end of life |
-| `scout`     | Docker Scout                                                                               | the built image                                                                                      | CVEs in OS packages and every npm, PyPI or NuGet package the image ships                                                       |
-| `trivy`     | Trivy (in Docker)                                                                          | the built image                                                                                      | the same as `scout`, free and without a Docker account: the alternative a project chooses in `checks`                          |
+| `image`     | Docker Scout (when installed) and Trivy (in Docker)                                        | the built image                                                                                      | CVEs in OS packages and every npm, PyPI or NuGet package the image ships, the two scanners' findings as one list               |
 | `secrets`   | gitleaks                                                                                   | git history, working tree, image                                                                     | secrets outside `.env*`: committed, in build output or logs, baked into the image                                              |
 | `iac`       | Trivy (in Docker)                                                                          | Dockerfiles, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM, Ansible        | misconfigurations: a container running as root or privileged, a public bucket, a security group open to the internet…          |
 | `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles, GitHub Actions workflows                                                   | insecure patterns and configuration, from the registry rulesets                                                                |
@@ -92,8 +91,8 @@ The repository root is the nearest folder with `scanboard.json`, else the git to
 
 ```bash
 scanboard                     # the configured checks (default all eight), in parallel; then the report
-scanboard audit scout         # some checks; the others keep their last result in the report
-scanboard --build             # rebuild the images first (scout or trivy, and the image secret scan read them)
+scanboard audit image         # some checks; the others keep their last result in the report
+scanboard --build             # rebuild the images first (the image check and the image secret scan read them)
 scanboard --report-only       # no scan: rewrite the report and the assessment (after editing the suppressions)
 scanboard --open              # then open report.html and the assessment in the browser (with a scan or --report-only)
 scanboard --fail-on high      # exit 1 only for open findings of that severity or above
@@ -210,7 +209,7 @@ of `checks` leaves the report; its last result is kept). The first three have:
 
 **Stable IDs** such as `codeql-1a2b3c4d` or `semgrep-286aecd8`, a hash of what identifies the finding: CodeQL's rule,
 file and line-content fingerprint; Semgrep's rule, file and matched code; an audit's advisory, ecosystem and package;
-Scout's CVE and package; gitleaks' fingerprint. They survive code moving around, so suppressions and commits can
+an image's CVE and package (the same from Scout and from Trivy); gitleaks' fingerprint. They survive code moving around, so suppressions and commits can
 refer to them.
 
 **Secrets:** a finding never holds a secret value, only the rule, the place and gitleaks' fingerprint. An own secret
@@ -220,7 +219,7 @@ doesn't undo the exposure, the key's owner must revoke and replace it. Such a fi
 ### Known to be exploited: KEV and EPSS
 
 A severity says what an attack could do, not whether anyone attacks. Two public catalogues say that for a
-vulnerability with a CVE, and `audit`, `scout` and `trivy` add both to their findings:
+vulnerability with a CVE, and `audit` and `image` add both to their findings:
 
 - **KEV,** CISA's [Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
   catalogue: the CVEs with evidence of exploitation in the wild. A finding in it is marked **exploited** (🔥 in
@@ -282,28 +281,29 @@ entries stops it, as any setting would. A gitleaks false positive can also go in
 file for all scanboard keeps in a repository (`scanboard.schema.json` gives your editor completion). The defaults
 marked † follow the projects: below, those of a node project at the root.
 
-| Setting                | Default                                                                    | Meaning                                                                                                                                                |
-| ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `dataDir`              | `.scanboard`                                                               | git-ignored folder for all output (`security/`, `codeql/`, `gitleaks/`, `semgrep/`)                                                                    |
-| `projects`             | detected                                                                   | the projects in the repository: `{ "type": "node" \| "python" \| "dotnet" \| "php", "path" }` (see Projects)                                           |
-| `checks`               | all eight (not `trivy`)                                                    | what `scanboard` runs when no check is named; `trivy` in place of `scout` to scan the image with Trivy                                                 |
-| `image`                | one image                                                                  | the image the image checks read, as the four settings below; or a list of them, each with its `name` (see below)                                       |
-| `image.name`           | `<folder>:latest`                                                          | the image Scout (or Trivy) and the image secret scan read, and `--build` tags; without it, `<folder>:local` (the tag before 0.7) when only that exists |
-| `image.context`        | `.`                                                                        | `docker build` context for `--build`                                                                                                                   |
-| `image.dockerfile`     | —                                                                          | when it isn't `<context>/Dockerfile`                                                                                                                   |
-| `image.buildArgs`      | `[]`                                                                       | extra `docker build` arguments (e.g. a `--secret`)                                                                                                     |
-| `areas.app` †          | `src/`, `app/`, `pages/`, `components/`, `lib/`, `middleware.*`, `proxy.*` | path prefixes (or exact files) of the running app                                                                                                      |
-| `areas.scripts` †      | `scripts/`                                                                 | developer scripts                                                                                                                                      |
-| `areas.tests` †        | `test/`, `tests/`, `__tests__/`, `e2e/`                                    | tests (`*.test.*`, `*.spec.*`, `test_*.py`, `*_test.py` and `conftest.py` are tests wherever they are)                                                 |
-| `envFiles`             | every `.env*` in the root but examples                                     | where own secrets are read from; gitleaks then finds their values anywhere else                                                                        |
-| `gitleaks.allowlists`  | `[]`                                                                       | extra paths the working-tree and image secret scans skip: content that isn't yours, false positives in build output (see below)                        |
-| `semgrep.configs` †    | `p/default`, `p/security-audit`, `p/owasp-top-ten`, `p/dockerfile`         | Semgrep registry rulesets                                                                                                                              |
-| `codeql.pathsIgnore` † | `node_modules`, `.next`                                                    | folders CodeQL skips (the data folder always is)                                                                                                       |
-| `codeql.packCheckDays` | `14`                                                                       | how often a scan downloads the latest query packs                                                                                                      |
-| `codeql.quality`       | `true`                                                                     | also run each language's code-quality suite; its findings are quality findings, never counted for the exit code                                        |
-| `sonarqube.exclusions` | `[]`                                                                       | globs of tracked files SonarQube doesn't judge (vendored or generated code); git-ignored files and `node_modules` always are                           |
-| `sonarqube.keepServer` | `false`                                                                    | leave SonarQube's server running after a scan (faster next scans, about 2 GiB held)                                                                    |
-| `sonarqube.coverage` † | `coverage/lcov.info`                                                       | Coverage reports the tests wrote (LCOV or Cobertura XML), imported as SonarQube's coverage of any language; `[]` imports none                          |
+| Setting                | Default                                                                    | Meaning                                                                                                                                               |
+| ---------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dataDir`              | `.scanboard`                                                               | git-ignored folder for all output (`security/`, `codeql/`, `gitleaks/`, `semgrep/`)                                                                   |
+| `projects`             | detected                                                                   | the projects in the repository: `{ "type": "node" \| "python" \| "dotnet" \| "php", "path" }` (see Projects)                                          |
+| `checks`               | all eight                                                                  | what `scanboard` runs when no check is named                                                                                                          |
+| `image`                | one image                                                                  | the image the image checks read, as the four settings below; or a list of them, each with its `name` (see below)                                      |
+| `image.name`           | `<folder>:latest`                                                          | the image the image check and the image secret scan read, and `--build` tags; without it, `<folder>:local` (the tag before 0.7) when only that exists |
+| `image.context`        | `.`                                                                        | `docker build` context for `--build`                                                                                                                  |
+| `image.dockerfile`     | —                                                                          | when it isn't `<context>/Dockerfile`                                                                                                                  |
+| `image.buildArgs`      | `[]`                                                                       | extra `docker build` arguments (e.g. a `--secret`)                                                                                                    |
+| `imageScanners`        | `["scout", "trivy"]`                                                       | what the image check runs: `["trivy"]` leaves Docker Scout out (it sends the image's package list to Docker), `["scout"]` Trivy                       |
+| `areas.app` †          | `src/`, `app/`, `pages/`, `components/`, `lib/`, `middleware.*`, `proxy.*` | path prefixes (or exact files) of the running app                                                                                                     |
+| `areas.scripts` †      | `scripts/`                                                                 | developer scripts                                                                                                                                     |
+| `areas.tests` †        | `test/`, `tests/`, `__tests__/`, `e2e/`                                    | tests (`*.test.*`, `*.spec.*`, `test_*.py`, `*_test.py` and `conftest.py` are tests wherever they are)                                                |
+| `envFiles`             | every `.env*` in the root but examples                                     | where own secrets are read from; gitleaks then finds their values anywhere else                                                                       |
+| `gitleaks.allowlists`  | `[]`                                                                       | extra paths the working-tree and image secret scans skip: content that isn't yours, false positives in build output (see below)                       |
+| `semgrep.configs` †    | `p/default`, `p/security-audit`, `p/owasp-top-ten`, `p/dockerfile`         | Semgrep registry rulesets                                                                                                                             |
+| `codeql.pathsIgnore` † | `node_modules`, `.next`                                                    | folders CodeQL skips (the data folder always is)                                                                                                      |
+| `codeql.packCheckDays` | `14`                                                                       | how often a scan downloads the latest query packs                                                                                                     |
+| `codeql.quality`       | `true`                                                                     | also run each language's code-quality suite; its findings are quality findings, never counted for the exit code                                       |
+| `sonarqube.exclusions` | `[]`                                                                       | globs of tracked files SonarQube doesn't judge (vendored or generated code); git-ignored files and `node_modules` always are                          |
+| `sonarqube.keepServer` | `false`                                                                    | leave SonarQube's server running after a scan (faster next scans, about 2 GiB held)                                                                   |
+| `sonarqube.coverage` † | `coverage/lcov.info`                                                       | Coverage reports the tests wrote (LCOV or Cobertura XML), imported as SonarQube's coverage of any language; `[]` imports none                         |
 
 For other projects, under each project's folder: **node** the same lists; **python** the whole folder as `app`
 (tests matched first), `tests/` and `test/`, `.venv`, `venv` and `__pycache__` skipped by CodeQL, `p/python` added;
@@ -328,7 +328,7 @@ lines are `eol`'s in any case.
 ]
 ```
 
-`--build` builds them one after the other (`logs/build.log`, then `build-<name>.log`); Scout or Trivy and the image
+`--build` builds them one after the other (`logs/build.log`, then `build-<name>.log`); the image check and the image
 secret scan read each. The same CVE in the same package of two images is one finding, its location naming both
 (`shop-web:latest, shop-api:latest: apk/musl@1.2.6-r3`), as an advisory in two projects is. An image that isn't built
 is left out, and the check's target says so; `scout.sarif` has a run per image, `trivy.json` becomes the list of
@@ -422,20 +422,35 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   `<dataDir>/security/eol-catalogue.json`; offline, an older copy is used and the target says so. What was read is in
   `eol.json`. A config whose `checks` was written before 0.6.0 doesn't list `eol`: `doctor` says so.
 
-- **scout:** `docker scout cves` on each image as built: rebuild them after code or Dockerfile changes (`--build`,
-  which also pulls the newest base images). With several images, `scout.sarif` has a run per image.
-- **trivy:** the alternative to scout, for a Docker without the Scout plugin (Docker Engine on Linux, a CI runner) or
-  a team that doesn't want a Docker account involved: `"checks"` lists `trivy` instead of `scout` (`init` chooses it
-  when the plugin is missing; with both, `doctor` notes that the image's CVEs are reported twice). Trivy runs from its
-  official image, pinned to a release by digest (`aquasec/trivy:0.76.2@sha256:…`: in March 2026 a compromised release
-  and Docker Hub tags were published, and only digest references were safe), on a `docker save` export of the image:
-  the Docker socket is never handed to a container. Its vulnerability database (about 150 MB to download, nearly 2 GB
-  unpacked) lives in the Docker volume `scanboard-trivy-cache`, shared by every repository, and is refreshed when a
-  day old; a run with it fresh takes seconds. The OS packages are rated by the distribution, the rest by GitHub's
-  advisories; the target names the OS and says when the distribution no longer fixes it. Its report is `trivy.json`
-  (with several images, the list of Trivy's reports, each named after its image). IDs start with the check
-  (`trivy-…`), so suppressions written for scout's findings don't carry over: moving from one to the other,
-  suppress again what still applies.
+- **image:** Docker Scout and Trivy on each image as built, at the same time, their findings as one list: rebuild
+  the images after code or Dockerfile changes (`--build`, which also pulls the newest base images). The two find
+  different things: Scout reports what upstream has fixed, Trivy what the image's own distribution has a record of
+  (the CVEs a distribution leaves unfixed or won't fix, too), so either can report what the other doesn't. The same
+  CVE in the same package is one finding whichever found it: an OS package by its source package, as Scout names it
+  (OpenSSL's CVE is one finding in `openssl`, its details naming `libssl3` and `libcrypto3`). Found by both, it has
+  Trivy's title and link (Scout's pages may need a login), the distribution's severity and fixed version for an OS
+  package, the higher severity and the lower fixed version for the rest. Its details say which scanner found it: an
+  OS package only Scout lists is often fixed only in a newer release of the distribution.
+
+  **Docker Scout** (`docker scout cves`) runs when its plugin is installed: it comes with Docker Desktop
+  ([without it](docs/install-docker-scout.md)), and sends Docker the image's package list (below). Without the
+  plugin the check runs Trivy alone and says so: a partial result, so what only Scout finds isn't counted as fixed.
+  `"imageScanners": ["trivy"]` leaves Scout out on purpose (a Docker without the plugin, a CI runner, a team that
+  doesn't want a Docker account involved); `["scout"]` leaves Trivy out. One scanner failing leaves the other's
+  findings, and the reason; both failing is the check's error.
+
+  **Trivy** runs from its official image, pinned to a release by digest (`aquasec/trivy:0.76.2@sha256:…`: in March
+  2026 a compromised release and Docker Hub tags were published, and only digest references were safe), on a
+  `docker save` export of the image: the Docker socket is never handed to a container. Its vulnerability database
+  (about 150 MB to download, nearly 2 GB unpacked) lives in the Docker volume `scanboard-trivy-cache`, shared by every
+  repository, and is refreshed when a day old; a run with it fresh takes seconds. The target names the OS and says
+  when the distribution no longer fixes it.
+
+  The reports are `trivy.json` (with several images, the list of Trivy's reports, each named after its image) and
+  `scout.sarif` (a run per image). Before 0.10.0 these were two checks, `scout` and `trivy`, a project listing one:
+  their IDs (`scout-…`, `trivy-…`) are now `image-…`, so suppressions and a baseline written for them must be
+  written again.
+
 - **secrets:** gitleaks on every commit of every branch, on the working tree including git-ignored files (build
   output, logs, local data), and on each image's filesystem. Besides gitleaks' rules it looks for the literal values
   of the project's secrets (variables named like `KEY`, `TOKEN`, `SECRET`, `PASSWORD` in `.env*`), which reach
@@ -447,8 +462,7 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   `obj/`, the php projects' `vendor/`, and scanboard's own output folder (CodeQL's databases are copies of the
   sources). The own-secret rules search for the values the env files hold now: once a leaked key is rotated and its
   env file holds the new one, the old value in the history or an image is no longer reported.
-- **iac:** `trivy config` on the repository, from the same pinned image as `trivy` (a project with `scout` runs it
-  too), for misconfigurations in Dockerfiles, Kubernetes manifests, Helm charts, Terraform (and plans), CloudFormation,
+- **iac:** `trivy config` on the repository, from the same pinned Trivy image as the image check, for misconfigurations in Dockerfiles, Kubernetes manifests, Helm charts, Terraform (and plans), CloudFormation,
   Azure ARM templates and Ansible: `USER` missing in a Dockerfile, a container that is privileged or runs as root, a
   bucket open to the public, a security group open to the internet. Its checks are the ones built into the image: the
   container runs with no network, the sources mounted read-only, so nothing is downloaded and the same image gives the
@@ -565,7 +579,7 @@ find:
 - **What isn't in the repository:** cloud permissions, firewall and WAF rules, the production configuration and its
   secrets, the headers the hosting adds.
 - **Flaws nobody has published yet,** in the dependencies or in the code; and each tool's own blind spots (CodeQL
-  has no PHP and misses endpoints in `Program.cs`'s top-level statements; Scout and Trivy see the image as built,
+  has no PHP and misses endpoints in `Program.cs`'s top-level statements; the image check sees the image as built,
   not the server it runs on).
 
 For those: code review that asks these questions, tests that call each endpoint as each role (and as another
@@ -678,25 +692,25 @@ scanboard has no telemetry, and the source code never leaves the machine: the sc
 is package names and versions, advisory IDs, and Scout's package identifiers (Trivy's are none: it downloads its
 database and matches locally). The KEV and EPSS catalogues are downloaded whole.
 
-| Check                        | Sends                                                                                                                                                                               | To                                                                                              |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `audit`, node                | each dependency's name and version (`pnpm audit`, `npm audit`, `yarn audit` or `yarn npm audit`, `bun audit`); yarn 2+'s telemetry off                                              | the npm registry the package manager uses                                                       |
-| `audit`, python              | package names and versions (uv resolving requirements files or `pyproject.toml`; pip-audit's vulnerability lookup)                                                                  | PyPI, or the index uv is configured with                                                        |
-| `audit`, dotnet              | package names and versions (`dotnet restore`, `dotnet list package --vulnerable`); .NET's telemetry off                                                                             | the NuGet feeds the projects use                                                                |
-| `audit`, php                 | package names (`composer audit` asks for their advisories and matches the locked versions itself)                                                                                   | Packagist, or the Composer repositories configured                                              |
-| `audit`, python, dotnet, php | advisory IDs only, never a package list, to fill in severities and fixed versions (cached 7 days)                                                                                   | [OSV](https://osv.dev)                                                                          |
-| `audit`, `scout`, `trivy`    | advisory IDs only (the GHSA of a finding whose tool names no CVE: npm, yarn 4, bun, some image packages), to find its CVE (cached 7 days)                                           | [OSV](https://osv.dev)                                                                          |
-| `audit`, `scout`, `trivy`    | nothing about the project: the KEV and EPSS catalogues are downloaded whole, once a day, when a finding has a CVE                                                                   | cisa.gov (or raw.githubusercontent.com, CISA's copy); epss.empiricalsecurity.com (FIRST's EPSS) |
-| `eol`                        | nothing about the project: the whole catalogue is downloaded                                                                                                                        | endoflife.date                                                                                  |
-| `scout`                      | the image's package identifiers (PURLs) and layer digests, not the image; Docker [doesn't keep them](https://docs.docker.com/scout/deep-dive/data-handling/) after a local analysis | Docker Scout                                                                                    |
-| `trivy`                      | nothing about the image: the vulnerability database is downloaded; telemetry and the version check off                                                                              | mirror.gcr.io or ghcr.io; Docker Hub for its image                                              |
-| `iac`                        | nothing: the container has no network, its checks are built into the image                                                                                                          | Docker Hub for Trivy's image                                                                    |
-| `secrets`                    | nothing: gitleaks reads the git history, the working tree and an export of the image locally                                                                                        |                                                                                                 |
-| `semgrep`                    | the rulesets' names, to download them (and the sign-in, with `SEMGREP_APP_TOKEN`); `semgrep scan` uploads no code and no results, and its metrics are off                           | semgrep.dev; Docker Hub for the `semgrep/semgrep` image                                         |
-| `codeql`                     | nothing about the code: the query packs are downloaded                                                                                                                              | GitHub's container registry (ghcr.io)                                                           |
-| `sonarqube`                  | nothing: the server and the scanner run locally, with telemetry and the update centre off; with dotnet projects, their build's restore (as for `audit`)                             | Docker Hub for the two images; nuget.org for SonarScanner for .NET; the NuGet feeds             |
-| `assessment`                 | nothing: it reads `findings.json`                                                                                                                                                   | nothing                                                                                         |
-| `sbom`                       | nothing: syft runs without network; for dotnet projects, the restore (as for `audit`)                                                                                               | Docker Hub for syft's image; the NuGet feeds                                                    |
+| Check                        | Sends                                                                                                                                                                                                                      | To                                                                                              |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `audit`, node                | each dependency's name and version (`pnpm audit`, `npm audit`, `yarn audit` or `yarn npm audit`, `bun audit`); yarn 2+'s telemetry off                                                                                     | the npm registry the package manager uses                                                       |
+| `audit`, python              | package names and versions (uv resolving requirements files or `pyproject.toml`; pip-audit's vulnerability lookup)                                                                                                         | PyPI, or the index uv is configured with                                                        |
+| `audit`, dotnet              | package names and versions (`dotnet restore`, `dotnet list package --vulnerable`); .NET's telemetry off                                                                                                                    | the NuGet feeds the projects use                                                                |
+| `audit`, php                 | package names (`composer audit` asks for their advisories and matches the locked versions itself)                                                                                                                          | Packagist, or the Composer repositories configured                                              |
+| `audit`, python, dotnet, php | advisory IDs only, never a package list, to fill in severities and fixed versions (cached 7 days)                                                                                                                          | [OSV](https://osv.dev)                                                                          |
+| `audit`, `image`             | advisory IDs only (the GHSA of a finding whose tool names no CVE: npm, yarn 4, bun, some image packages), to find its CVE (cached 7 days)                                                                                  | [OSV](https://osv.dev)                                                                          |
+| `audit`, `image`             | nothing about the project: the KEV and EPSS catalogues are downloaded whole, once a day, when a finding has a CVE                                                                                                          | cisa.gov (or raw.githubusercontent.com, CISA's copy); epss.empiricalsecurity.com (FIRST's EPSS) |
+| `eol`                        | nothing about the project: the whole catalogue is downloaded                                                                                                                                                               | endoflife.date                                                                                  |
+| `image`, Docker Scout        | the image's package identifiers (PURLs) and layer digests, not the image; Docker [doesn't keep them](https://docs.docker.com/scout/deep-dive/data-handling/) after a local analysis; not with `"imageScanners": ["trivy"]` | Docker Scout                                                                                    |
+| `image`, Trivy               | nothing about the image: the vulnerability database is downloaded; telemetry and the version check off                                                                                                                     | mirror.gcr.io or ghcr.io; Docker Hub for its image                                              |
+| `iac`                        | nothing: the container has no network, its checks are built into the image                                                                                                                                                 | Docker Hub for Trivy's image                                                                    |
+| `secrets`                    | nothing: gitleaks reads the git history, the working tree and an export of the image locally                                                                                                                               |                                                                                                 |
+| `semgrep`                    | the rulesets' names, to download them (and the sign-in, with `SEMGREP_APP_TOKEN`); `semgrep scan` uploads no code and no results, and its metrics are off                                                                  | semgrep.dev; Docker Hub for the `semgrep/semgrep` image                                         |
+| `codeql`                     | nothing about the code: the query packs are downloaded                                                                                                                                                                     | GitHub's container registry (ghcr.io)                                                           |
+| `sonarqube`                  | nothing: the server and the scanner run locally, with telemetry and the update centre off; with dotnet projects, their build's restore (as for `audit`)                                                                    | Docker Hub for the two images; nuget.org for SonarScanner for .NET; the NuGet feeds             |
+| `assessment`                 | nothing: it reads `findings.json`                                                                                                                                                                                          | nothing                                                                                         |
+| `sbom`                       | nothing: syft runs without network; for dotnet projects, the restore (as for `audit`)                                                                                                                                      | Docker Hub for syft's image; the NuGet feeds                                                    |
 
 Also: npx downloads scanboard from npm; `--build` pulls the Dockerfile's base images (`docker build --pull`); without
 the package in `node_modules`, `init` points the files' `$schema` to unpkg, which your editor fetches. The report is
@@ -712,8 +726,8 @@ written locally, and the HTML report loads nothing from the network.
 | syft                              | `sbom` of node, python and php projects (run from its image: nothing to install)                                                               | free (Apache-2.0)                                                                                         |
 | .NET SDK ≥ 8                      | audit of dotnet projects; sonarqube's C# and VB.NET (it builds them)                                                                           | free (MIT)                                                                                                |
 | Composer ≥ 2.6                    | audit of php projects (with PHP, which it runs on)                                                                                             | free (MIT)                                                                                                |
-| Docker                            | scout or trivy, iac, semgrep, sonarqube, image scans                                                                                           | Docker Desktop needs a paid subscription for commercial use in larger companies; check yours covers Scout |
-| Trivy                             | trivy, iac (run from its image: nothing to install)                                                                                            | free (Apache-2.0)                                                                                         |
+| Docker                            | image, iac, semgrep, sonarqube, the image secret scan                                                                                          | Docker Desktop needs a paid subscription for commercial use in larger companies; check yours covers Scout |
+| Trivy                             | image, iac (run from its image: nothing to install)                                                                                            | free (Apache-2.0)                                                                                         |
 | gitleaks                          | secrets                                                                                                                                        | MIT                                                                                                       |
 | Semgrep                           | semgrep                                                                                                                                        | CLI and community registry rules free; Pro rules and engine paid                                          |
 | CodeQL CLI                        | codeql                                                                                                                                         | free only for open-source code; **anything else needs GitHub Code Security** (see below)                  |
@@ -727,7 +741,7 @@ its: [docs/install-docker-scout.md](docs/install-docker-scout.md).
 Code Security licence (formerly Advanced Security), CodeQL may only analyze code released under an OSI-approved licence
 (a public repository with no licence isn't), and automated runs (CI, CD, schedules) only of such code hosted on
 GitHub.com. It's licensed per user. For client, company or private code without that licence, leave it out:
-`"checks": ["audit", "scout", "secrets", "semgrep"]`. `doctor` reminds you whenever `codeql` is in the checks.
+`"checks": ["audit", "image", "secrets", "semgrep"]`. `doctor` reminds you whenever `codeql` is in the checks.
 
 ## Developing scanboard
 
@@ -747,7 +761,7 @@ Dockerfiles are stored as `*.fixture`, so that no tool counts them in this repos
 detection and `eol`), and the key the `mixed` sample leaks is generated when it's assembled: `pnpm fixtures <name>`
 restores the real names, writes the key, and makes a git repository of its own in the OS temp folder
 (`scanboard-fixtures/scanboard-fixture-<name>`), to scan with `node <here>/dist/cli.mjs`. Two have a Dockerfile, for
-the image checks (`--build`, then `eol`, `scout` or `trivy`, `secrets`): `node-npm` on an end-of-life Node.js running
+the image checks (`--build`, then `eol`, `image`, `secrets`): `node-npm` on an end-of-life Node.js running
 as root, with a right `.dockerignore`; `mixed` without one, so its `.env.local` and `.git` ship in the image with the
 key. The image is named after the folder: `scanboard-fixture-node-npm:latest`. `iac` is a deployment, not an app: a
 Kubernetes manifest, a Helm chart, Terraform for AWS and a Compose file, all deliberately insecure, for the `iac`

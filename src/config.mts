@@ -57,9 +57,14 @@ export function schemaAdvice(current: unknown, expected: string): string | undef
   return undefined;
 }
 
-export const ALL_CHECKS = ['audit', 'eol', 'scout', 'trivy', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube'] as const;
-/** Not by default: trivy, the alternative to scout a project chooses in "checks" (both would report the image's CVEs twice). */
-export const DEFAULT_CHECKS = ALL_CHECKS.filter((c) => c !== 'trivy');
+export const ALL_CHECKS = ['audit', 'eol', 'image', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube'] as const;
+export const DEFAULT_CHECKS = [...ALL_CHECKS];
+/** The checks 0.10.0 merged into one: a config naming them says so, rather than "unknown". */
+export const RENAMED_CHECKS: Record<string, (typeof ALL_CHECKS)[number]> = { scout: 'image', trivy: 'image' };
+
+/** The image check's scanners: Docker Scout (when its plugin is installed) and Trivy, both by default. */
+export const IMAGE_SCANNERS = ['scout', 'trivy'] as const;
+export type ImageScanner = (typeof IMAGE_SCANNERS)[number];
 
 export const PROJECT_TYPES = ['node', 'python', 'dotnet', 'php'] as const;
 export type ProjectType = (typeof PROJECT_TYPES)[number];
@@ -96,8 +101,10 @@ export interface ScanboardConfig {
   projects?: ProjectSpec[];
   /** the checks `scanboard` runs when none is named */
   checks: (typeof ALL_CHECKS)[number][];
-  /** the images Scout (or Trivy) and the image secret scan read: one (the file's object), or several (its list) */
+  /** the images the image check and the image secret scan read: one (the file's object), or several (its list) */
   image: ImageSpec[];
+  /** what the image check runs on them: Scout sends the image's package list to Docker, Trivy nothing */
+  imageScanners: ImageScanner[];
   /** path prefixes (or, for tests, also file names) that decide a finding's area, hence its urgency */
   areas: { app: string[]; scripts: string[]; tests: string[] };
   /** env files whose secret values gitleaks also looks for elsewhere; default: every .env* but examples */
@@ -126,6 +133,7 @@ export const DEFAULTS: ScanboardConfig = {
   dataDir: '.scanboard',
   checks: [...DEFAULT_CHECKS],
   image: [{ context: '.', buildArgs: [] }],
+  imageScanners: [...IMAGE_SCANNERS],
   areas: {
     app: ['src/', 'app/', 'pages/', 'components/', 'lib/', 'middleware.ts', 'middleware.js', 'proxy.ts', 'proxy.js'],
     scripts: ['scripts/'],
@@ -151,7 +159,20 @@ export function parseConfig(raw: unknown): ScanboardConfig {
   };
   known(
     raw,
-    ['dataDir', 'projects', 'checks', 'image', 'areas', 'envFiles', 'gitleaks', 'semgrep', 'codeql', 'sonarqube', 'suppressions'],
+    [
+      'dataDir',
+      'projects',
+      'checks',
+      'image',
+      'imageScanners',
+      'areas',
+      'envFiles',
+      'gitleaks',
+      'semgrep',
+      'codeql',
+      'sonarqube',
+      'suppressions',
+    ],
     '',
   );
   const c: ScanboardConfig = structuredClone(DEFAULTS);
@@ -183,9 +204,20 @@ export function parseConfig(raw: unknown): ScanboardConfig {
     else c.dataDir = trimEnd(raw.dataDir.replace(/\\/g, '/'), '/');
   }
   if (raw.checks !== undefined) {
-    if (!isStrings(raw.checks) || !raw.checks.length || raw.checks.some((x) => !(ALL_CHECKS as readonly string[]).includes(x)))
+    const renamed = isStrings(raw.checks) ? [...new Set(raw.checks.filter((x) => x in RENAMED_CHECKS))] : [];
+    if (renamed.length)
+      problems.push(
+        `"checks": ${renamed.map((x) => `"${x}"`).join(' and ')} ${renamed.length > 1 ? 'are' : 'is'} now "image", which runs Docker Scout and Trivy on the image: list "image" instead (and "imageScanners" to run only one of them)`,
+      );
+    else if (!isStrings(raw.checks) || !raw.checks.length || raw.checks.some((x) => !(ALL_CHECKS as readonly string[]).includes(x)))
       problems.push(`"checks" must list some of ${ALL_CHECKS.join(', ')}`);
     else c.checks = ALL_CHECKS.filter((x) => (raw.checks as string[]).includes(x));
+  }
+  if (raw.imageScanners !== undefined) {
+    const list = raw.imageScanners;
+    if (!isStrings(list) || !list.length || list.some((x) => !(IMAGE_SCANNERS as readonly string[]).includes(x)))
+      problems.push(`"imageScanners" must list some of ${IMAGE_SCANNERS.join(', ')}`);
+    else c.imageScanners = IMAGE_SCANNERS.filter((x) => list.includes(x));
   }
   if (raw.image !== undefined) {
     // one image (an object), or several (a list of them, each with its own name: the default one can't be shared)

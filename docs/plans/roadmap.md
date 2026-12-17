@@ -169,7 +169,7 @@ understand that better than a list of CVEs. Deterministic and cheap.
 ### 5. Trivy as an alternative to Docker Scout
 
 **Status:** done in 0.6.0 (2026-12-02), as a separate `trivy` check a project lists instead of `scout` (the open
-question below). Changes from the plan:
+question below); merged with `scout` into one `image` check running both in milestone 13. Changes from the plan:
 
 - `--format json` rather than SARIF: it has the package URL, the install path, the status (`will_not_fix`) and the
   OS's end of life, which SARIF flattens.
@@ -347,6 +347,34 @@ runs (as root or not, which ports are open to whom), and nothing in scanboard re
 - OWASP `A02:2025` for every finding: Trivy gives no CWE.
 - Not done: Compose files and GitHub Actions workflows (Trivy has no checks for them; Semgrep and CodeQL read the
   workflows); checks of one's own (Rego); Trivy's `--include-non-failures` for a list of what passed.
+
+### 13. One image check: Docker Scout and Trivy together
+
+**Status:** done 2026-12-17: `scout` and `trivy` are one check, `image`, running both scanners at the same time
+(`mergeImageScans` in `src/findings.mts`, `trivySourcePackage` in `src/trivy.mts`). **Breaking**, against rules 1
+and 2 on purpose: the IDs (`image-…`) and the `checks` names changed, and a config listing `scout` or `trivy` is
+refused with what to write instead; no compatibility layer. The release that carries it is marked breaking (0.10.0:
+the minor is the major while scanboard is 0.x).
+
+**Why.** Two checks for the same image, one to choose, and the choice cost findings: on the same images the two
+reported different CVEs (Scout what upstream fixed, Trivy what the distribution has a record of, including what it
+leaves unfixed). Running both and showing one list keeps both and drops the choice.
+
+**What was settled.**
+
+- One ID per CVE and package whichever scanner found it: the key (`imageKey`) is the advisory and the package URL
+  without qualifiers, percent-encoding undone and a Debian epoch dropped. Measured on two images: npm packages matched
+  83 of 83 shared pairs as they were; OS packages matched only once Trivy's binary packages (`libssl3`,
+  `libcrypto3`) were named by their source package (`openssl`), as Scout names them: 52 of 52 on Alpine, 68 of 71
+  on Debian.
+- Found by both: Trivy's title and link (no login), the distribution's severity and fixed version for an OS package,
+  the higher severity and the lower fixed version otherwise; the details say who found it.
+- Scout only when its plugin is installed, so the same config runs anywhere; without it, a partial result (the
+  findings only Scout gives aren't "fixed"). `imageScanners` leaves one out on purpose (rule 3: Scout sends the
+  package list to Docker).
+- Not done: matching an advisory named differently by the two (a GHSA here, its CVE there) or attributed to another
+  package (Scout files express's CVE-2022-24999 under express, Trivy under qs): two findings, each saying who found it.
+  Grype as a third scanner.
 
 ## Out of scope, and why
 

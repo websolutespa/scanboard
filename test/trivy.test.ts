@@ -1,5 +1,5 @@
 /**
- * The trivy check (src/trivy.mts, fromTrivy in src/findings.mts): `trivy image --format json` turned into findings,
+ * The image check's Trivy scanner (src/trivy.mts, fromTrivy in src/findings.mts): `trivy image --format json` turned into findings,
  * on a report recorded from Trivy 0.76.2 on an image built FROM node:18.12-alpine3.16 with an express 4.17.1 app
  * (test/samples/trivy-image.json: a few of its 102 vulnerabilities, without the package lists).
  */
@@ -47,18 +47,18 @@ describe('fromTrivy', () => {
   it('one finding per vulnerability and package version, however many copies the image has', () => {
     expect(findings).toHaveLength(9);
     // brace-expansion 1.1.11 twice inside npm (under node-gyp and rimraf): one finding, both files
-    const copies = byId('trivy-32923f1d')!;
+    const copies = byId('image-d7d77c3e')!;
     expect(copies).toMatchObject({ rule: 'CVE-2026-102276', package: { name: 'brace-expansion', version: '1.1.11', fixedIn: '1.1.19' } });
     expect(copies.details).toMatch(/node-gyp\/node_modules\/brace-expansion.*rimraf\/node_modules\/brace-expansion/);
     // 2.0.1, the same advisory: its own finding, its own fix
-    expect(byId('trivy-23370a1a')).toMatchObject({ package: { version: '2.0.1', fixedIn: '2.1.5' } });
+    expect(byId('image-4535ef69')).toMatchObject({ package: { version: '2.0.1', fixedIn: '2.1.5' } });
     expect(new Set(findings.map((f) => f.id)).size).toBe(findings.length);
     expect(findings.some((f) => f.cwe?.includes('CWE-787'))).toBe(true); // Trivy's CweIDs
-    for (const f of findings) expect(f).toMatchObject({ check: 'trivy', area: 'image', id: expect.stringMatching(/^trivy-[0-9a-f]{8}$/) });
+    for (const f of findings) expect(f).toMatchObject({ check: 'image', area: 'image', id: expect.stringMatching(/^image-[0-9a-f]{8}$/) });
   });
 
   it("an OS package: Trivy's severity, the score of the source it rated with, a rebuild or apk upgrade", () => {
-    const f = byId('trivy-1a998a50')!;
+    const f = byId('image-132dad09')!;
     expect(f).toMatchObject({
       severity: 'high',
       score: 7.4,
@@ -80,19 +80,19 @@ describe('fromTrivy', () => {
   });
 
   it('the lowest fixed version above the installed one, from the list of fixed release lines', () => {
-    expect(byId('trivy-5f04d0f0')!.package).toMatchObject({ name: 'qs', version: '6.7.0', fixedIn: '6.7.3' });
-    expect(byId('trivy-b58587df')!.package).toMatchObject({ name: 'tar', version: '6.1.11', fixedIn: '7.5.19' });
+    expect(byId('image-fa6858bb')!.package).toMatchObject({ name: 'qs', version: '6.7.0', fixedIn: '6.7.3' });
+    expect(byId('image-2b33e39e')!.package).toMatchObject({ name: 'tar', version: '6.1.11', fixedIn: '7.5.19' });
   });
 
   it("an app dependency: upgrade it; one inside the base image's npm: a newer base image", () => {
-    expect(byId('trivy-8e4774b3')!.fix).toMatch(/^Upgrade express to 4\.19\.2 \(via the dependency that ships it\)/);
-    const bundled = byId('trivy-b58587df')!;
+    expect(byId('image-450fc09d')!.fix).toMatch(/^Upgrade express to 4\.19\.2 \(via the dependency that ships it\)/);
+    const bundled = byId('image-2b33e39e')!;
     expect(bundled.severity).toBe('critical');
     expect(bundled.fix).toMatch(/inside the npm that the Node\.js base image ships: rebuild on a newer base image/);
   });
 
   it('no fixed version: not fixable, and said so', () => {
-    const f = byId('trivy-f8afe989')!;
+    const f = byId('image-f6a51a01')!;
     expect(f).toMatchObject({ rule: 'CVE-2024-29415', fixable: false, package: { name: 'ip', fixedIn: undefined } });
     expect(f.fix).toMatch(/^No fixed version yet/);
   });
