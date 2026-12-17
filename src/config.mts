@@ -57,7 +57,7 @@ export function schemaAdvice(current: unknown, expected: string): string | undef
   return undefined;
 }
 
-export const ALL_CHECKS = ['audit', 'eol', 'scout', 'trivy', 'secrets', 'semgrep', 'codeql', 'sonarqube'] as const;
+export const ALL_CHECKS = ['audit', 'eol', 'scout', 'trivy', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube'] as const;
 /** Not by default: trivy, the alternative to scout a project chooses in "checks" (both would report the image's CVEs twice). */
 export const DEFAULT_CHECKS = ALL_CHECKS.filter((c) => c !== 'trivy');
 

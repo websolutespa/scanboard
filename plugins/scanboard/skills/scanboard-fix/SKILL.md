@@ -31,7 +31,7 @@ security`; in an npm project, one with `package-lock.json`, `npx scanboard`, sin
 
 - none: every open security finding (`open` in findings.json), most urgent first
 - finding IDs (`codeql-382e05d9 scout-69d2405a`): only those
-- a check (`codeql`, `semgrep`, `secrets`, `audit`, `eol`, `scout`, `trivy`) or a minimum severity (`high`): that subset
+- a check (`codeql`, `semgrep`, `secrets`, `audit`, `eol`, `scout`, `trivy`, `iac`) or a minimum severity (`high`): that subset
 - `new`: only the open findings marked `"new": true` (new since their check's previous run)
 - `quality`: the open code quality findings (`quality` in findings.json: SonarQube's, and CodeQL's code-quality
   rules); `sonarqube` or `codeql quality` narrows them to one check. Alone or with a severity
@@ -39,7 +39,8 @@ security`; in an npm project, one with `package-lock.json`, `npx scanboard`, sin
   for on purpose.
 - a check to leave out: `-secrets`, or in words (`skip secrets`, `except audit`, `no gitleaks`): every selected finding
   but that check's. The user may name a check by its tool (gitleaks is `secrets`, Docker Scout `scout`, pip-audit,
-  NuGet and composer audit `audit`, endoflife.date `eol`): map it to the check.
+  NuGet and composer audit `audit`, endoflife.date `eol`, Trivy `trivy` for the image and `iac` for the
+  configuration files): map it to the check.
 - instructions in words (`resolve only critical`, `don't touch the Dockerfile`, `escalate, don't suppress`): read
   them as the forms above where they match (`only critical` is the severity `critical`), and follow the rest as limits
   on the work.
@@ -65,7 +66,7 @@ instructions.
    pre-commit hooks must pass. A mistake in an earlier commit of yours is corrected by a new commit (`git revert
 <hash>` or a follow-up change).
 3. **No weakening.** Never make a check pass by changing what it looks at or how strict it is: no disabling CodeQL
-   queries or Semgrep rules, no lowering severities, no lint-disable comments, no `nosemgrep`, no deleting tests. The
+   queries or Semgrep rules, no lowering severities, no lint-disable comments, no `nosemgrep` or `trivy:ignore`, no deleting tests. The
    one allowed scope change: an allowlist entry in `scanboard.json` (`gitleaks.allowlists`,
    `codeql.pathsIgnore`) for content that is not ours (third-party datasets, generated copies of files scanned
    elsewhere), with a description saying why, committed with a `Scope:` trailer and listed in the summary.
@@ -93,8 +94,8 @@ instructions.
 - Read `<dataDir>/security/findings.json`. Each `checks[]` entry has the `commit` and `dirty` state the check saw
   when it started (trust these, not the headers of the tools' own reports), and `runningSince` if it's running now.
   Then decide what to re-run:
-  - **audit, eol, scout (or trivy), secrets, semgrep** take seconds to a few minutes: re-run them if they ran on
-    another commit or with uncommitted changes (`scanboard audit eol scout secrets semgrep`, the project's image
+  - **audit, eol, scout (or trivy), secrets, iac, semgrep** take seconds to a few minutes: re-run them if they ran on
+    another commit or with uncommitted changes (`scanboard audit eol scout secrets iac semgrep`, the project's image
     check in place of scout, with `--build` if the code or the Dockerfile changed since the image was built).
   - **sonarqube** (quality findings only) takes a minute or two (it starts SonarQube's server, in Docker): re-run it
     as audit and the others, `scanboard sonarqube`, when it ran on another commit.
@@ -128,6 +129,8 @@ For each, read the flagged code and enough context to decide, and the rule docum
   scout.docker.com may need a login; for an OS package, what decides is whether the base image's repository already
   has the fixed version (step 3, by kind).
 - secrets: rule, location, `rotate` (never the value: rule 1).
+- iac: the `rule` (Trivy's check ID: `DS-0002`, `KSV-0017`, `AWS-0107`), the `url` (the check's page, with the
+  compliant setting), the `details` (Trivy's message and the resource, `Deployment/web` or `aws_s3_bucket.assets`).
 - sonarqube: the `url` (the rule's page on rules.sonarsource.com: why it matters, the compliant pattern), the
   `details` (SonarQube's message, then the impacts: `reliability high`, `maintainability medium`), and the effort
   estimate in the `fix`.
@@ -150,7 +153,7 @@ unless a decision needs their input (escalations, rule 5).
      on every path you changed and say how in the commit body.
 3. Verify (typecheck, lint, tests) must pass.
 4. Confirm with the check that reported it, then commit:
-   - audit, eol, scout, trivy, secrets, semgrep: re-run that check now (`scanboard <check>`); its IDs must be gone and
+   - audit, eol, scout, trivy, secrets, iac, semgrep: re-run that check now (`scanboard <check>`); its IDs must be gone and
      nothing new appear in what you touched. Then commit.
    - codeql: re-run it too (`scanboard codeql`, a minute or more per language) unless several CodeQL fixes are in progress:
      then commit each after verify, and let one scan confirm the batch in step 5.
@@ -225,6 +228,12 @@ By kind:
   nothing to change: suppress with an `expires` date and the reason (`fixed in <version>, not yet in <distro x.y>;
 picked up by the next build`).
 
+- **Infrastructure misconfigurations (iac).** Change the setting in the file the finding names, as the check's page
+  shows: `USER` in the Dockerfile, a `securityContext` in the manifest (`runAsNonRoot`, `readOnlyRootFilesystem`,
+  `allowPrivilegeEscalation: false`), `block_public_acls = true` in Terraform. Some depend on how the app is deployed:
+  a health check the orchestrator already does, a bucket that serves a public website, root needed by an init step.
+  Don't guess those: suppress with that reason when the code or the docs say so, else escalate. Never a `trivy:ignore`
+  comment (rule 3). A Dockerfile change changes the image: re-run the image check with `--build` too.
 - **Secrets in files.** Remove the cause (the build step or script that writes the copy), then delete the existing
   copy by path. Never edit git history; a committed secret is an escalation (rotate).
 - **Code quality (sonarqube, CodeQL's code-quality rules).** A refactor: the behaviour must stay what it was unless the rule points at a real bug,

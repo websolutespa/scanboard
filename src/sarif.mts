@@ -65,6 +65,7 @@ const webUrl = (u: string | undefined) => (u && /^https?:\/\//i.test(u) ? u : un
 type Entry = { f: SecurityFinding; reason?: string };
 
 const INFO_URI: Partial<Record<Check, string>> = {
+  iac: 'https://trivy.dev/',
   sonarqube: 'https://www.sonarsource.com/products/sonarqube/',
   codeql: 'https://codeql.github.com/',
 };

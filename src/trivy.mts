@@ -10,6 +10,11 @@
  *
  * Its JSON report (test/samples/trivy-image.json, from 0.76.2): Results per target, `os-pkgs` (the image's OS) and
  * `lang-pkgs` (node-pkg, python-pkg, jar…, each with the file it was found in). Pure, tested in test/trivy.test.ts.
+ *
+ * The same image runs the `iac` check: `trivy config` on the repository (test/samples/trivy-config.json, from 0.76.2),
+ * misconfigurations in Dockerfiles, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM templates
+ * and Ansible playbooks. Results per file (and per Terraform module), each with its `Misconfigurations`: the checks it
+ * failed, by the checks built into the image (no download: tested in test/iac.test.ts).
  */
 
 export const TRIVY_VERSION = '0.76.2';
@@ -33,13 +38,36 @@ export interface TrivyVulnerability {
   CweIDs?: string[];
   CVSS?: Record<string, { V3Score?: number; V3Vector?: string }>;
 }
+/** A check a configuration file failed (`trivy config`). */
+export interface TrivyMisconfiguration {
+  /** "Dockerfile Security Check" */
+  Type?: string;
+  /** DS-0002, KSV-0017, AWS-0107… */
+  ID: string;
+  Title?: string;
+  Description?: string;
+  /** what this file does wrong */
+  Message?: string;
+  /** builtin.dockerfile.DS002 */
+  Namespace?: string;
+  Resolution?: string;
+  Severity: string;
+  PrimaryURL?: string;
+  References?: string[];
+  /** FAIL; PASS only with --include-non-failures, which scanboard doesn't ask for */
+  Status?: string;
+  /** where: lines and resource when the check names them (a Dockerfile's missing USER names none) */
+  CauseMetadata?: { Provider?: string; Service?: string; Resource?: string; StartLine?: number; EndLine?: number };
+}
 export interface TrivyResult {
   Target: string;
-  /** os-pkgs, lang-pkgs */
+  /** os-pkgs, lang-pkgs; config */
   Class?: string;
-  /** alpine, debian, ubuntu, node-pkg, python-pkg, jar, gobinary… */
+  /** alpine, debian, ubuntu, node-pkg, python-pkg, jar, gobinary…; dockerfile, kubernetes, terraform, helm… */
   Type?: string;
   Vulnerabilities?: TrivyVulnerability[] | null;
+  Misconfigurations?: TrivyMisconfiguration[] | null;
+  MisconfSummary?: { Successes?: number; Failures?: number };
 }
 export interface TrivyReport {
   SchemaVersion: number;
@@ -64,6 +92,35 @@ export function trivyOs(report: TrivyReport): string | undefined {
   const os = report.Metadata?.OS;
   if (!os?.Family) return undefined;
   return `${os.Family}${os.Name ? ` ${os.Name}` : ''}${os.EOSL ? ', past its end of life' : ''}`;
+}
+
+/** The kinds of configuration `trivy config` reads, in words: its result types. */
+export const IAC_KIND: Record<string, string> = {
+  dockerfile: 'Dockerfile',
+  kubernetes: 'Kubernetes',
+  helm: 'Helm',
+  terraform: 'Terraform',
+  terraformplan: 'Terraform plan',
+  cloudformation: 'CloudFormation',
+  'azure-arm': 'Azure ARM',
+  ansible: 'Ansible',
+};
+
+/** The kinds of configuration the report read, in words and in order: "Dockerfile, Kubernetes, Terraform". */
+export function iacKinds(report: TrivyReport): string[] {
+  const kinds = new Set((report.Results ?? []).filter((r) => r.Class === 'config' && r.Type).map((r) => r.Type!));
+  const known = Object.keys(IAC_KIND).filter(
+    (k) => kinds.has(k) || kinds.has(`${k}-json`) || [...kinds].some((x) => x.startsWith(`${k}-`)),
+  );
+  const other = [...kinds].filter((k) => !known.some((x) => k === x || k.startsWith(`${x}-`)));
+  return [...known.map((k) => IAC_KIND[k]), ...other.sort()];
+}
+
+/** Every failed check with the file it was found in. */
+export function trivyMisconfigurations(report: TrivyReport): { m: TrivyMisconfiguration; result: TrivyResult }[] {
+  return (report.Results ?? []).flatMap((result) =>
+    (result.Misconfigurations ?? []).filter((m) => !m.Status || m.Status === 'FAIL').map((m) => ({ m, result })),
+  );
 }
 
 /** Every vulnerability with the result it was found in. */

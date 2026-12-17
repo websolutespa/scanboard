@@ -1,7 +1,7 @@
 {
   "$schema": "./scanboard.schema.json",
   "projects": [{ "type": "node", "path": "." }],
-  "checks": ["audit", "eol", "scout", "secrets", "semgrep", "codeql", "sonarqube", "trivy"],
+  "checks": ["audit", "eol", "iac", "scout", "secrets", "semgrep", "codeql", "sonarqube", "trivy"],
   "areas": {
     "app": ["src/"],
     "scripts": [],

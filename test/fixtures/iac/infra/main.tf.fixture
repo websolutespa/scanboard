@@ -1,0 +1,114 @@
+terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = var.region
+}
+
+# product images, open to anyone, unencrypted, no versioning or logging
+resource "aws_s3_bucket" "assets" {
+  bucket = "shop-assets"
+}
+
+resource "aws_s3_bucket_public_access_block" "assets" {
+  bucket                  = aws_s3_bucket.assets.id
+  block_public_acls       = false
+  block_public_policy     = false
+  ignore_public_acls      = false
+  restrict_public_buckets = false
+}
+
+resource "aws_s3_bucket_acl" "assets" {
+  bucket = aws_s3_bucket.assets.id
+  acl    = "public-read-write"
+}
+
+# SSH, RDP and the database open to the internet
+resource "aws_security_group" "web" {
+  name        = "shop-web"
+  description = "web servers"
+
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    from_port   = 3389
+    to_port     = 3389
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    from_port   = 5432
+    to_port     = 5432
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+# public, unencrypted, no backups, no deletion protection
+resource "aws_db_instance" "orders" {
+  identifier              = "shop-orders"
+  engine                  = "postgres"
+  engine_version          = "16.3"
+  instance_class          = "db.t4g.micro"
+  allocated_storage       = 20
+  username                = "shop"
+  password                = var.db_password
+  publicly_accessible     = true
+  storage_encrypted       = false
+  backup_retention_period = 0
+  deletion_protection     = false
+  skip_final_snapshot     = true
+  vpc_security_group_ids  = [aws_security_group.web.id]
+}
+
+# anything, on anything
+resource "aws_iam_policy" "deploy" {
+  name = "shop-deploy"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "*"
+      Resource = "*"
+    }]
+  })
+}
+
+# plain HTTP, reachable from the internet
+resource "aws_lb" "web" {
+  name               = "shop-web"
+  internal           = false
+  load_balancer_type = "application"
+  security_groups    = [aws_security_group.web.id]
+  subnets            = var.subnets
+}
+
+resource "aws_lb_listener" "http" {
+  load_balancer_arn = aws_lb.web.arn
+  port              = 80
+  protocol          = "HTTP"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = var.target_group_arn
+  }
+}

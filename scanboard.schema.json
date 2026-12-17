@@ -36,14 +36,14 @@
       }
     },
     "checks": {
-      "description": "The checks `scanboard` runs when none is named. `trivy` is the alternative to `scout`: list one of them.",
+      "description": "The checks `scanboard` runs when none is named. `trivy` is the alternative to `scout`: list one of them. `iac` (Trivy's misconfiguration checks on the repository's Dockerfiles, Kubernetes, Helm, Terraform…) goes with either.",
       "type": "array",
       "items": {
-        "enum": ["audit", "eol", "scout", "trivy", "secrets", "semgrep", "codeql", "sonarqube"]
+        "enum": ["audit", "eol", "scout", "trivy", "secrets", "iac", "semgrep", "codeql", "sonarqube"]
       },
       "minItems": 1,
       "uniqueItems": true,
-      "default": ["audit", "eol", "scout", "secrets", "semgrep", "codeql", "sonarqube"]
+      "default": ["audit", "eol", "scout", "secrets", "iac", "semgrep", "codeql", "sonarqube"]
     },
     "image": {
       "description": "The Docker image Scout (or Trivy) and the image secret scan read, and how `scanboard --build` builds it; or a list of images, each with its name (a repository with an image per app). The same CVE in the same package of two images is one finding naming both.",

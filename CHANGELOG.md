@@ -39,6 +39,16 @@
   .NET and PHP advisories (new in "What leaves your machine": advisory IDs for node projects and image packages too).
   A check's result has what was known when it ran: run `audit` (and `scout` or `trivy`) again to get them on findings
   from an earlier version.
+- **Infrastructure as code: the `iac` check.** `trivy config` on the repository, from the Trivy image `trivy`
+  already pins by digest: misconfigurations in Dockerfiles, Kubernetes manifests, Helm charts, Terraform (and plans),
+  CloudFormation, Azure ARM templates and Ansible (a container running as root or privileged, a bucket open to the
+  public, a security group open to the internet, a Dockerfile without `USER`). The container has no network and the
+  sources read-only: its checks are the ones built into the image, so nothing leaves the machine and the same image
+  gives the same findings. It reads the files git sees and takes seconds. Findings are in the `config` area
+  (`tests` under the test folders) and in OWASP's `A02:2025` (Security Misconfiguration); the report is `iac.json`;
+  `scanboard iac` runs it alone. It's a default check: a `scanboard.json` without `"checks"` runs it, one that
+  lists its checks keeps them (add `"iac"`; `doctor` says so, and `init` writes it). Semgrep's `p/dockerfile`
+  reads the Dockerfiles too, so a missing `USER` can be reported by both, each with its own ID.
 
 ### Changed
 

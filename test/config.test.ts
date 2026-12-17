@@ -30,7 +30,7 @@ import {
 describe('scanboard.json', () => {
   it('nothing set: the defaults', () => {
     expect(parseConfig({})).toEqual(DEFAULTS);
-    expect(DEFAULTS.checks).toEqual(['audit', 'eol', 'scout', 'secrets', 'semgrep', 'codeql', 'sonarqube']);
+    expect(DEFAULTS.checks).toEqual(['audit', 'eol', 'scout', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube']);
   });
 
   it('trivy: a check a project chooses in place of scout, never a default', () => {

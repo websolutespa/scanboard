@@ -29,7 +29,7 @@ import {
   type SonarMeasures,
   type SonarqubeResults,
 } from './sonarqube-server.mjs';
-import { trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
+import { trivyMisconfigurations, trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
 import { directDependents, fixedFromRange, installedVersions, type NpmAdvisory, type NpmAuditReport, type PackageLock } from './npm.mjs';
 import { cweIds } from './owasp.mjs';
 import { normalizeName, type PipAuditReport } from './python.mjs';
@@ -1272,9 +1272,50 @@ export function fromScout(sarif: ScoutSarif, image: string): SecurityFinding[] {
   });
 }
 
-// ---------- trivy image --format json (trivy.mts)
+// ---------- trivy config --format json (trivy.mts): the iac check
 
 const TRIVY_SEVERITY: Record<string, Severity> = { CRITICAL: 'critical', HIGH: 'high', MEDIUM: 'medium', LOW: 'low' };
+
+/**
+ * Findings from `trivy config` on the repository: one per check a file failed, at the lines it names. The ID: the
+ * check, the file and the code it points at (code-key.mts, as Semgrep's: they survive lines moving), or the check, the
+ * file and the resource when it names no line (a Dockerfile without USER); the same twice in one file is told apart by
+ * order. Configuration, whatever the folder (a Dockerfile in a python project's root is still configuration), unless
+ * it's a test's. `keyOf`: codeKeys(root).
+ */
+export function fromIac(
+  report: TrivyReport,
+  keyOf: (rule: string, path: string, start: number, end: number) => string,
+  areas?: Areas,
+): SecurityFinding[] {
+  const seen = new Map<string, number>();
+  return trivyMisconfigurations(report).map(({ m, result }) => {
+    const file = result.Target.replace(/\\/g, '/');
+    const cause = m.CauseMetadata ?? {};
+    const line = cause.StartLine && cause.StartLine > 0 ? cause.StartLine : undefined;
+    const resource = cause.Resource ?? '';
+    const key = line ? keyOf(`${m.ID}\0${resource}`, file, line, Math.max(line, cause.EndLine ?? line)) : `${m.ID}\0${file}\0${resource}`;
+    const n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    const resolution = m.Resolution?.trim().replace(/\.?$/, '.');
+    return {
+      id: idOf('iac', n > 1 ? `${key}\0${n}` : key),
+      check: 'iac',
+      severity: TRIVY_SEVERITY[m.Severity?.toUpperCase()] ?? 'medium',
+      area: areaOfFile(file, areas) === 'tests' ? 'tests' : 'config',
+      rule: m.ID,
+      title: m.Title ?? m.ID,
+      location: line ? `${file}:${line}` : file,
+      file,
+      ...(line ? { line } : {}),
+      fix: `${resolution ? `${resolution} ` : ''}A setting that is right for this deployment is suppressed with a reason in "suppressions" in scanboard.json, not with a trivy:ignore comment.`,
+      url: m.PrimaryURL,
+      details: [m.Message, resource && `resource ${resource}`, m.Description].filter(Boolean).join(' · '),
+    };
+  });
+}
+
+// ---------- trivy image --format json (trivy.mts)
 
 /**
  * Findings from Trivy's report on the image. One per vulnerability and package (as Scout's: the ID, the package URL
@@ -1508,6 +1549,7 @@ export const CHECK_LABEL: Record<Check, string> = {
   trivy: 'Trivy',
   scout: 'Docker Scout',
   secrets: 'gitleaks',
+  iac: 'IaC',
   semgrep: 'Semgrep',
   codeql: 'CodeQL',
   sonarqube: 'SonarQube',

@@ -286,6 +286,7 @@ const METHOD: Record<Check, string> = {
   eol: 'Runtimes, frameworks and base images past or near their end of life (endoflife.date), as the projects and the Dockerfile pin them.',
   scout: 'Docker Scout: known vulnerabilities in the operating system and application packages of the container image as built.',
   trivy: 'Trivy: known vulnerabilities in the operating system and application packages of the container image as built.',
+  iac: 'Trivy: misconfigurations in the infrastructure as code (Dockerfiles, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM templates, Ansible), with the checks built into Trivy.',
   secrets:
     "gitleaks: secrets in the git history, the working tree and the container image, including the values of the project's own environment files.",
   semgrep: 'Semgrep: static analysis of the source code and the Dockerfiles with the Semgrep Registry rulesets for their languages.',

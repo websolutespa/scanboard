@@ -88,12 +88,14 @@ const SUPPLY_CHAIN = new Set(['audit', 'eol', 'scout', 'trivy']);
 
 /**
  * A finding's OWASP Top 10:2025 category: A03 for a component, A07 for a leaked secret (CWE-798, hard-coded
- * credentials: said by the check, so results saved before findings had a `cwe` map too), else its first mapped CWE's;
- * none when no CWE maps.
+ * credentials: said by the check, so results saved before findings had a `cwe` map too), A02 for an infrastructure
+ * misconfiguration (iac), else its first mapped CWE's; none when no CWE maps.
  */
 export function owaspOf(f: { check: string; cwe?: string[] }): string | undefined {
   if (SUPPLY_CHAIN.has(f.check)) return 'A03:2025';
   if (f.check === 'secrets') return 'A07:2025';
+  // a misconfiguration (Trivy's checks name no CWE)
+  if (f.check === 'iac') return 'A02:2025';
   for (const c of f.cwe ?? []) {
     const found = BY_CWE.get(Number(c.slice(4)));
     if (found) return found.id;

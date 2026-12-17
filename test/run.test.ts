@@ -176,6 +176,14 @@ const docker = (o: { created?: string; sarif?: ScoutSarif } = {}): Handler[] => 
   ),
 ];
 
+/** `docker run … trivy config`: writes the report (or answers `reply`) */
+const iacWrites = (repo: string, report: string | null, reply?: Reply): Handler =>
+  tool(
+    'docker',
+    reply ?? { effect: () => report !== null && write(data(repo, 'iac', 'results.json'), report) },
+    (a) => a[0] === 'run' && a.includes('config'),
+  );
+
 const semgrepWrites = (repo: string, r: SemgrepResults, status = 1): Handler =>
   scanner('semgrep', { status, effect: () => write(data(repo, 'semgrep', 'results.json'), JSON.stringify(r)) });
 
@@ -226,7 +234,7 @@ describe('the arguments', () => {
 
     const check = await scan(repo, ['audit', 'lint']);
     expect(check.code).toBe(2);
-    expect(check.err).toMatch(/Unknown check "lint": use audit, eol, scout, trivy, secrets, semgrep, codeql, sonarqube\./);
+    expect(check.err).toMatch(/Unknown check "lint": use audit, eol, scout, trivy, secrets, iac, semgrep, codeql, sonarqube\./);
 
     const severity = await scan(repo, ['--fail-on', 'urgent']);
     expect(severity.code).toBe(2);
@@ -524,6 +532,89 @@ describe('trivy', () => {
     expect(await reason(trivyTools(repo, { report: null }))).toMatch(/^trivy wrote no report: ENOENT/);
     expect(await reason(trivyTools(repo, { report: JSON.stringify({ SchemaVersion: 1 }) }))).toBe('trivy: report schema 1, expected 2');
     expect(existsSync(data(repo, 'trivy', 'image.tar'))).toBe(false);
+  });
+});
+
+describe('iac', () => {
+  it('trivy config on the repository, read-only, no network, built-in checks; what git ignores skipped; iac.json kept', async () => {
+    const repo = tempRepo({
+      'scanboard.json': config({ checks: ['iac'] }),
+      '.gitignore': 'dist/\n.env.local\n',
+      Dockerfile: 'FROM node:24\n',
+    });
+    write(join(repo, 'dist', 'Dockerfile'), 'FROM x\n');
+    write(join(repo, '.env.local'), 'A=1\n');
+    fakeTools(docker()[0], iacWrites(repo, sample('trivy-config.json')));
+    const r = await scan(repo, []);
+    expect(r.code).toBe(1);
+    expect(results(r.out)).toEqual([expect.stringMatching(/^✔ iac: 8 finding\(s\)/)]);
+    const [run] = ran(/^docker run/);
+    expect(run.args.slice(0, 10)).toEqual([
+      'run',
+      '--rm',
+      '--network',
+      'none',
+      '--mount',
+      `type=bind,source=${repo},target=/src,readonly`,
+      // .git hidden: no git status over the whole tree, no branch or author in the report
+      '--mount',
+      'type=tmpfs,destination=/src/.git',
+      '--mount',
+      `type=bind,source=${data(repo, 'iac')},target=/work`,
+    ]);
+    expect(run.args[10]).toMatch(/^aquasec\/trivy:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);
+    expect(run.args).toContain('--skip-check-update');
+    const after = (flag: string) => run.args.filter((_, i) => run.args[i - 1] === flag);
+    // the data folder: git-ignored here too (tempRepo), named once
+    expect(after('--skip-dirs')).toEqual(['.git', '.scanboard', 'dist']);
+    expect(after('--skip-files')).toEqual(['.env.local']);
+    expect(run.args.slice(-5)).toEqual(['--format', 'json', '--output', '/work/results.json', '/src']);
+    expect(existsSync(data(repo, 'iac', 'results.json'))).toBe(false);
+    expect(json(security(repo, 'iac.json')).SchemaVersion).toBe(2);
+    const result = json(security(repo, 'checks', 'iac.json'));
+    expect(result).toMatchObject({
+      status: 'findings',
+      tool: 'Trivy 0.76.2',
+      report: '.scanboard/security/iac.json',
+      target: "infrastructure as code: Dockerfile, Kubernetes, Terraform, with Trivy's built-in checks",
+    });
+    const open = json(security(repo, 'findings.json')).open as { check: string; area: string; owasp: string; rule: string }[];
+    expect(open).toHaveLength(8);
+    expect(open.every((f) => f.check === 'iac' && f.area === 'config' && f.owasp === 'A02:2025')).toBe(true);
+    // most urgent first: the high ones
+    expect(open.slice(0, 3).map((f) => f.rule)).toEqual(['KSV-0017', 'DS-0002', 'AWS-0107']);
+  });
+
+  it('nothing to read: clean, the kinds it looks for in the target', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['iac'] }) });
+    fakeTools(docker()[0], iacWrites(repo, JSON.stringify({ SchemaVersion: 2, Results: [] })));
+    expect((await scan(repo, [])).code).toBe(0);
+    expect(json(security(repo, 'checks', 'iac.json'))).toMatchObject({
+      status: 'clean',
+      target:
+        'infrastructure as code: none found (Dockerfile, Kubernetes, Helm, Terraform, Terraform plan, CloudFormation, Azure ARM, Ansible)',
+    });
+  });
+
+  it('Docker not running: skipped when configured, an error by name; trivy failing, no report, not a report: errors', async () => {
+    const repo = tempRepo({ 'scanboard.json': config({ checks: ['iac'] }) });
+    fakeTools();
+    expect((await scan(repo, [])).code).toBe(0);
+    expect(json(security(repo, 'checks', 'iac.json'))).toMatchObject({ status: 'skipped', reason: 'Docker is not running' });
+    const reason = async (handlers: Handler[]) => {
+      fakeTools(...handlers);
+      const r = await scan(repo, ['iac']);
+      expect(r.code).toBe(2);
+      return json(security(repo, 'checks', 'iac.json')).reason as string;
+    };
+    expect(await reason([])).toBe('Docker is not running');
+    expect(await reason([docker()[0], iacWrites(repo, null, { status: 1, stderr: 'FATAL unable to scan' })])).toBe(
+      'trivy config failed: FATAL unable to scan',
+    );
+    expect(await reason([docker()[0], iacWrites(repo, null)])).toMatch(/^trivy config wrote no report: ENOENT/);
+    expect(await reason([docker()[0], iacWrites(repo, JSON.stringify({ SchemaVersion: 1 }))])).toBe(
+      'trivy config: report schema 1, expected 2',
+    );
   });
 });
 
@@ -1006,6 +1097,7 @@ describe('every check at once', () => {
       tool('pnpm', { stdout: JSON.stringify({ advisories: {}, metadata: { vulnerabilities: {} } }) }, (a) => a[0] === 'audit'),
       tool('pnpm', { stdout: '10.12.1' }, (a) => a[0] === '--version'),
       ...docker(),
+      iacWrites(repo, JSON.stringify({ SchemaVersion: 2, Results: [] })),
       scanner('gitleaks', { status: 0, effect: () => write(data(repo, 'gitleaks', 'results.json'), gitleaksNone) }),
       semgrepWrites(repo, semgrepResults([semgrepResult('aaaa0000')])),
       scanner('codeql', { status: 0, effect: () => write(data(repo, 'codeql', 'javascript', 'results.sarif'), codeqlSarif()) }),
@@ -1014,7 +1106,7 @@ describe('every check at once', () => {
     const r = await scan(repo, []);
     expect(r.code).toBe(1);
     expect(r.out).toMatch(
-      /Security checks: audit, eol, scout, secrets, semgrep, codeql, sonarqube, in parallel · main at [0-9a-f]+ \+ uncommitted changes\n/,
+      /Security checks: audit, eol, scout, secrets, iac, semgrep, codeql, sonarqube, in parallel · main at [0-9a-f]+ \+ uncommitted changes\n/,
     );
     expect(results(r.out).map((l) => l.replace(/ \(\d.*$/, ''))).toEqual(
       expect.arrayContaining([
@@ -1022,19 +1114,20 @@ describe('every check at once', () => {
         '✔ eol: 1 finding(s)',
         '✔ scout: 2 finding(s)',
         '✔ secrets: clean',
+        '✔ iac: clean',
         '✔ semgrep: 1 finding(s)',
         '✔ codeql: 1 finding(s)',
         '✔ sonarqube: 1 finding(s)',
       ]),
     );
     expect(r.out).toMatch(
-      /Checks:\n {2}audit {5}clean\n {2}eol {7}1 finding\(s\)\n {2}scout {5}2 finding\(s\)\n {2}secrets {3}clean\n {2}semgrep {3}1 finding\(s\)\n {2}codeql {4}1 finding\(s\)\n {2}sonarqube 1 finding\(s\)\n/,
+      /Checks:\n {2}audit {5}clean\n {2}eol {7}1 finding\(s\)\n {2}scout {5}2 finding\(s\)\n {2}secrets {3}clean\n {2}iac {7}clean\n {2}semgrep {3}1 finding\(s\)\n {2}codeql {4}1 finding\(s\)\n {2}sonarqube 1 finding\(s\)\n/,
     );
     expect(r.out).toMatch(/Open findings: 5\n/); // SonarQube's reliability finding is a quality one
     // each security finding with its OWASP Top 10:2025 category: the image's and the runtime's are components
     const open = json(security(repo, 'findings.json')).open as { check: string; owasp?: string }[];
     expect(open.filter((f) => f.check === 'scout' || f.check === 'eol').map((f) => f.owasp)).toEqual(['A03:2025', 'A03:2025', 'A03:2025']);
-    for (const c of ['audit', 'eol', 'scout', 'secrets', 'semgrep', 'codeql', 'sonarqube']) {
+    for (const c of ['audit', 'eol', 'scout', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube']) {
       expect(existsSync(security(repo, 'logs', `${c}.log`))).toBe(true);
       expect(json(security(repo, 'checks', `${c}.json`))).toMatchObject({ check: c, commit: expect.any(String), dirty: true });
     }

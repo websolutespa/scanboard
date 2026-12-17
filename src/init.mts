@@ -206,6 +206,7 @@ const entries = [
   entry('security:semgrep', `${runCommand} semgrep`, 5, 'Semgrep registry rulesets on the sources, in Docker'),
   entry('security:codeql', `${runCommand} codeql`, 6, 'CodeQL security-extended and code-quality queries on the sources'),
   entry('security:sonarqube', `${runCommand} sonarqube`, 7, 'SonarQube: code quality and security issues, with a local server in Docker'),
+  entry('security:iac', `${runCommand} iac`, 8, 'Trivy: misconfigurations in Dockerfiles, Kubernetes, Helm, Terraform…, in Docker'),
 ].join(',\n');
 const launch = read('.vscode/launch.json');
 if (launch === undefined) {

@@ -1,0 +1,18 @@
+variable "region" {
+  type    = string
+  default = "eu-south-1"
+}
+
+# from the environment (TF_VAR_db_password), never in the code
+variable "db_password" {
+  type      = string
+  sensitive = true
+}
+
+variable "subnets" {
+  type = list(string)
+}
+
+variable "target_group_arn" {
+  type = string
+}

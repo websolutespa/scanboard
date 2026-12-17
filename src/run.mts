@@ -1,7 +1,7 @@
 /**
  * Every security check in one run, and one report of what they found.
  *
- *   scanboard                       # the configured checks (default all seven: audit, eol, scout, secrets, semgrep, codeql, sonarqube)
+ *   scanboard                       # the configured checks (default all eight: audit, eol, scout, secrets, iac, semgrep, codeql, sonarqube)
  *   scanboard audit scout           # some of them (the others keep their last result in the report)
  *   scanboard --build               # rebuild the Docker images first (scout, trivy and the image secret scan read them)
  *   scanboard --report-only         # no scan: rebuild the report from the last results (after editing suppressions)
@@ -16,6 +16,8 @@
  *   scout    Docker Scout: CVEs in the image (OS packages, Node, the npm packages it ships)
  *   trivy    Trivy (trivy.mts), the alternative to scout a config chooses: the same, free, nothing leaves the machine
  *   secrets  gitleaks (gitleaks.mts): git history, working tree and image, including own .env values
+ *   iac      Trivy's `config` (trivy.mts): misconfigurations in Dockerfiles, Kubernetes, Helm, Terraform… in Docker,
+ *            with its built-in checks and no network
  *   semgrep  Semgrep registry rulesets on the sources, in Docker (semgrep.mts)
  *   codeql   CodeQL security-extended queries on the sources (codeql.mts; reuses the database when unchanged)
  *   sonarqube  code quality: SonarQube's issues and measures (sonarqube.mts); its security issues are security findings
@@ -56,7 +58,17 @@ import {
   type StdioNull,
   type StdioPipe,
 } from 'node:child_process';
-import { existsSync, createWriteStream, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from 'node:fs';
+import {
+  existsSync,
+  createWriteStream,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  type WriteStream,
+} from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import type { Readable } from 'node:stream';
 import { parseArgs } from 'node:util';
@@ -92,6 +104,7 @@ import {
   fromCodeql,
   fromGitleaks,
   fromScout,
+  fromIac,
   fromTrivy,
   mergeImageFindings,
   fromComposerAudit,
@@ -123,7 +136,17 @@ import { addExploitData, loadFeeds, type ExploitFeeds } from './exploit.mjs';
 import { lookupOsv } from './osv.mjs';
 import { bunAdvisories, bunLockGraph, checkBunReport, parseBunLock, type BunLock } from './bun.mjs';
 import { yarnBerryAdvisories, yarnBerryGraph, yarnClassicReport, yarnNpm6Report } from './yarn.mjs';
-import { checkTrivyReport, TRIVY_CACHE_VOLUME, TRIVY_IMAGE, TRIVY_VERSION, trivyOs, type TrivyReport } from './trivy.mjs';
+import {
+  checkTrivyReport,
+  iacKinds,
+  IAC_KIND,
+  TRIVY_CACHE_VOLUME,
+  TRIVY_IMAGE,
+  TRIVY_VERSION,
+  trivyOs,
+  type TrivyReport,
+} from './trivy.mjs';
+import { codeKeys } from './code-key.mjs';
 import {
   isDevRequirements,
   normalizeName,
@@ -140,10 +163,10 @@ import type { SonarqubeResults } from './sonarqube-server.mjs';
 import { toSarif } from './sarif.mjs';
 import { byCodeUnit } from './text.mjs';
 
-const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [semgrep] [codeql] [sonarqube] [--build] [--image <name>]... [--report-only] [--open]
+const USAGE = `Usage: scanboard [audit] [eol] [scout] [trivy] [secrets] [iac] [semgrep] [codeql] [sonarqube] [--build] [--image <name>]... [--report-only] [--open]
                  [--fail-on <severity|exploited>] [--baseline] [--save-baseline] [--data-dir <folder> | --tmp]
 
-  audit | eol | scout | trivy | secrets | semgrep | codeql | sonarqube
+  audit | eol | scout | trivy | secrets | iac | semgrep | codeql | sonarqube
                    the checks to run (default: "checks" in scanboard.json, or all but trivy)
   --build          rebuild the Docker images first (docker build --pull, with "image" from scanboard.json)
   --image <name>   an image for scout, trivy and the image secret scan, in place of the configured ones (repeatable;
@@ -1042,6 +1065,95 @@ const runTrivy: Runner = async (logFile) => {
   });
 };
 
+/**
+ * What git ignores, as `git ls-files --ignored` names it: a folder once (its path ends in /) when all of it is
+ * ignored, else each file. Nothing when git can't tell (not a repository).
+ */
+function gitIgnored(): { dirs: string[]; files: string[] } {
+  const r = spawnSync('git', ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const paths = r.status === 0 ? r.stdout.split('\0').filter(Boolean) : [];
+  return {
+    dirs: paths.filter((p) => p.endsWith('/')).map((p) => p.slice(0, -1)),
+    files: paths.filter((p) => !p.endsWith('/')),
+  };
+}
+
+/**
+ * `trivy config` (trivy.mts) on the repository, from Trivy's image pinned by digest: the sources mounted read-only,
+ * no network (its checks are the ones built into the image, so nothing is downloaded and the same image gives the
+ * same findings), the files git sees (what it ignores and the data folder skipped, as Semgrep and CodeQL do).
+ * The .git folder is hidden under an empty one: Trivy otherwise asks git whether the tree is dirty, over every file,
+ * node_modules included and before any skip (24 s instead of 2 here), and copies branch, commit and author into its
+ * report. A .git file (a worktree) points outside the mount, so there's nothing to hide.
+ */
+const runIac: Runner = async (logFile) => {
+  const kinds = Object.values(IAC_KIND).join(', ');
+  const target = `infrastructure as code (${kinds})`;
+  if (runSync('docker', ['version', '--format', '{{.Server.Version}}']).status !== 0) return unavailable('Docker is not running', target);
+  const work = join(project.dirs.data, 'iac');
+  mkdirSync(work, { recursive: true });
+  const resultsPath = join(work, 'results.json');
+  clearResults(resultsPath);
+  const ignored = gitIgnored();
+  const skipDirs = [...new Set(['.git', ...(project.dataInProject ? [project.dataInProject.replace(/\/$/, '')] : []), ...ignored.dirs])];
+  const gitDir = statSync(join(root, '.git'), { throwIfNoEntry: false })?.isDirectory() ?? false;
+  const r = await run(
+    'docker',
+    [
+      'run',
+      '--rm',
+      '--network',
+      'none',
+      '--mount',
+      `type=bind,source=${root},target=/src,readonly`,
+      ...(gitDir ? ['--mount', 'type=tmpfs,destination=/src/.git'] : []),
+      '--mount',
+      `type=bind,source=${work},target=/work`,
+      TRIVY_IMAGE,
+      'config',
+      // the checks built into the image: nothing to download (there's no network), the same findings each run
+      '--skip-check-update',
+      '--disable-telemetry',
+      '--skip-version-check',
+      ...skipDirs.flatMap((d) => ['--skip-dirs', d]),
+      ...ignored.files.flatMap((f) => ['--skip-files', f]),
+      '--format',
+      'json',
+      '--output',
+      '/work/results.json',
+      '/src',
+    ],
+    { logFile, keepOut: false },
+  );
+  // trivy exits 0 with findings too (no --exit-code): a failure is a failure
+  if (r.status !== 0) return { status: 'error', reason: `trivy config failed: ${tail(r.err)}`, target, findings: [] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(resultsPath, 'utf8'));
+  } catch (e) {
+    return { status: 'error', reason: `trivy config wrote no report: ${(e as Error).message}`, target, findings: [] };
+  } finally {
+    rmSync(resultsPath, { force: true }); // kept in iac.json, next to the other reports
+  }
+  const report = checkTrivyReport(parsed);
+  if (typeof report === 'string') return { status: 'error', reason: `trivy config: ${report}`, target, findings: [] };
+  const reportPath = join(out, 'iac.json');
+  writeFileSync(reportPath, JSON.stringify(report, null, 2));
+  const found = iacKinds(report);
+  return withFindings({
+    target: found.length
+      ? `infrastructure as code: ${found.join(', ')}, with Trivy's built-in checks`
+      : `infrastructure as code: none found (${kinds})`,
+    tool: `Trivy ${report.Trivy?.Version ?? TRIVY_VERSION}`,
+    report: rel(reportPath),
+    findings: fromIac(report, codeKeys(root), areas),
+  });
+};
+
 const runSecrets: Runner = async (logFile) => {
   const resultsPath = join(project.dirs.gitleaks, 'results.json');
   clearResults(resultsPath);
@@ -1232,6 +1344,7 @@ const RUNNERS: Record<Check, Runner> = {
   eol: runEol,
   scout: runScout,
   trivy: runTrivy,
+  iac: runIac,
   secrets: runSecrets,
   semgrep: runSemgrep,
   codeql: runCodeql,

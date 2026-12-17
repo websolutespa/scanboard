@@ -7,7 +7,7 @@
 [![verify](https://github.com/websolutespa/scanboard/actions/workflows/verify.yml/badge.svg)](https://github.com/websolutespa/scanboard/actions/workflows/verify.yml)
 
 On-demand security checks for **Node (pnpm, npm, yarn or bun), Python, .NET and PHP (Composer)** projects, and repositories that mix them, with or
-without Docker: seven checks in parallel, **one board** of every open finding, most urgent first (what attackers are
+without Docker: eight checks in parallel, **one board** of every open finding, most urgent first (what attackers are
 known to exploit ahead of the rest), each with its fix. One of them, a local SonarQube, also judges **code quality**: its measures and quality findings (and CodeQL's) get
 a section of their own, and never fail a run. A Claude Code skill (`scanboard-fix`) then turns the findings into tested fixes, justified
 suppressions or escalations.
@@ -19,6 +19,7 @@ suppressions or escalations.
 | `scout`     | Docker Scout                                                                               | the built image                                                                                      | CVEs in OS packages and every npm, PyPI or NuGet package the image ships                                                       |
 | `trivy`     | Trivy (in Docker)                                                                          | the built image                                                                                      | the same as `scout`, free and without a Docker account: the alternative a project chooses in `checks`                          |
 | `secrets`   | gitleaks                                                                                   | git history, working tree, image                                                                     | secrets outside `.env*`: committed, in build output or logs, baked into the image                                              |
+| `iac`       | Trivy (in Docker)                                                                          | Dockerfiles, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM, Ansible        | misconfigurations: a container running as root or privileged, a public bucket, a security group open to the internet…          |
 | `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles, GitHub Actions workflows                                                   | insecure patterns and configuration, from the registry rulesets                                                                |
 | `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it); GitHub Actions workflows | vulnerable data flows: injection, unsafe file or network use, …; code quality (dead code, likely bugs) as quality findings     |
 | `sonarqube` | SonarQube Community Build (in Docker)                                                      | the sources; C# and VB.NET by building the dotnet projects                                           | code quality and security issues: reliability bugs, maintainability issues, vulnerabilities, complexity, duplication, debt     |
@@ -90,7 +91,7 @@ The repository root is the nearest folder with `scanboard.json`, else the git to
 ## Commands
 
 ```bash
-scanboard                     # the configured checks (default all seven), in parallel; then the report
+scanboard                     # the configured checks (default all eight), in parallel; then the report
 scanboard audit scout         # some checks; the others keep their last result in the report
 scanboard --build             # rebuild the images first (scout or trivy, and the image secret scan read them)
 scanboard --report-only       # no scan: rewrite the report and the assessment (after editing the suppressions)
@@ -172,7 +173,8 @@ In `<dataDir>/security/` (default `.scanboard/security/`), four views of the sam
 - **`findings.json`**, for scripts and the skill: `open` holds the security findings, `quality` the code quality
   ones, and the sonarqube entry of `checks` its measures. A finding has the weaknesses its tool names (`cwe`:
   `["CWE-79"]`) and, for a security one, its [OWASP Top 10:2025](https://top10.owasp.org/2025/) category (`owasp`:
-  `"A05:2025"`; every dependency, image and end-of-life finding is `A03:2025`, a leaked secret `A07:2025`). A
+  `"A05:2025"`; every dependency, image and end-of-life finding is `A03:2025`, a leaked secret `A07:2025`, an infrastructure
+  misconfiguration `A02:2025`). A
   vulnerability in a package has its CVEs (`cve`), and for them `kev` when it's known to be exploited and `epss`, how
   likely an exploit is ([Known to be exploited](#known-to-be-exploited-kev-and-epss)).
 - **`findings.sarif`**, SARIF 2.1.0 for GitHub code scanning or a SARIF viewer: open and suppressed findings (with
@@ -284,7 +286,7 @@ marked † follow the projects: below, those of a node project at the root.
 | ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `dataDir`              | `.scanboard`                                                               | git-ignored folder for all output (`security/`, `codeql/`, `gitleaks/`, `semgrep/`)                                                                    |
 | `projects`             | detected                                                                   | the projects in the repository: `{ "type": "node" \| "python" \| "dotnet" \| "php", "path" }` (see Projects)                                           |
-| `checks`               | all seven (not `trivy`)                                                    | what `scanboard` runs when no check is named; `trivy` in place of `scout` to scan the image with Trivy                                                 |
+| `checks`               | all eight (not `trivy`)                                                    | what `scanboard` runs when no check is named; `trivy` in place of `scout` to scan the image with Trivy                                                 |
 | `image`                | one image                                                                  | the image the image checks read, as the four settings below; or a list of them, each with its `name` (see below)                                       |
 | `image.name`           | `<folder>:latest`                                                          | the image Scout (or Trivy) and the image secret scan read, and `--build` tags; without it, `<folder>:local` (the tag before 0.7) when only that exists |
 | `image.context`        | `.`                                                                        | `docker build` context for `--build`                                                                                                                   |
@@ -445,6 +447,18 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   `obj/`, the php projects' `vendor/`, and scanboard's own output folder (CodeQL's databases are copies of the
   sources). The own-secret rules search for the values the env files hold now: once a leaked key is rotated and its
   env file holds the new one, the old value in the history or an image is no longer reported.
+- **iac:** `trivy config` on the repository, from the same pinned image as `trivy` (a project with `scout` runs it
+  too), for misconfigurations in Dockerfiles, Kubernetes manifests, Helm charts, Terraform (and plans), CloudFormation,
+  Azure ARM templates and Ansible: `USER` missing in a Dockerfile, a container that is privileged or runs as root, a
+  bucket open to the public, a security group open to the internet. Its checks are the ones built into the image: the
+  container runs with no network, the sources mounted read-only, so nothing is downloaded and the same image gives the
+  same findings. It reads the files git sees (what git ignores and the data folder skipped) and takes seconds. The
+  target names the kinds of files found ("Dockerfile, Kubernetes"), or says there are none. Its findings are in the
+  `config` area (`tests` under the test folders), each with Trivy's resolution and the check's page; its report is
+  `iac.json`. A setting that is right for this deployment is suppressed in `"suppressions"` with the reason, not
+  with a `trivy:ignore` comment. Semgrep's `p/dockerfile` reads the Dockerfiles too: some problems (a missing
+  `USER`) are reported by both, each with its own ID. Trivy doesn't read GitHub Actions workflows (semgrep and codeql
+  do) or Compose files.
 - **semgrep:** the `semgrep/semgrep` image, pinned to a release by digest as Trivy's is (`semgrep/semgrep:1.188.0@sha256:…`,
   pulled once), on the files git sees (its default ignore list also skips `test/`). The rulesets are downloaded from
   the registry at each run. The sources are mounted read-only and usage metrics are off; `semgrep scan` uploads nothing. An
@@ -676,6 +690,7 @@ database and matches locally). The KEV and EPSS catalogues are downloaded whole.
 | `eol`                        | nothing about the project: the whole catalogue is downloaded                                                                                                                        | endoflife.date                                                                                  |
 | `scout`                      | the image's package identifiers (PURLs) and layer digests, not the image; Docker [doesn't keep them](https://docs.docker.com/scout/deep-dive/data-handling/) after a local analysis | Docker Scout                                                                                    |
 | `trivy`                      | nothing about the image: the vulnerability database is downloaded; telemetry and the version check off                                                                              | mirror.gcr.io or ghcr.io; Docker Hub for its image                                              |
+| `iac`                        | nothing: the container has no network, its checks are built into the image                                                                                                          | Docker Hub for Trivy's image                                                                    |
 | `secrets`                    | nothing: gitleaks reads the git history, the working tree and an export of the image locally                                                                                        |                                                                                                 |
 | `semgrep`                    | the rulesets' names, to download them (and the sign-in, with `SEMGREP_APP_TOKEN`); `semgrep scan` uploads no code and no results, and its metrics are off                           | semgrep.dev; Docker Hub for the `semgrep/semgrep` image                                         |
 | `codeql`                     | nothing about the code: the query packs are downloaded                                                                                                                              | GitHub's container registry (ghcr.io)                                                           |
@@ -697,8 +712,8 @@ written locally, and the HTML report loads nothing from the network.
 | syft                              | `sbom` of node, python and php projects (run from its image: nothing to install)                                                               | free (Apache-2.0)                                                                                         |
 | .NET SDK ≥ 8                      | audit of dotnet projects; sonarqube's C# and VB.NET (it builds them)                                                                           | free (MIT)                                                                                                |
 | Composer ≥ 2.6                    | audit of php projects (with PHP, which it runs on)                                                                                             | free (MIT)                                                                                                |
-| Docker                            | scout or trivy, semgrep, sonarqube, image scans                                                                                                | Docker Desktop needs a paid subscription for commercial use in larger companies; check yours covers Scout |
-| Trivy                             | trivy (run from its image: nothing to install)                                                                                                 | free (Apache-2.0)                                                                                         |
+| Docker                            | scout or trivy, iac, semgrep, sonarqube, image scans                                                                                           | Docker Desktop needs a paid subscription for commercial use in larger companies; check yours covers Scout |
+| Trivy                             | trivy, iac (run from its image: nothing to install)                                                                                            | free (Apache-2.0)                                                                                         |
 | gitleaks                          | secrets                                                                                                                                        | MIT                                                                                                       |
 | Semgrep                           | semgrep                                                                                                                                        | CLI and community registry rules free; Pro rules and engine paid                                          |
 | CodeQL CLI                        | codeql                                                                                                                                         | free only for open-source code; **anything else needs GitHub Code Security** (see below)                  |
@@ -723,7 +738,7 @@ pnpm test:coverage                 # the tests with V8 coverage: summary here, c
 pnpm dev doctor                    # the CLI from source, on this repository (pnpm dev <check> …)
 pnpm scan                          # the same, then the report in the browser
 pnpm build                         # dist/
-pnpm fixtures python-uv            # a sample project, ready to scan: node-npm, python-uv, python-requirements, dotnet-sln, php-composer, mixed
+pnpm fixtures python-uv            # a sample project, ready to scan: node-npm, python-uv, python-requirements, dotnet-sln, php-composer, mixed, iac
 pnpm e2e:audit                     # after pnpm build: the audit check on the node-npm, mixed and php-composer samples (needs npm, pnpm, .NET SDK, Composer)
 ```
 
@@ -734,7 +749,9 @@ restores the real names, writes the key, and makes a git repository of its own i
 (`scanboard-fixtures/scanboard-fixture-<name>`), to scan with `node <here>/dist/cli.mjs`. Two have a Dockerfile, for
 the image checks (`--build`, then `eol`, `scout` or `trivy`, `secrets`): `node-npm` on an end-of-life Node.js running
 as root, with a right `.dockerignore`; `mixed` without one, so its `.env.local` and `.git` ship in the image with the
-key. The image is named after the folder: `scanboard-fixture-node-npm:latest`. The outputs recorded from the real tools, which the
+key. The image is named after the folder: `scanboard-fixture-node-npm:latest`. `iac` is a deployment, not an app: a
+Kubernetes manifest, a Helm chart, Terraform for AWS and a Compose file, all deliberately insecure, for the `iac`
+check (about 70 findings; none in the Compose file, which Trivy doesn't read). The outputs recorded from the real tools, which the
 converters are tested on, are in `test/samples/`.
 
 **On another project, before publishing:** scanboard scans the folder it starts in, so run the source from there:

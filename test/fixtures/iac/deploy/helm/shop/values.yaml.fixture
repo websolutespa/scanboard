@@ -1,0 +1,19 @@
+replicaCount: 1
+
+image:
+  repository: shop/api
+  tag: latest
+  pullPolicy: Always
+
+service:
+  type: LoadBalancer
+  port: 80
+
+# turned off "to make it work"
+securityContext:
+  privileged: true
+  runAsNonRoot: false
+  readOnlyRootFilesystem: false
+  allowPrivilegeEscalation: true
+
+resources: {}

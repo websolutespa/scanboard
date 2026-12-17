@@ -19,6 +19,9 @@
  * or trivy, and secrets. The default folder's name, scanboard-fixture-<name>, is the image's: scanboard-fixture-mixed
  * says where it came from in `docker image ls`, where mixed:latest wouldn't.
  *
+ * iac is a deployment (Kubernetes, a Helm chart, Terraform, Compose), deliberately insecure, for the iac check: stored
+ * as *.fixture too, so that the iac check of this repository doesn't report it.
+ *
  * Then, from that folder: `node <this repository>/dist/cli.mjs init` and a scan (after `pnpm build`), or the packed
  * tarball installed there.
  */

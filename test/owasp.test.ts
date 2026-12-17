@@ -31,6 +31,8 @@ describe('OWASP Top 10:2025', () => {
     for (const check of ['audit', 'eol', 'scout', 'trivy']) expect(owaspOf({ check, cwe: ['CWE-79'] })).toBe('A03:2025');
     expect(owaspOf({ check: 'codeql', cwe: ['CWE-79', 'CWE-116'] })).toBe('A05:2025');
     expect(owaspOf({ check: 'secrets', cwe: ['CWE-798'] })).toBe('A07:2025');
+    // an infrastructure misconfiguration: A02, with no CWE from Trivy
+    expect(owaspOf({ check: 'iac' })).toBe('A02:2025');
     // the first that maps: CWE-400 (resource consumption) maps nowhere
     expect(owaspOf({ check: 'semgrep', cwe: ['CWE-400', 'CWE-22'] })).toBe('A01:2025');
     expect(owaspOf({ check: 'semgrep', cwe: ['CWE-400'] })).toBeUndefined();

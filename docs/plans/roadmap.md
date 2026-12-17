@@ -175,8 +175,7 @@ question below). Changes from the plan:
   OS's end of life, which SARIF flattens.
 - Trivy runs from its image, pinned by digest after the March 2026 compromise (GHSA-69fq-xp46-6x23), on a
   `docker save` export (no Docker socket mounted), with its database in a shared Docker volume.
-- Not done: infrastructure as code (`trivy config`): a follow-up, as its own check, since its findings are about the
-  repository's files, not the image.
+- Infrastructure as code (`trivy config`) came later, as its own check: milestone 12.
 
 **Why.** The image check depends on Docker Desktop's Scout, and Docker Desktop needs a paid subscription for commercial
 use in larger companies. Trivy is free (Apache-2.0), scans images without Docker Desktop, and also finds
@@ -324,6 +323,30 @@ further than one in the application. Both tools already had the rules; nothing r
 - Findings in `.github/` are `config`, also where the whole repository is the application.
 - Not done: zizmor or actionlint as a third opinion; pinning advice for actions (`uses: …@<sha>`) beyond what
   Semgrep's rule says; other CI systems (GitLab CI, Azure Pipelines).
+
+### 12. Infrastructure as code
+
+**Status:** done 2026-12-17, as the `iac` check: `trivy config` on the repository (`src/trivy.mts`, `fromIac`
+in `src/findings.mts`).
+
+**Why.** Milestone 5 left it out: Dockerfiles, Kubernetes manifests, Helm charts and Terraform decide how the app
+runs (as root or not, which ports are open to whom), and nothing in scanboard read them but Semgrep's `p/dockerfile`.
+
+**What was settled.**
+
+- Its own check, not part of `trivy`: its findings are about the repository's files, not an image, it needs no
+  build, and a project on `scout` runs it too. A default check; configs that list their checks keep them (rule 2),
+  and `doctor` notes it's missing.
+- The checks built into the pinned image, with no network: no bundle downloaded at each run, nothing leaves the
+  machine, the same image gives the same findings. They move with the image's digest.
+- The files git sees, as Semgrep and CodeQL read: what git ignores and the data folder skipped. The `.git` folder
+  is hidden under an empty one: Trivy otherwise asks git about every file before applying any skip (24 s instead of
+  2 on this repository) and copies the branch, the commit and the author into its report.
+- A finding's key is the check ID, the resource and the flagged lines' code (as Semgrep's), so moving a block
+  keeps its ID; one with no line (a missing `USER`) keys on the file.
+- OWASP `A02:2025` for every finding: Trivy gives no CWE.
+- Not done: Compose files and GitHub Actions workflows (Trivy has no checks for them; Semgrep and CodeQL read the
+  workflows); checks of one's own (Rego); Trivy's `--include-non-failures` for a list of what passed.
 
 ## Out of scope, and why
 

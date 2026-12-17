@@ -1,0 +1,7 @@
+services:
+  web:
+    image: shop/web:latest
+    privileged: true
+    network_mode: host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

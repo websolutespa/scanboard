@@ -74,6 +74,10 @@ describe('scanboard doctor', () => {
     expect(line(r.out, 'codeql ')).toMatch(/2\.23\.0 \(/);
     expect(line(r.out, 'codeql licence')).toMatch(/OSI-approved/);
     expect(line(r.out, 'eol')).toMatch(/downloaded at the first run/);
+    // Trivy's image not there yet (every other image inspect fails here)
+    expect(line(r.out, 'iac')).toMatch(
+      /✔ iac +Trivy \d+\.\d+\.\d+, its image pinned by digest \(pulled at the first run, about 260 MB\); its built-in checks, run without network$/,
+    );
   });
 
   it('nothing installed: what each configured check misses, exit 1', async () => {
@@ -85,7 +89,7 @@ describe('scanboard doctor', () => {
     expect(line(r.out, 'data folder')).toMatch(/✖ .*not git-ignored: add \/\.scanboard\/ to \.gitignore/);
     expect(line(r.out, 'projects')).toMatch(/detected/);
     expect(line(r.out, 'pnpm')).toMatch(/✖ .*the audit check needs it/);
-    expect(line(r.out, 'docker ')).toMatch(/⚠ .*not running or not installed: scout, secrets, semgrep, sonarqube skipped/);
+    expect(line(r.out, 'docker ')).toMatch(/⚠ .*not running or not installed: scout, secrets, iac, semgrep, sonarqube skipped/);
     expect(line(r.out, 'gitleaks')).toMatch(/⚠ .*secrets check is skipped/);
     expect(line(r.out, 'codeql ')).toMatch(/⚠ .*CodeQL CLI not found/);
     expect(r.out).toMatch(/\d+ thing\(s\) to look at/);
@@ -145,6 +149,7 @@ describe('scanboard doctor', () => {
     expect(r.out).toMatch(/lockfile +php php: no composer\.lock/);
     expect(r.out).toMatch(/CodeQL has no PHP analysis/);
     expect(line(r.out, 'eol')).toMatch(/ℹ eol +not in "checks"/);
+    expect(line(r.out, 'iac')).toMatch(/ℹ iac +not in "checks" in scanboard\.json: add "iac"/);
     expect(line(r.out, 'docker ')).toMatch(/not needed by the configured checks/);
     expect(line(r.out, 'image')).toMatch(/not used: no Dockerfile/);
     expect(r.code).toBe(1);

@@ -31,7 +31,7 @@ import {
   SONARQUBE_IMAGE,
   SONARQUBE_VERSION,
 } from './sonarqube-server.mjs';
-import { TRIVY_CACHE_VOLUME, TRIVY_VERSION } from './trivy.mjs';
+import { TRIVY_CACHE_VOLUME, TRIVY_IMAGE, TRIVY_VERSION } from './trivy.mjs';
 
 type Check = (typeof ALL_CHECKS)[number];
 
@@ -249,7 +249,7 @@ const scanners = imageUsers.join(' and ');
 if (uses('secrets') && hasDockerfile) imageUsers.push('secrets');
 
 const docker = run('docker', ['version', '--format', '{{.Server.Version}}']);
-const dockerUsers = [...new Set<Check>([...imageUsers, ...(['semgrep', 'sonarqube'] as const).filter((c) => uses(c))])];
+const dockerUsers = [...new Set<Check>([...imageUsers, ...(['iac', 'semgrep', 'sonarqube'] as const).filter((c) => uses(c))])];
 if (docker.ok) add('ok', 'docker', `engine ${docker.out}`);
 else if (dockerUsers.length) add('warn', 'docker', `not running or not installed: ${dockerUsers.join(', ')} skipped until then`);
 else add('ok', 'docker', 'not running or not installed: not needed by the configured checks');
@@ -278,6 +278,21 @@ if (docker.ok && uses('trivy')) {
     }`,
   );
 }
+if (docker.ok && uses('iac')) {
+  // its checks are built into the image: nothing else to download, and the container has no network
+  const image = run('docker', ['image', 'inspect', TRIVY_IMAGE, '--format', '{{.Id}}']).ok;
+  add(
+    'ok',
+    'iac',
+    `Trivy ${TRIVY_VERSION}, its image pinned by digest${image ? '' : ' (pulled at the first run, about 260 MB)'}; its built-in checks, run without network`,
+  );
+} else if (project && !uses('iac'))
+  // a config listing "checks" from before it
+  add(
+    'note',
+    'iac',
+    `not in "checks" in ${CONFIG_FILE}: add "iac" to check Dockerfiles, Kubernetes manifests, Terraform and the like for misconfigurations`,
+  );
 if (docker.ok && uses('sonarqube')) {
   // the server and the scanner peak at about 4 GiB together, next to Semgrep and the image checks
   const bytes = Number(run('docker', ['info', '--format', '{{.MemTotal}}']).out);

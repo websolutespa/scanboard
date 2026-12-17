@@ -1,0 +1,15 @@
+# The scanboard CLI in its image (Dockerfile), as Compose builds and runs it: `docker compose build` tags
+# scanboard:latest, the image scanboard's own image checks read (scout, trivy, the image secret scan); then
+# `docker compose run --rm scanboard --version`. Not published: scanboard ships on npm.
+services:
+  scanboard:
+    build: .
+    image: scanboard:latest
+    # the CLI writes nothing in the image: a read-only root, no extra privileges, no Linux capabilities
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
