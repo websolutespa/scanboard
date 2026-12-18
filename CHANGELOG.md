@@ -29,6 +29,16 @@
   skipped). `sbom` writes the site's: core by its CPE, plugins and themes by slug. Nothing leaves the
   machine. Core's folders (`wp-admin`, `wp-includes`) hold no projects (core's bundled `composer.json` isn't one)
   and `audit`'s front-end libraries leave them out: the libraries WordPress bundles go with core's update.
+- **`scanboard sbom --upload`: the SBOMs to Dependency-Track.** Each SBOM also sent to a Dependency-Track
+  server of your own (4.11 or later, 5.x included), which checks them again against each new advisory without
+  another scan: a portfolio of every project, dormant ones too. `"dependencyTrack": { "url", "tags", "parent" }` in
+  `scanboard.json` says where, `DEPENDENCYTRACK_API_KEY` (environment, `.env.local` or `.env`, never the config)
+  with which key. Each project is named after the repository's folder (with its type and folder when there are
+  several), versioned by the git branch, the default branch marked as the latest, tagged `scanboard` and the
+  configured tags, created if new, under `parent` when given. The setting, the key and a branch are checked before
+  any SBOM is made; each upload is followed until the server has processed it; a refusal is said for that project,
+  with why (exit 2, the SBOM still written). `doctor` asks the server's version and says where the key is set; it
+  warns of plain http to any host but localhost. A row in "What leaves your machine".
 
 ### Changed
 

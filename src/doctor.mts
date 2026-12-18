@@ -20,6 +20,7 @@ import {
   schemaAdvice,
   schemaUrl,
   semgrepToken,
+  envSecret,
   type Project,
   type ProjectSpec,
 } from './config.mjs';
@@ -32,6 +33,7 @@ import {
   SONARQUBE_VERSION,
 } from './sonarqube-server.mjs';
 import { TRIVY_CACHE_VOLUME, TRIVY_IMAGE, TRIVY_VERSION } from './trivy.mjs';
+import { API_KEY_ENV, serverVersion } from './dependency-track.mjs';
 
 type Check = (typeof ALL_CHECKS)[number];
 
@@ -398,6 +400,28 @@ else add('ok', 'gitleaks', `not found: not needed, secrets isn't in "checks"`);
 // the Semgrep token: only whether it's there, never its value
 const tokenSource = semgrepToken(root)?.source;
 add('ok', 'semgrep token', tokenSource ? `set (in ${tokenSource})` : 'not set: optional, Semgrep runs without signing in');
+
+// Dependency-Track, when configured: the server answers (its version needs no key), the key is there (never its value)
+const dt = project?.config.dependencyTrack;
+if (dt) {
+  const server = await serverVersion(dt.url);
+  const keyFrom = envSecret(root, API_KEY_ENV)?.source;
+  const plain = /^http:/i.test(dt.url) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(dt.url);
+  if (typeof server === 'string') add('warn', 'dependency-track', `${dt.url}: ${server}; sbom --upload can't send until then`);
+  else if (!keyFrom)
+    add(
+      'warn',
+      'dependency-track',
+      `${server.version} at ${dt.url}; ${API_KEY_ENV} not set (environment, .env.local or .env): sbom --upload needs it`,
+    );
+  else if (plain)
+    add(
+      'warn',
+      'dependency-track',
+      `${server.version} at ${dt.url}, key set (in ${keyFrom}); plain http: the key and the SBOMs cross the network unencrypted`,
+    );
+  else add('ok', 'dependency-track', `${server.version} at ${dt.url}, key set (in ${keyFrom}): scanboard sbom --upload sends the SBOMs`);
+}
 
 const cli = locateCodeql();
 const codeqlLanguagesHere = codeqlLanguages(project?.projects ?? [], project?.workflows);

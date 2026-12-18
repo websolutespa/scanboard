@@ -127,6 +127,8 @@ export interface ScanboardConfig {
     /** coverage reports the tests wrote (LCOV or Cobertura), imported into the analysis; default: each project's coverage/lcov.info */
     coverage: string[];
   };
+  /** where `scanboard sbom --upload` sends the SBOMs (dependency-track.mts); not set: nowhere */
+  dependencyTrack?: { url: string; tags: string[]; parent?: string };
   /** findings accepted on purpose, as written: applySuppressions (findings.mts) reports an invalid entry, doesn't stop */
   suppressions: Suppression[];
   /** findings waiting for a person (rotate a key, accept a risk), as written: applyEscalations reports an invalid entry */
@@ -176,6 +178,7 @@ export function parseConfig(raw: unknown): ScanboardConfig {
       'semgrep',
       'codeql',
       'sonarqube',
+      'dependencyTrack',
       'suppressions',
       'escalations',
     ],
@@ -367,6 +370,33 @@ export function parseConfig(raw: unknown): ScanboardConfig {
           problems.push('"sonarqube.coverage" must be a list of paths in the project, e.g. ["coverage/lcov.info"]');
         else c.sonarqube.coverage = cov.map((p) => p.trim().replace(/\\/g, '/'));
       }
+    }
+  }
+  if (raw.dependencyTrack !== undefined) {
+    const dt = raw.dependencyTrack;
+    if (!isObject(dt)) problems.push('"dependencyTrack" must be an object: { "url": "https://…" }');
+    else {
+      known(dt, ['url', 'tags', 'parent'], 'dependencyTrack.');
+      let url: URL | undefined;
+      try {
+        url = typeof dt.url === 'string' ? new URL(dt.url) : undefined;
+      } catch {
+        url = undefined;
+      }
+      // the key goes in a header, never in the URL (doctor warns of plain http beyond this machine)
+      if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password)
+        problems.push('"dependencyTrack.url" must be the API server\'s URL, e.g. "https://dtrack.example.com" (no credentials in it)');
+      const tags = dt.tags ?? [];
+      if (!isStrings(tags) || tags.some((t) => !t.trim() || t.includes(',')))
+        problems.push('"dependencyTrack.tags" must be a list of tags (no commas), e.g. ["client-acme"]');
+      if (dt.parent !== undefined && (typeof dt.parent !== 'string' || !dt.parent.trim()))
+        problems.push('"dependencyTrack.parent" must be the name of a project in Dependency-Track');
+      if (url && isStrings(tags))
+        c.dependencyTrack = {
+          url: String(dt.url).replace(/\/+$/, ''),
+          tags: tags.map((t) => t.trim()),
+          ...(typeof dt.parent === 'string' && dt.parent.trim() ? { parent: dt.parent.trim() } : {}),
+        };
     }
   }
   // only its shape stops the run: an entry's own problems (no reason, a bad ID) are listed in the report
@@ -784,8 +814,11 @@ export function tmpDataDir(root: string, platform: NodeJS.Platform = process.pla
  * value kept whole (`#` included), a trailing ` # comment` dropped, an empty value as not set. The semgrep check signs
  * in with it, doctor says where it is (never its value).
  */
-export function semgrepToken(root: string): { value: string; source: string } | undefined {
-  if (process.env.SEMGREP_APP_TOKEN) return { value: process.env.SEMGREP_APP_TOKEN, source: 'the environment' };
+export const semgrepToken = (root: string) => envSecret(root, 'SEMGREP_APP_TOKEN');
+
+/** A secret the user sets: from the environment, else from the root's .env.local or .env (never scanboard.json). */
+export function envSecret(root: string, name: string): { value: string; source: string } | undefined {
+  if (process.env[name]) return { value: process.env[name], source: 'the environment' };
   for (const file of ['.env.local', '.env']) {
     let text: string;
     try {
@@ -794,7 +827,7 @@ export function semgrepToken(root: string): { value: string; source: string } | 
       continue;
     }
     // [ \t], not \s: an empty value mustn't run on into the next line
-    const raw = /^[ \t]*(?:export[ \t]+)?SEMGREP_APP_TOKEN[ \t]*=(.*)$/m.exec(text)?.[1].trim() ?? '';
+    const raw = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${name}[ \\t]*=(.*)$`, 'm').exec(text)?.[1].trim() ?? '';
     const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(raw);
     const value = quoted ? quoted[2] : cutComment(raw, true);
     if (value) return { value, source: file };

@@ -232,6 +232,30 @@
         }
       }
     },
+    "dependencyTrack": {
+      "description": "Where `scanboard sbom --upload` sends the SBOMs: a self-hosted Dependency-Track, which re-checks them against new advisories without a re-scan. The API key comes from DEPENDENCYTRACK_API_KEY (the environment, .env.local or .env), never from this file. Each project is named after the repository's folder (\" · <type> <path>\" when there are several), versioned by the git branch.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {
+        "url": {
+          "description": "The API server's URL (the bundled image's, or the API server's when the frontend is apart), e.g. https://dtrack.example.com.",
+          "type": "string",
+          "pattern": "^https?://"
+        },
+        "tags": {
+          "description": "Tags for each project, besides \"scanboard\": the client, the team.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[^,]+$" },
+          "default": []
+        },
+        "parent": {
+          "description": "An existing Dependency-Track project to create the projects under (the client's).",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "suppressions": {
       "description": "Findings accepted on purpose, each with the reason. An invalid entry doesn't apply and is listed in the report, without stopping the scan. A secret that must be rotated can't be suppressed.",
       "type": "array",

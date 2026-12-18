@@ -36,7 +36,15 @@ const doctor = (cwd: string, env: Record<string, string | undefined> = {}) => {
   return runScript('doctor', {
     cwd,
     argv: ['doctor'],
-    env: { CODEQL: undefined, LOCALAPPDATA: home, HOME: home, SEMGREP_APP_TOKEN: undefined, SCANBOARD_DATA_DIR: undefined, ...env },
+    env: {
+      CODEQL: undefined,
+      LOCALAPPDATA: home,
+      HOME: home,
+      SEMGREP_APP_TOKEN: undefined,
+      DEPENDENCYTRACK_API_KEY: undefined,
+      SCANBOARD_DATA_DIR: undefined,
+      ...env,
+    },
   });
 };
 /** doctor's lines about what (its label, exact), joined. */
@@ -300,6 +308,43 @@ describe('scanboard doctor', () => {
     fakeTools(...allTools());
     const r = await doctor(repo, { SCANBOARD_DATA_DIR: out });
     expect(line(r.out, 'data folder')).toMatch(/outside the project \(--data-dir or --tmp\): nothing to git-ignore/);
+  });
+
+  it('Dependency-Track: the server asked its version, the key looked for, plain http warned; never the key', async () => {
+    const dt = (url: string) => config({ dependencyTrack: { url } });
+    fakeTools(...allTools());
+    let up = true;
+    vi.stubGlobal('fetch', async (input: string | URL) => {
+      if (!up) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } });
+      expect(String(input)).toMatch(/\/api\/version$/);
+      return Response.json({ version: '4.14.8' });
+    });
+    try {
+      const keyed = tempRepo({ 'scanboard.json': dt('https://dtrack.example.test'), '.env.local': 'DEPENDENCYTRACK_API_KEY=odt_secret\n' });
+      const ok = await doctor(keyed);
+      expect(line(ok.out, 'dependency-track')).toBe(
+        '✔ dependency-track  4.14.8 at https://dtrack.example.test, key set (in .env.local): scanboard sbom --upload sends the SBOMs',
+      );
+      expect(ok.out).not.toMatch(/odt_secret/);
+      const http = tempRepo({ 'scanboard.json': dt('http://dtrack.internal:8081'), '.env': 'DEPENDENCYTRACK_API_KEY=k\n' });
+      expect(line((await doctor(http)).out, 'dependency-track')).toMatch(
+        /^⚠ .*; plain http: the key and the SBOMs cross the network unencrypted$/,
+      );
+      const local = tempRepo({ 'scanboard.json': dt('http://localhost:8080'), '.env': 'DEPENDENCYTRACK_API_KEY=k\n' });
+      expect(line((await doctor(local)).out, 'dependency-track')).toMatch(/^✔ /);
+      const keyless = tempRepo({ 'scanboard.json': dt('https://dtrack.example.test') });
+      expect(line((await doctor(keyless, { DEPENDENCYTRACK_API_KEY: undefined })).out, 'dependency-track')).toMatch(
+        /^⚠ .*4\.14\.8 at https:\/\/dtrack\.example\.test; DEPENDENCYTRACK_API_KEY not set \(environment, \.env\.local or \.env\): sbom --upload needs it$/,
+      );
+      up = false;
+      expect(line((await doctor(keyed)).out, 'dependency-track')).toMatch(
+        /^⚠ .*https:\/\/dtrack\.example\.test: dtrack\.example\.test unreachable \(ENOTFOUND\); sbom --upload can't send until then$/,
+      );
+      // not configured: no line, no request
+      expect(line((await doctor(tempRepo({ 'README.md': '# x\n' }))).out, 'dependency-track')).toBe('');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('the Semgrep token: where it is set, never its value', async () => {

@@ -7,7 +7,7 @@
  *   scanboard tool <gitleaks|semgrep|codeql|sonarqube> [options]     one scanner on its own, with all its options
  *   scanboard init [--skill]                                         set up the current project
  *   scanboard doctor                                                 check this machine and the project's setup
- *   scanboard sbom [--out <folder>]                                  a CycloneDX SBOM per project (sbom-run.mts)
+ *   scanboard sbom [--out <folder>] [--upload]                       a CycloneDX SBOM per project, and to Dependency-Track (sbom-run.mts)
  *   scanboard assessment [--open]                                    the report for stakeholders (assessment-run.mts)
  *   scanboard --version | -v                                         this scanboard's version (anywhere on the line)
  *

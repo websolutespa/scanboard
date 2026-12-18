@@ -517,6 +517,34 @@ nor `eol` saw them, and a board without them looked clean.
 - Not done: the feed; WordPress's `Requires PHP` against the PHP in use; a theme nested a folder deeper; a
   `WP_CONTENT_DIR` moved elsewhere (Bedrock's `web/app` is Composer's: a `php` project).
 
+### 19. The SBOMs to Dependency-Track
+
+**Status:** the upload done 2026-12-18 (the fifth of the notes below): `src/dependency-track.mts`,
+`scanboard sbom --upload`. VEX for the suppressions, later.
+
+**Why.** A dormant client project is never scanned, so a new advisory against it goes unseen. Dependency-Track
+re-checks every SBOM it holds against new advisories, answers "which projects use this package at this version" and
+notifies by itself; `scanboard sbom` already wrote the SBOMs.
+
+**What was settled.**
+
+- Only `scanboard sbom --upload` sends (the user's choice): not the checks, not `scanboard` with no arguments; an
+  upload is a deliberate act, in a release script or a scheduled job.
+- Where, in `scanboard.json`: `dependencyTrack.url` (http allowed, `doctor` warns for hosts but localhost; no
+  credentials in it), `tags`, `parent`. The key only from `DEPENDENCYTRACK_API_KEY` (environment, `.env.local`,
+  `.env`, as Semgrep's token), never printed.
+- Naming (the user's choice): the repository's folder, with ` · <type> <folder>` when it has several projects; the
+  client in tags (`scanboard` always) and an optional existing `parent`. Version: the git branch (the user's choice),
+  the default one (origin's `HEAD`, else `main`/`master`) as `isLatest`; a detached `HEAD` refuses to upload.
+- The API, from Dependency-Track's source (4.14.8 and 5.2.3): `POST /api/v1/bom` multipart (`autoCreate`,
+  `projectName`, `projectVersion`, `projectTags`, `parentName`, `isLatest`, `bom`), `X-Api-Key`; the token
+  followed at `/api/v1/event/token/{token}` (`/v1/bom/token` is deprecated since 4.11); `/api/version` without a key
+  for `doctor`. Permissions: `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`; 401 and 403 say which.
+- Everything checked before any SBOM is made (the setting, the key, a branch): a run doesn't half-upload for a
+  missing key. A refusal is that project's (exit 2), the SBOM still written.
+- Not done: the suppressions as VEX (`PUT /api/v1/vex`); a `--version` other than the branch (a release tag);
+  removing a project's old branches from the portfolio.
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |
@@ -582,18 +610,18 @@ today against the cost, and puts first what runs locally and needs no one's deci
    _Why here:_ possibly the largest gap if many client sites are WordPress outside Composer; first an hour on the
    feed's terms, and a count of those sites: 3–5 days.
 
-5. **Projects nobody runs it on: a portfolio in Dependency-Track.** For an agency the question is "which client
-   projects are exposed to X", and a dormant project is never scanned, so new advisories against it go unseen. Rather
-   than a page of our own, an opt-in push to a self-hosted [Dependency-Track](https://dependencytrack.org) (OWASP,
-   open source): it re-checks every uploaded SBOM against new advisories without a re-scan, answers "which projects use
-   this package at this version", and notifies Teams, Slack or email itself. `scanboard sbom` already writes CycloneDX
-   SBOMs: `scanboard sbom --upload` sends them, with the API key from an environment variable. Later, the suppressions
-   as VEX, so accepted risks show as such there. The component list leaves the machine for a server of your own: a row
-   in "What leaves your machine" (rule 3). It covers dependencies only (not eol, the image's packages without an image
-   SBOM, or the code checks), and the server needs a few GB of RAM; it fits the remote-service note (9). A local
-   `scanboard portfolio <folders…>` page from several `findings.json` is cheap (the renderers exist) but only as fresh
-   as each repository's last scan. To settle: where the client repositories live (GitHub, Azure DevOps, GitLab), and
-   whether a self-hosted server is acceptable.
+5. **Projects nobody runs it on: a portfolio in Dependency-Track.** The upload done 2026-12-18: milestone 19; VEX later.
+   For an agency the question is "which client projects are exposed to X", and a dormant project is never scanned, so
+   new advisories against it go unseen. Rather than a page of our own, an opt-in push to a self-hosted
+   [Dependency-Track](https://dependencytrack.org) (OWASP, open source): it re-checks every uploaded SBOM against new
+   advisories without a re-scan, answers "which projects use this package at this version", and notifies Teams, Slack or
+   email itself. `scanboard sbom` already writes CycloneDX SBOMs: `scanboard sbom --upload` sends them, with the API key
+   from an environment variable. Later, the suppressions as VEX, so accepted risks show as such there. The component
+   list leaves the machine for a server of your own: a row in "What leaves your machine" (rule 3). It covers
+   dependencies only (not eol, the image's packages without an image SBOM, or the code checks), and the server needs a
+   few GB of RAM; it fits the remote-service note (9). A local `scanboard portfolio <folders…>` page from several
+   `findings.json` is cheap (the renderers exist) but only as fresh as each repository's last scan. To settle: where the
+   client repositories live (GitHub, Azure DevOps, GitLab), and whether a self-hosted server is acceptable.
 
    _Why here:_ the agency-wide answer for dependencies, once a server is accepted: 1–2 days for the upload.
 

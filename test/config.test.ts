@@ -43,6 +43,28 @@ describe('scanboard.json', () => {
 
   it('imageScanners: one of them, in the standard order; anything else is a problem', () => {
     expect(parseConfig({ imageScanners: ['trivy'] }).imageScanners).toEqual(['trivy']);
+    // Dependency-Track: the API server's URL (no trailing slash kept), tags, a parent; the key never here
+    expect(
+      parseConfig({ dependencyTrack: { url: 'https://dtrack.example.test/', tags: [' client-acme '], parent: 'Acme' } }).dependencyTrack,
+    ).toEqual({
+      url: 'https://dtrack.example.test',
+      tags: ['client-acme'],
+      parent: 'Acme',
+    });
+    expect(parseConfig({ dependencyTrack: { url: 'http://dtrack:8081' } }).dependencyTrack).toEqual({
+      url: 'http://dtrack:8081',
+      tags: [],
+    });
+    expect(parseConfig({}).dependencyTrack).toBeUndefined();
+    for (const [dependencyTrack, problem] of [
+      ['https://x', /"dependencyTrack" must be an object/],
+      [{ url: 'dtrack.example.test' }, /"dependencyTrack.url" must be the API server's URL/],
+      [{ url: 'https://admin:pw@dtrack.example.test' }, /no credentials in it/],
+      [{ url: 'https://d.test', tags: ['a,b'] }, /"dependencyTrack.tags" must be a list of tags \(no commas\)/],
+      [{ url: 'https://d.test', parent: ' ' }, /"dependencyTrack.parent" must be the name of a project/],
+      [{ url: 'https://d.test', apiKey: 'odt_x' }, /unknown setting "dependencyTrack.apiKey"/],
+    ] as const)
+      expect(() => parseConfig({ dependencyTrack })).toThrow(problem);
     expect(parseConfig({ imageScanners: ['trivy', 'scout'] }).imageScanners).toEqual(['scout', 'trivy']);
     for (const bad of [[], ['grype'], 'trivy'])
       expect(() => parseConfig({ imageScanners: bad })).toThrow(/"imageScanners" must list some of scout, trivy/);
@@ -161,7 +183,9 @@ describe('scanboard.json', () => {
       properties: Record<string, { items?: { required?: string[] } }>;
     };
     expect(schema.title).toBe('scanboard.json');
-    expect(Object.keys(schema.properties).sort()).toEqual(['$schema', ...Object.keys(DEFAULTS), 'envFiles', 'projects'].sort());
+    expect(Object.keys(schema.properties).sort()).toEqual(
+      ['$schema', ...Object.keys(DEFAULTS), 'envFiles', 'projects', 'dependencyTrack'].sort(),
+    );
     expect(schema.properties.suppressions.items?.required).toEqual(['id', 'reason']);
     expect(schema.properties.escalations.items?.required).toEqual(['id', 'action', 'since']);
   });

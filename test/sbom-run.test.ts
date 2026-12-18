@@ -4,8 +4,8 @@
  * files it writes, what it prints and its exit code. The converters themselves are test/sbom.test.ts's.
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { basename, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SYFT_IMAGE } from '../src/sbom.mjs';
 import { calls, fakeTools, runScript, tempDir, tempRepo, tool, type Call, type Handler } from './harness.mjs';
 
@@ -483,12 +483,92 @@ describe('scanboard sbom', () => {
     expect(existsSync(join(repo, '.scanboard'))).toBe(false);
   });
 
+  describe('--upload: to Dependency-Track', () => {
+    const dt = (o: object = {}) => JSON.stringify({ dependencyTrack: { url: 'https://dtrack.example.test', tags: ['client-acme'], ...o } });
+    const node = { 'package.json': sample('package.json.sample'), 'pnpm-lock.yaml': sample('pnpm-lock.yaml.sample') };
+    const KEY = { DEPENDENCYTRACK_API_KEY: 'odt_test' };
+    /** The server: each request recorded, the upload answered with `upload`, the token as processed. */
+    const server = (upload: () => Response = () => Response.json({ token: 'tok-1' })) => {
+      const seen: { url: string; key?: string; form?: Record<string, string> }[] = [];
+      vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
+        const url = String(input);
+        const form =
+          init.body instanceof FormData
+            ? Object.fromEntries([...init.body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : 'FILE']))
+            : undefined;
+        seen.push({ url, key: (init.headers as Record<string, string> | undefined)?.['X-Api-Key'], form });
+        if (url.endsWith('/api/v1/bom')) return upload();
+        if (url.includes('/api/v1/event/token/')) return Response.json({ processing: false });
+        return new Response('', { status: 404 });
+      });
+      return seen;
+    };
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("each SBOM sent once written: named after the repository's folder, the branch its version, the tags", async () => {
+      const repo = tempRepo({ ...node, 'scanboard.json': dt() });
+      fakeTools(syft());
+      const seen = server();
+      const r = await sbom(repo, ['--upload'], KEY);
+      expect(r.code).toBe(0);
+      expect(seen.map((x) => x.url)).toEqual([
+        'https://dtrack.example.test/api/v1/bom',
+        'https://dtrack.example.test/api/v1/event/token/tok-1',
+      ]);
+      expect(seen.every((x) => x.key === 'odt_test')).toBe(true);
+      expect(seen[0].form).toEqual({
+        autoCreate: 'true',
+        projectName: basename(repo),
+        projectVersion: 'main',
+        projectTags: 'scanboard,client-acme',
+        isLatest: 'true',
+        bom: 'FILE',
+      });
+      expect(r.out).toBe(
+        `✔ node .: 2 components (production per pnpm-lock.yaml) → ${join('.scanboard', 'sbom', 'node-root.cdx.json')}\n  ↑ Dependency-Track: "${basename(repo)}" main (latest), processed`,
+      );
+      expect(r.out).not.toMatch(/odt_test/);
+    });
+
+    it('checked before any SBOM is made: the setting, the key, a branch', async () => {
+      const without = tempRepo(node);
+      fakeTools(syft());
+      server();
+      const a = await sbom(without, ['--upload'], KEY);
+      expect(a.code).toBe(2);
+      expect(a.err).toMatch(/^--upload: no "dependencyTrack" in scanboard\.json/);
+      const noKey = tempRepo({ ...node, 'scanboard.json': dt() });
+      const b = await sbom(noKey, ['--upload'], { DEPENDENCYTRACK_API_KEY: undefined });
+      expect(b.code).toBe(2);
+      expect(b.err).toMatch(/^--upload: DEPENDENCYTRACK_API_KEY isn't set \(in the environment, \.env\.local or \.env\)/);
+      expect(dockerCalls()).toEqual([]);
+      // the key from .env, as the Semgrep token is
+      const fromEnvFile = tempRepo({ ...node, 'scanboard.json': dt(), '.env': 'DEPENDENCYTRACK_API_KEY=odt_file\n' });
+      const seen = server();
+      expect((await sbom(fromEnvFile, ['--upload'], { DEPENDENCYTRACK_API_KEY: undefined })).code).toBe(0);
+      expect(seen[0].key).toBe('odt_file');
+    });
+
+    it('refused: said for that project, the SBOM still written; exit 2', async () => {
+      const repo = tempRepo({ ...node, 'scanboard.json': dt({ parent: 'Acme' }) });
+      fakeTools(syft());
+      const seen = server(() => new Response('The parent component could not be found.', { status: 404 }));
+      const r = await sbom(repo, ['--upload'], KEY);
+      expect(r.code).toBe(2);
+      expect(seen[0].form?.parentName).toBe('Acme');
+      expect(r.err).toBe(
+        `✖ node .: not sent to Dependency-Track as "${basename(repo)}" main (latest): Dependency-Track answered 404: The parent component could not be found.`,
+      );
+      expect(existsSync(join(repo, '.scanboard', 'sbom', 'node-root.cdx.json'))).toBe(true);
+    });
+  });
+
   it('--help, an unknown option, a broken config', async () => {
     const repo = tempRepo({ 'package.json': '{}' });
     fakeTools(syft());
     const help = await sbom(repo, ['--help']);
     expect(help.code).toBe(0);
-    expect(help.out).toMatch(/^Usage: scanboard sbom \[--out <folder>\]\n\n {2}A CycloneDX 1\.6 SBOM/);
+    expect(help.out).toMatch(/^Usage: scanboard sbom \[--out <folder>\] \[--upload\]\n\n {2}A CycloneDX 1\.6 SBOM/);
 
     const bad = await sbom(repo, ['--format', 'spdx']);
     expect(bad.code).toBe(2);

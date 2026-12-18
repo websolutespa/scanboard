@@ -4,16 +4,20 @@
  *
  *   scanboard sbom                 # every project
  *   scanboard sbom --out sbom/     # somewhere else (relative to the repository root)
+ *   scanboard sbom --upload        # and each sent to Dependency-Track (dependency-track.mts)
  *
  * Not a check: it finds nothing, it lists. Node, Python and PHP projects need Docker (syft runs in it, without the
  * network); Python projects with uv.lock need uv (its production export); .NET projects the .NET SDK (a restore).
- * Exit code: 0 every SBOM written · 2 one couldn't be (the others are still written).
+ * With --upload, "dependencyTrack" in scanboard.json says where, DEPENDENCYTRACK_API_KEY (environment, .env.local or
+ * .env) with which key; the project is named after the repository's folder, its version is the git branch.
+ * Exit code: 0 every SBOM written (and sent) · 2 one couldn't be (the others are still written and sent).
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { loadProjectOrExit, nodeManifests, projectDir, repositoryFiles, type ProjectSpec } from './config.mjs';
+import { envSecret, loadProjectOrExit, nodeManifests, projectDir, repositoryFiles, type ProjectSpec } from './config.mjs';
+import { API_KEY_ENV, isLatest, projectName, uploadBom, waitProcessed } from './dependency-track.mjs';
 import { isTestProject, type DotnetListReport } from './dotnet.mjs';
 import { bunProduction, npmProduction, pnpmProduction, yarnProduction } from './node-lock.mjs';
 import type { PackageLock } from './npm.mjs';
@@ -33,15 +37,20 @@ import {
 } from './sbom.mjs';
 import { siteSummary, wordpressSite } from './wordpress.mjs';
 
-const USAGE = `Usage: scanboard sbom [--out <folder>]
+const USAGE = `Usage: scanboard sbom [--out <folder>] [--upload]
 
   A CycloneDX ${SPEC_VERSION} SBOM of each project's production dependencies, from its lockfile.
   --out <folder>   where to write them (default: <dataDir>/sbom)
+  --upload         send each to Dependency-Track: "dependencyTrack" in scanboard.json says where, ${API_KEY_ENV}
+                   (environment, .env.local or .env) with which key; named after the repository, versioned by branch
   -h, --help`;
 
-let opts: { out?: string; help?: boolean };
+let opts: { out?: string; upload?: boolean; help?: boolean };
 try {
-  opts = parseArgs({ args: process.argv.slice(3), options: { out: { type: 'string' }, help: { type: 'boolean', short: 'h' } } }).values;
+  opts = parseArgs({
+    args: process.argv.slice(3),
+    options: { out: { type: 'string' }, upload: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+  }).values;
 } catch (e) {
   console.error(`${(e as Error).message}\n\n${USAGE}`);
   process.exit(2);
@@ -196,6 +205,28 @@ if (!project.projects.length) {
   console.error('No project to describe: none detected, and "projects" in scanboard.json lists none.');
   process.exit(2);
 }
+
+/** With --upload: where, with which key, as which version; checked before any SBOM is made. */
+const upload = (() => {
+  if (!opts.upload) return undefined;
+  const fail = (why: string) => {
+    console.error(`--upload: ${why}`);
+    process.exit(2);
+  };
+  const dt = project.config.dependencyTrack;
+  if (!dt) return fail('no "dependencyTrack" in scanboard.json: { "dependencyTrack": { "url": "https://…", "tags": ["client-…"] } }');
+  const key = envSecret(root, API_KEY_ENV);
+  if (!key)
+    return fail(
+      `${API_KEY_ENV} isn't set (in the environment, .env.local or .env): an API key of a team with BOM_UPLOAD and PROJECT_CREATION_UPLOAD`,
+    );
+  const branch = run('git', ['branch', '--show-current']).out.trim();
+  if (!branch)
+    return fail("not on a branch (a detached HEAD, or not a git repository): the branch is the project's version in Dependency-Track");
+  const originHead = run('git', ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']).out.trim() || undefined;
+  return { ...dt, key: key.value, branch, latest: isLatest(branch, originHead), repository: basename(root) };
+})();
+
 mkdirSync(outDir, { recursive: true });
 let failed = false;
 for (const p of project.projects) {
@@ -211,5 +242,26 @@ for (const p of project.projects) {
   writeFileSync(file, `${JSON.stringify(result.bom, null, 2)}\n`);
   const count = result.bom.components?.length ?? 0;
   console.log(`✔ ${label}: ${count} component${count === 1 ? '' : 's'}${result.note ? ` (${result.note})` : ''} → ${relative(root, file)}`);
+  if (upload) {
+    const name = projectName(upload.repository, p, project.projects.length > 1);
+    const as = `"${name}" ${upload.branch}${upload.latest ? ' (latest)' : ''}`;
+    const sent = await uploadBom(upload.url, upload.key, {
+      name,
+      version: upload.branch,
+      tags: ['scanboard', ...upload.tags],
+      parent: upload.parent,
+      latest: upload.latest,
+      bom: readFileSync(file, 'utf8'),
+    });
+    if (typeof sent === 'string') {
+      failed = true;
+      console.error(`✖ ${label}: not sent to Dependency-Track as ${as}: ${sent}`);
+      continue;
+    }
+    const done = await waitProcessed(upload.url, upload.key, sent.token);
+    console.log(
+      `  ↑ Dependency-Track: ${as}, ${done === true ? 'processed' : done === false ? 'sent, still being processed there' : `sent (${done})`}`,
+    );
+  }
 }
 process.exit(failed ? 2 : 0);

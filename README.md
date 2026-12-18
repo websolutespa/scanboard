@@ -111,6 +111,7 @@ scanboard init [--plugin | --skill]
 scanboard doctor
 scanboard --version           # or -v
 scanboard sbom [--out <folder>]   # a CycloneDX SBOM of each project's production dependencies (see SBOM)
+scanboard sbom --upload           # and each sent to your Dependency-Track (see SBOM)
 scanboard assessment [--open]     # the assessment for stakeholders and its CycloneDX VDR again, and open it (see Assessment)
 scanboard --tmp …                 # all output in the temporary folder (every command but init): the project untouched
 scanboard --data-dir <folder> …   # all output in that folder instead
@@ -337,6 +338,7 @@ marked † follow the projects: below, those of a node project at the root.
 | `sonarqube.exclusions` | `[]`                                                                       | globs of tracked files SonarQube doesn't judge (vendored or generated code); git-ignored files and `node_modules` always are                          |
 | `sonarqube.keepServer` | `false`                                                                    | leave SonarQube's server running after a scan (faster next scans, about 2 GiB held)                                                                   |
 | `sonarqube.coverage` † | `coverage/lcov.info`                                                       | Coverage reports the tests wrote (LCOV or Cobertura XML), imported as SonarQube's coverage of any language; `[]` imports none                         |
+| `dependencyTrack`      | —                                                                          | where `sbom --upload` sends the SBOMs: `{ "url", "tags", "parent" }` (see SBOM); the API key never here                                               |
 
 For other projects, under each project's folder: **node** the same lists; **python** the whole folder as `app`
 (tests matched first), `tests/` and `test/`, `.venv`, `venv` and `__pycache__` skipped by CodeQL, `p/python` added;
@@ -768,6 +770,29 @@ the lockfile records), and starts the dependency graph at the project's direct d
 there: the package list doesn't say which package pulls which. Exit code 0, or 2 when a project's SBOM couldn't be
 written (the others still are).
 
+**Dependency-Track.** `--upload` also sends each SBOM to a [Dependency-Track](https://dependencytrack.org) server of
+your own (OWASP, Apache-2.0; 4.11 or later, 5.x included), which checks them again against each new advisory without
+another scan: the portfolio of every project, dormant ones too, and "which projects use this package". Where:
+
+```json
+"dependencyTrack": { "url": "https://dtrack.example.com", "tags": ["client-acme"], "parent": "Acme" }
+```
+
+- `url`: the API server's address (in the bundled image, the same as the UI's). Plain http works, and `doctor`
+  warns of it for any host but localhost: the key and the SBOMs would cross the network unencrypted.
+- `tags`: added to `scanboard` on every project the upload creates, to find a client's projects there.
+- `parent`: an existing project to nest them under (a client, a product); the upload fails if there's none by that
+  name.
+
+The API key is `DEPENDENCYTRACK_API_KEY`, from the environment, `.env.local` or `.env` (as `SEMGREP_APP_TOKEN`),
+never `scanboard.json`: a team's key, with the `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD` permissions. Each SBOM is
+a project named after the repository's folder (`shop`), with the project's type and folder when there are several
+(`shop · node web`, `shop · dotnet api/Shop.slnx`), versioned by the git branch; the default branch (origin's
+`HEAD`, else `main` or `master`) is marked as the latest version. The setting, the key and a branch are checked
+before any SBOM is made; each upload is then followed until the server has processed it (a minute at most, then it
+goes on there). An SBOM the server refuses is said for that project, with why, and the exit code is 2; the SBOM is
+still written. `doctor` asks the server its version, and says whether the key is set and where.
+
 ## The skill: scanboard-fix
 
 A Claude Code skill that works through the report: triage, then one verified commit per root cause (with a test),
@@ -819,6 +844,7 @@ database and matches locally). The KEV and EPSS catalogues are downloaded whole.
 | `sonarqube`                  | nothing: the server and the scanner run locally, with telemetry and the update centre off; with dotnet projects, their build's restore (as for `audit`)                                                                    | Docker Hub for the two images; nuget.org for SonarScanner for .NET; the NuGet feeds             |
 | `assessment`                 | nothing: it reads `findings.json`                                                                                                                                                                                          | nothing                                                                                         |
 | `sbom`                       | nothing: syft runs without network; for dotnet projects, the restore (as for `audit`)                                                                                                                                      | Docker Hub for syft's image; the NuGet feeds                                                    |
+| `sbom --upload`              | each SBOM: the components' names, versions, package URLs and licences, the project's name and the git branch, with the API key; `doctor` asks the server's version                                                         | the Dependency-Track server in `dependencyTrack.url`, your own                                  |
 
 Also: npx downloads scanboard from npm; `--build` pulls the Dockerfile's base images (`docker build --pull`); without
 the package in `node_modules`, `init` points the files' `$schema` to unpkg, which your editor fetches. The report is
