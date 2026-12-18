@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The scanners' images: Trivy 0.77.0 (was 0.76.2) for `image` and `iac`, the same findings on this repository;
+  SonarQube 26.12.0.136340's image as Docker rebuilt it (same version, a newer base image).
+
+### Repository
+
+- `pnpm pins` (`scripts/pins.mts`; VS Code tasks, and launch entries to debug it): the scanners' images pinned by
+  digest in `src/` (Trivy, syft, Semgrep, SonarQube and its CLI scanner) and SonarScanner for .NET, checked against
+  their releases. A release
+  is ready when it's the highest out for two weeks, as Dependabot's cooldown, and the project's second registry gives
+  the same digest as Docker Hub; the pinned tag pointing elsewhere is an alarm (Docker's rebuilds of its official
+  images excepted). `--write` moves the ready ones in the sources and the README, then runs `pnpm verify`. A test
+  keeps the README's image examples on the pinned versions.
+
 ## 0.10.0
 
 **Breaking:** `scout` and `trivy` are one check, `image`, with new finding IDs: a `scanboard.json` that lists either

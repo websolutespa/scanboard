@@ -32,9 +32,8 @@ import { byCodeUnit } from './text.mjs';
 const project = loadProjectOrExit();
 const DEFAULT_CONFIGS = project.config.semgrep.configs;
 // Pinned by digest, never a tag, as Trivy's image and for the same reason (trivy.mts): the sources are mounted into
-// this container, with the network on. The digest is the multi-platform index's, the same for every architecture. To
-// move to a newer release: a version out for some weeks, its digest from `docker buildx imagetools inspect
-// semgrep/semgrep:<version>`, then both constants here. The rulesets still come from the registry at each run.
+// this container, with the network on. The digest is the multi-platform index's, the same for every architecture.
+// `pnpm pins` (scripts/pins.mts) moves both constants here. The rulesets still come from the registry at each run.
 const SEMGREP_VERSION = '1.188.0';
 const IMAGE = `semgrep/semgrep:${SEMGREP_VERSION}@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8`;
 /** the image without its digest, for what's printed */

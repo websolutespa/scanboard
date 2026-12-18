@@ -2,7 +2,7 @@
 # release that turns out compromised is usually withdrawn before it gets here. verify.yml runs on each.
 #
 # Not here: the scanners' images pinned by digest in src/ (semgrep.mts, trivy.mts, sbom.mts, sonarqube-server.mts).
-# Dependabot doesn't read them, and moving one is a check by hand (src/trivy.mts says how). The sample projects in
+# Dependabot doesn't read them: `pnpm pins` (scripts/pins.mts) checks and moves them. The sample projects in
 # test/fixtures/ keep their old packages on purpose: stored as *.fixture, nothing here sees them.
 version: 2
 updates:

@@ -24,12 +24,12 @@ import { tmpdir } from 'node:os';
 import { basename, join, posix, win32 } from 'node:path';
 import { byCodeUnit } from './text.mjs';
 
-// ---------- the images: pinned by digest (as Trivy's), moved with a scanboard release
+// ---------- the images: pinned by digest (as Trivy's), moved by `pnpm pins` (scripts/pins.mts) with a scanboard release
 
 /** SonarQube Community Build: its image is multi-arch (amd64, arm64). */
 export const SONARQUBE_VERSION = '26.12.0.136340';
-export const SONARQUBE_IMAGE = `sonarqube:${SONARQUBE_VERSION}-community@sha256:94ee8e7807f7eabc591eb00000a71d6d4e13327e631a3af0cd9b8abe2d3d6be6`;
-/** SonarScanner CLI 8.5.0 in its image 12.5.0.4351 (amd64 only: emulated on Apple silicon). */
+export const SONARQUBE_IMAGE = `sonarqube:${SONARQUBE_VERSION}-community@sha256:823d10b1fb7b1524c9abd339f13caefbe52a5d1e26f5b3d436099b0aa7e941dc`;
+/** SonarScanner CLI, the version its image's Dockerfile installs (amd64 only: emulated on Apple silicon). */
 export const SONAR_SCANNER_VERSION = '8.5.0.16571';
 export const SONAR_SCANNER_IMAGE =
   'sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84';

@@ -1,0 +1,27 @@
+{
+  // pnpm pins (scripts/pins.mts) under the debugger: breakpoints in the script, TypeScript through tsx
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "pins: check the pinned scanners",
+      "type": "node",
+      "request": "launch",
+      "runtimeArgs": ["--import", "tsx"],
+      "program": "${workspaceFolder}/scripts/pins.mts",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    },
+    {
+      "name": "pins: move the ready ones",
+      "type": "node",
+      "request": "launch",
+      "runtimeArgs": ["--import", "tsx"],
+      "program": "${workspaceFolder}/scripts/pins.mts",
+      "args": ["--write"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"]
+    }
+  ]
+}

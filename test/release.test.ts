@@ -17,6 +17,17 @@ describe('release', () => {
     expect(new Set(pinned)).toEqual(new Set([pkg.version]));
   });
 
+  it("the README's examples of the pinned images name the versions the sources pin (pnpm pins moves both)", async () => {
+    const { PINS, readGroup } = await import('../scripts/pins.mjs');
+    const named = [...readme.matchAll(/\b([a-z-]+\/[a-z-]+|sonarqube):([\w.-]+)@sha256:/g)].map((m) => [m[1], m[2]]);
+    expect(named.length).toBeGreaterThan(0);
+    for (const [image, tag] of named) {
+      const pin = PINS.find((p) => p.kind === 'image' && p.image.replace(/^library\//, '') === image);
+      expect(pin, image).toBeDefined();
+      if (pin?.kind === 'image') expect(tag, image).toBe(pin.tag(readGroup(readFileSync(join(root, pin.file), 'utf8'), pin.versionAt)));
+    }
+  });
+
   it('every doc the README links to is in the package', () => {
     const docs = [...readme.matchAll(/\]\((docs\/[^)#\s]+)/g)].map((m) => m[1]);
     expect(docs.length).toBeGreaterThan(0);

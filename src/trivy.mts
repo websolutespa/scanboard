@@ -4,9 +4,9 @@
  * database is downloaded; telemetry off).
  *
  * The image is pinned by digest, never a tag: in March 2026 Trivy's release pipeline and its Docker Hub tags were
- * briefly compromised (GHSA-69fq-xp46-6x23); images referenced by digest weren't affected. To move to a newer release:
- * a version out for some weeks, the same digest on Docker Hub and ghcr.io/aquasecurity/trivy (docker buildx imagetools
- * inspect), then TRIVY_IMAGE here.
+ * briefly compromised (GHSA-69fq-xp46-6x23); images referenced by digest weren't affected. `pnpm pins`
+ * (scripts/pins.mts) moves it: a release out for two weeks, the same digest on Docker Hub and ghcr.io/aquasecurity/trivy,
+ * and the pinned tag still where it was.
  *
  * Its JSON report (test/samples/trivy-image.json, from 0.76.2): Results per target, `os-pkgs` (the image's OS) and
  * `lang-pkgs` (node-pkg, python-pkg, jar…, each with the file it was found in). Pure, tested in test/trivy.test.ts.
@@ -17,8 +17,8 @@
  * failed, by the checks built into the image (no download: tested in test/iac.test.ts).
  */
 
-export const TRIVY_VERSION = '0.76.2';
-export const TRIVY_IMAGE = `aquasec/trivy:${TRIVY_VERSION}@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb`;
+export const TRIVY_VERSION = '0.77.0';
+export const TRIVY_IMAGE = `aquasec/trivy:${TRIVY_VERSION}@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36`;
 /** a Docker volume shared by every repository: the database is about 150 MB to download, nearly 2 GB unpacked, refreshed when a day old */
 export const TRIVY_CACHE_VOLUME = 'scanboard-trivy-cache';
 

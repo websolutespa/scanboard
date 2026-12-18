@@ -468,7 +468,7 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   doesn't want a Docker account involved); `["scout"]` leaves Trivy out. One scanner failing leaves the other's
   findings, and the reason; both failing is the check's error.
 
-  **Trivy** runs from its official image, pinned to a release by digest (`aquasec/trivy:0.76.2@sha256:…`: in March
+  **Trivy** runs from its official image, pinned to a release by digest (`aquasec/trivy:0.77.0@sha256:…`: in March
   2026 a compromised release and Docker Hub tags were published, and only digest references were safe), on a
   `docker save` export of the image: the Docker socket is never handed to a container. Its vulnerability database
   (about 150 MB to download, nearly 2 GB unpacked) lives in the Docker volume `scanboard-trivy-cache`, shared by every
@@ -791,7 +791,18 @@ pnpm scan                          # the same, then the report in the browser
 pnpm build                         # dist/
 pnpm fixtures python-uv            # a sample project, ready to scan: node-npm, python-uv, python-requirements, dotnet-sln, php-composer, mixed, iac
 pnpm e2e:audit                     # after pnpm build: the audit check on the node-npm, mixed and php-composer samples (needs npm, pnpm, .NET SDK, Composer)
+pnpm pins                          # the pinned scanners (Trivy, syft, Semgrep, SonarQube, its scanners) against their releases
+pnpm pins --write                  # move the ready ones, then pnpm verify (also as VS Code tasks and launch entries: "pins: …")
 ```
+
+The scanners run from images pinned by digest, constants in `src/` that Dependabot can't read. `pnpm pins` checks them:
+a release is ready when it's the highest out for two weeks (`--min-age <days>`), its image is on Docker Hub, and the
+project's second registry (ghcr.io for Trivy and syft, Amazon's public copy of Docker's official images for SonarQube)
+gives the same digest. The pinned version's tag pointing to another digest is an alarm, and that scanner doesn't move
+(SonarQube excepted: Docker rebuilds its official images under the same tag); so is a pinned digest the registry no
+longer has. `--write` writes the constants and the README's examples, runs Prettier and `pnpm verify`, and prints a
+line for the CHANGELOG; it commits nothing. Exit code: 0 nothing to move, 1 something to move (or verify failed), 2 an
+alarm or a registry that didn't answer.
 
 The samples in `test/fixtures/` have deliberately old packages and vulnerable code. Their manifests, lockfiles and
 Dockerfiles are stored as `*.fixture`, so that no tool counts them in this repository (Dependabot, scanboard's own

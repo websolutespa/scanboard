@@ -398,6 +398,31 @@ ones) moved to `references/`, read only for the findings at hand; `init --skill`
 - Not done: the other per-check recipes (eol, image OS packages, iac) stay in SKILL.md, short and common to most
   runs; SARIF doesn't carry escalations.
 
+### 15. The pinned scanners, moved by a command
+
+**Status:** done 2026-12-18 (the first of the notes below): `pnpm pins` (`scripts/pins.mts`), two VS Code tasks, and
+two launch entries (the same under the debugger).
+
+**Why.** The scanners run from images pinned by digest, constants in `src/` that Dependabot can't read, so they moved
+only when someone remembered, and a scanner left behind finds less. Moving one by hand was a checklist (a release out
+for some weeks, the same digest on two registries) easy to skip.
+
+**What was settled.**
+
+- What's pinned: Trivy, syft, Semgrep, SonarQube and its CLI scanner (images), SonarScanner for .NET (a NuGet
+  package). Not Docker Scout or CodeQL: installed by the user, not pinned by scanboard.
+- Ready: the highest stable release out for two weeks (`--min-age`), as Dependabot's cooldown; its image on Docker
+  Hub; the same digest on the project's second registry (ghcr.io for Trivy and syft, public.ecr.aws for Docker's
+  official images). Semgrep and the SonarScanner image have none: Docker Hub only, said so.
+- Read with the registries' HTTP API (HEAD requests: no pull, no Docker, no rate limit spent on Docker Hub), the
+  versions' dates from GitHub's releases, the CLI version inside the scanner's image from its Dockerfile at the tag.
+- Alarms, and that scanner doesn't move: the pinned tag pointing to another digest (Trivy's tags were re-pushed by an
+  attacker in March 2026), a mirror disagreeing, the pinned digest gone. Docker's official images are rebuilt under the
+  same tag when their base image changes: SonarQube's rebuild is an update, not an alarm.
+- `--write` changes the sources and the README's examples, runs Prettier and `pnpm verify`, prints a CHANGELOG line;
+  never commits (moving a scanner is a change to review: its output may differ). A test keeps the README's examples on
+  the pinned versions, and the tests that named a pinned version read the constants now.
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |
@@ -416,11 +441,12 @@ today against the cost, and puts first what runs locally and needs no one's deci
 
 ### Now: small, local, closing blind spots
 
-1. **Moving the pinned images from VS Code.** A launch or task entry that updates the digests scanboard pins by hand
-   (Trivy and syft in `src/trivy.mts` and `src/sbom.mts`, Semgrep in `src/semgrep.mts`, SonarQube's two images in
-   `src/sonarqube-server.mts`): find each image's latest release, check it's been out for a few weeks (as Dependabot
-   waits for the dependencies), check that Docker Hub and the mirror give the same digest, write the new constant, and
-   run `pnpm verify`. Dependabot can't do it: the digests are constants in TypeScript, not in a Dockerfile.
+1. **Moving the pinned images from VS Code.** Done 2026-12-18: milestone 15. A launch or task entry that updates the
+   digests scanboard pins by hand (Trivy and syft in `src/trivy.mts` and `src/sbom.mts`, Semgrep in `src/semgrep.mts`,
+   SonarQube's two images in `src/sonarqube-server.mts`): find each image's latest release, check it's been out for a
+   few weeks (as Dependabot waits for the dependencies), check that Docker Hub and the mirror give the same digest,
+   write the new constant, and run `pnpm verify`. Dependabot can't do it: the digests are constants in TypeScript, not
+   in a Dockerfile.
 
    _Why here:_ small, and every check depends on its scanner being current: half a day.
 

@@ -20,7 +20,7 @@ import type { DotnetListReport } from './dotnet.mjs';
 import { normalizeName } from './python.mjs';
 
 export const SYFT_VERSION = '1.57.2';
-/** pinned by digest, the same on Docker Hub and ghcr.io/anchore/syft: to move, as TRIVY_IMAGE (trivy.mts) */
+/** pinned by digest, the same on Docker Hub and ghcr.io/anchore/syft: `pnpm pins` moves it, as TRIVY_IMAGE (trivy.mts) */
 export const SYFT_IMAGE = `anchore/syft:v${SYFT_VERSION}@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a`;
 export const SPEC_VERSION = '1.6';
 /** the one syft cataloger for each project type: the lockfile's (not node_modules, site-packages or vendor/) */

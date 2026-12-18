@@ -1,0 +1,20 @@
+{
+  // pnpm pins (scripts/pins.mts): the scanners' images pinned in src/, against their releases
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "pins: check the pinned scanners",
+      "detail": "what's ready to move, what waits, any alarm (nothing written)",
+      "type": "shell",
+      "command": "pnpm pins",
+      "problemMatcher": []
+    },
+    {
+      "label": "pins: move the ready ones",
+      "detail": "writes src/ and the README, then pnpm verify; commits nothing",
+      "type": "shell",
+      "command": "pnpm pins --write",
+      "problemMatcher": []
+    }
+  ]
+}

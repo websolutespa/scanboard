@@ -1,0 +1,450 @@
+/**
+ * `pnpm pins [--write] [--min-age <days>] [--no-verify]`: the scanners scanboard pins in its sources, checked against
+ * their releases, and moved when a newer one is ready. Dependabot can't do it: the pins are constants in TypeScript.
+ *
+ *   pnpm pins                # what would change, and why (exit 0 nothing to do, 1 updates ready, 2 a problem)
+ *   pnpm pins --write        # move each ready pin, then prettier and pnpm verify (nothing is committed)
+ *
+ * A release is ready when it's the highest stable one out for at least `--min-age` days (14, as Dependabot's cooldown
+ * in .github/dependabot.yml: a compromised release is usually withdrawn by then), its image is on Docker Hub, and the
+ * second registry the project publishes to (ghcr.io for Trivy and syft; Amazon's public copy of Docker's official
+ * images for SonarQube) serves the same digest. The digest is the multi-platform index's, read with the registries'
+ * HTTP API (a HEAD request, no image pulled, no Docker needed).
+ *
+ * It also checks what's pinned now. The tag of the pinned version pointing to another digest is an alarm, and nothing
+ * moves for that scanner: Trivy's Docker Hub tags were re-pushed by an attacker in March 2026 (GHSA-69fq-xp46-6x23).
+ * The exception is Docker's official images (SonarQube's), which Docker rebuilds under the same tag when their base
+ * image changes: a rebuild is offered as an update. A pinned digest the registry no longer has is an alarm too: scans
+ * couldn't pull it.
+ *
+ * Reads GitHub's releases API (GH_TOKEN or GITHUB_TOKEN when set, else anonymous: 60 requests an hour, it makes five),
+ * Docker Hub, ghcr.io, public.ecr.aws, raw.githubusercontent.com (the SonarScanner image's Dockerfile, for the CLI
+ * version inside it) and nuget.org. Nothing about the repository is sent.
+ */
+import { spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+
+export interface ImagePin {
+  kind: 'image';
+  name: string;
+  /** the source file, from the repository root */
+  file: string;
+  /** the GitHub repository whose releases date the versions */
+  releases: string;
+  /** the repository on Docker Hub: `aquasec/trivy`, `library/sonarqube` */
+  image: string;
+  /** a second registry that must serve the same digest: `ghcr.io/aquasecurity/trivy` */
+  mirror?: string;
+  /** a Docker official image: rebuilt under the same tag when its base image changes, so a new digest is no alarm */
+  official?: boolean;
+  /** a release's tag → the version written in the source; undefined for a tag that isn't one */
+  version: (releaseTag: string) => string | undefined;
+  /** the version → the image's tag */
+  tag: (version: string) => string;
+  /** the version in the source, its first group */
+  versionAt: RegExp;
+  /** the digest in the source, its first group */
+  digestAt: RegExp;
+  /** more to write for a version: each regex's first group gets the value */
+  also?: (version: string) => Promise<{ at: RegExp; value: string }[]>;
+}
+
+export interface NugetPin {
+  kind: 'nuget';
+  name: string;
+  file: string;
+  /** the package's ID on nuget.org */
+  package: string;
+  versionAt: RegExp;
+}
+
+export type Pin = ImagePin | NugetPin;
+
+const semver = (tag: string) => (/^v?(\d+\.\d+\.\d+)$/.exec(tag) ?? [])[1];
+
+export const PINS: Pin[] = [
+  {
+    kind: 'image',
+    name: 'Trivy',
+    file: 'src/trivy.mts',
+    releases: 'aquasecurity/trivy',
+    image: 'aquasec/trivy',
+    mirror: 'ghcr.io/aquasecurity/trivy',
+    version: semver,
+    tag: (v) => v,
+    versionAt: /TRIVY_VERSION = '([^']+)'/,
+    digestAt: /aquasec\/trivy:\$\{TRIVY_VERSION\}@sha256:([0-9a-f]{64})/,
+  },
+  {
+    kind: 'image',
+    name: 'syft',
+    file: 'src/sbom.mts',
+    releases: 'anchore/syft',
+    image: 'anchore/syft',
+    mirror: 'ghcr.io/anchore/syft',
+    version: semver,
+    tag: (v) => `v${v}`,
+    versionAt: /SYFT_VERSION = '([^']+)'/,
+    digestAt: /anchore\/syft:v\$\{SYFT_VERSION\}@sha256:([0-9a-f]{64})/,
+  },
+  {
+    // published on Docker Hub only (returntocorp/semgrep is the same repository under its old name)
+    kind: 'image',
+    name: 'Semgrep',
+    file: 'src/semgrep.mts',
+    releases: 'semgrep/semgrep',
+    image: 'semgrep/semgrep',
+    version: semver,
+    tag: (v) => v,
+    versionAt: /SEMGREP_VERSION = '([^']+)'/,
+    digestAt: /semgrep\/semgrep:\$\{SEMGREP_VERSION\}@sha256:([0-9a-f]{64})/,
+  },
+  {
+    kind: 'image',
+    name: 'SonarQube',
+    file: 'src/sonarqube-server.mts',
+    releases: 'SonarSource/sonarqube',
+    image: 'library/sonarqube',
+    mirror: 'public.ecr.aws/docker/library/sonarqube',
+    official: true,
+    version: (t) => (/^\d+\.\d+\.\d+\.\d+$/.test(t) ? t : undefined),
+    tag: (v) => `${v}-community`,
+    versionAt: /SONARQUBE_VERSION = '([^']+)'/,
+    digestAt: /sonarqube:\$\{SONARQUBE_VERSION\}-community@sha256:([0-9a-f]{64})/,
+  },
+  {
+    // the image's tag is its own version and the CLI's (12.5.0.4351_8.5.0); the CLI's full one is in its Dockerfile
+    kind: 'image',
+    name: 'SonarScanner CLI',
+    file: 'src/sonarqube-server.mts',
+    releases: 'SonarSource/sonar-scanner-cli-docker',
+    image: 'sonarsource/sonar-scanner-cli',
+    version: (t) => (/^\d+(\.\d+)+_\d+(\.\d+)+$/.test(t) ? t : undefined),
+    tag: (v) => v,
+    versionAt: /sonarsource\/sonar-scanner-cli:([\d._]+)@sha256/,
+    digestAt: /sonarsource\/sonar-scanner-cli:[\d._]+@sha256:([0-9a-f]{64})/,
+    also: async (v) => {
+      const res = await fetch(`https://raw.githubusercontent.com/SonarSource/sonar-scanner-cli-docker/${v}/Dockerfile`);
+      const cli = res.ok ? /^ARG SONAR_SCANNER_VERSION=([\d.]+)$/m.exec(await res.text())?.[1] : undefined;
+      if (!cli) throw new Error(`no SONAR_SCANNER_VERSION in the Dockerfile of ${v} (HTTP ${res.status})`);
+      return [{ at: /SONAR_SCANNER_VERSION = '([^']+)'/, value: cli }];
+    },
+  },
+  {
+    kind: 'nuget',
+    name: 'SonarScanner for .NET',
+    file: 'src/sonarqube-server.mts',
+    package: 'dotnet-sonarscanner',
+    versionAt: /SONAR_SCANNER_DOTNET_VERSION = '([^']+)'/,
+  },
+];
+
+// ---------- pure: versions, the choice, the source
+
+/** Numeric segments compared as numbers (`1.190.0` after `1.99.0`), `_` and `-` as separators. */
+export function compareVersions(a: string, b: string): number {
+  const [x, y] = [a.split(/[._-]/), b.split(/[._-]/)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const [p, q] = [x[i] ?? '0', y[i] ?? '0'];
+    const d = /^\d+$/.test(p) && /^\d+$/.test(q) ? Number(p) - Number(q) : p.localeCompare(q);
+    if (d) return Math.sign(d);
+  }
+  return 0;
+}
+
+export interface Release {
+  version: string;
+  /** ISO date-time */
+  published: string;
+}
+
+export interface Choice {
+  /** the highest release newer than the current one and out long enough */
+  ready?: Release;
+  /** the releases newer than both, not out long enough yet, each with the day it will be: the soonest first */
+  waiting: (Release & { readyOn: string })[];
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+export function choose(current: string, releases: Release[], now: number, minAgeDays: number): Choice {
+  const newer = releases.filter((r) => compareVersions(r.version, current) > 0).sort((a, b) => compareVersions(b.version, a.version));
+  const readyAt = (r: Release) => Date.parse(r.published) + minAgeDays * DAY;
+  const ready = newer.find((r) => readyAt(r) <= now);
+  const waiting = newer
+    .filter((r) => readyAt(r) > now && (!ready || compareVersions(r.version, ready.version) > 0))
+    .reverse()
+    .map((r) => ({ ...r, readyOn: new Date(readyAt(r)).toISOString().slice(0, 10) }));
+  return { ...(ready ? { ready } : {}), waiting };
+}
+
+/** The first group of `at`'s single match in `source`, or why not. */
+export function readGroup(source: string, at: RegExp): string {
+  const all = [...source.matchAll(new RegExp(at.source, 'g'))];
+  if (all.length !== 1) throw new Error(`${at} matches ${all.length} times`);
+  return all[0][1];
+}
+
+/** `source` with the first group of `at`'s single match set to `value`. */
+export function writeGroup(source: string, at: RegExp, value: string): string {
+  readGroup(source, at);
+  const m = new RegExp(at.source, 'd').exec(source)!;
+  const [start, end] = m.indices![1]!;
+  return source.slice(0, start) + value + source.slice(end);
+}
+
+/** "1.189.0 ready on 2026-12-23, 1.190.0 on 2026-12-31": the releases not out long enough yet */
+export const waitingNotes = (c: Choice): string[] =>
+  c.waiting.length
+    ? [`not out long enough yet: ${c.waiting.map((w, i) => `${w.version} ${i ? 'on' : 'ready on'} ${w.readyOn}`).join(', ')}`]
+    : [];
+
+/** What the registries answered, by reference (a tag or a digest): the digest, or null when it isn't there. */
+export type Lookup = Record<string, string | null>;
+
+export type Status = 'current' | 'update' | 'rebuilt' | 'alarm';
+
+export interface Decision {
+  status: Status;
+  /** what to write: the version and, for an image, the digest */
+  to?: { version: string; digest?: string };
+  /** said under the pin's line */
+  notes: string[];
+}
+
+/**
+ * An image pin's state from what the registries answered: `hub` (Docker Hub) and `mirror`, each by reference. Needs
+ * the current version's tag and the pinned digest in `hub`, and the ready release's tag in both when there is one.
+ */
+export function decideImage(
+  pin: ImagePin,
+  current: { version: string; digest: string },
+  choice: Choice,
+  hub: Lookup,
+  mirror: Lookup,
+): Decision {
+  const notes: string[] = [];
+  const short = (d: string | null | undefined) => (d ? `${d.slice(0, 19)}…` : 'none');
+  const tagNow = pin.tag(current.version);
+  notes.push(...waitingNotes(choice));
+  if (hub[`sha256:${current.digest}`] === null)
+    return { status: 'alarm', notes: [...notes, `the pinned digest is gone from Docker Hub: scans can't pull it`] };
+  const nowDigest = hub[tagNow];
+  let rebuilt: Decision | undefined;
+  if (nowDigest && nowDigest !== `sha256:${current.digest}`) {
+    if (!pin.official)
+      return {
+        status: 'alarm',
+        notes: [
+          ...notes,
+          `the tag ${tagNow} now points to ${short(nowDigest)}, not the pinned ${short(`sha256:${current.digest}`)}: a release re-pushed, or the registry compromised. Nothing moves for ${pin.name} until a person has checked the project's announcements.`,
+        ],
+      };
+    const copy = pin.mirror ? mirror[tagNow] : nowDigest;
+    if (copy !== nowDigest)
+      return { status: 'alarm', notes: [...notes, `${pin.mirror} gives ${short(copy)} for ${tagNow}, Docker Hub ${short(nowDigest)}`] };
+    rebuilt = {
+      status: 'rebuilt',
+      to: { version: current.version, digest: nowDigest.slice('sha256:'.length) },
+      notes: [...notes, `Docker rebuilt ${tagNow} (an official image: a new base image), ${short(nowDigest)}`],
+    };
+  }
+  const ready = choice.ready;
+  if (!ready) return rebuilt ?? { status: 'current', notes };
+  const tag = pin.tag(ready.version);
+  const digest = hub[tag];
+  if (!digest)
+    return rebuilt ?? { status: 'current', notes: [...notes, `${ready.version} is released but has no image on Docker Hub yet`] };
+  if (pin.mirror && mirror[tag] !== digest)
+    return {
+      status: 'alarm',
+      notes: [...notes, `${pin.mirror} gives ${short(mirror[tag])} for ${tag}, Docker Hub ${short(digest)}: not moved`],
+    };
+  const age = `released ${ready.published.slice(0, 10)}`;
+  return {
+    status: 'update',
+    to: { version: ready.version, digest: digest.slice('sha256:'.length) },
+    notes: [...notes, `${age}; ${pin.mirror ? `Docker Hub and ${pin.mirror.split('/')[0]} agree` : 'Docker Hub only'}: ${short(digest)}`],
+  };
+}
+
+// ---------- the network
+
+const ACCEPT = [
+  'application/vnd.oci.image.index.v1+json',
+  'application/vnd.docker.distribution.manifest.list.v2+json',
+  'application/vnd.oci.image.manifest.v1+json',
+  'application/vnd.docker.distribution.manifest.v2+json',
+].join(', ');
+
+/** The digest a registry gives for a tag or digest of `repository` (`aquasec/trivy`, `ghcr.io/aquasecurity/trivy`), null when it has none. */
+async function digestOf(repository: string, ref: string): Promise<string | null> {
+  const first = repository.split('/')[0];
+  const [registry, repo] = first.includes('.') ? [first, repository.slice(first.length + 1)] : ['docker.io', repository];
+  const tokenUrl =
+    registry === 'docker.io'
+      ? `https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull`
+      : `https://${registry}/token?scope=repository:${repo}:pull`;
+  const auth = await fetch(tokenUrl);
+  if (!auth.ok) throw new Error(`${registry}: no pull token for ${repo} (HTTP ${auth.status})`);
+  const { token } = (await auth.json()) as { token: string };
+  const host = registry === 'docker.io' ? 'registry-1.docker.io' : registry;
+  const res = await fetch(`https://${host}/v2/${repo}/manifests/${ref}`, {
+    method: 'HEAD',
+    headers: { Authorization: `Bearer ${token}`, Accept: ACCEPT },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`${registry}: ${repo}:${ref} answered HTTP ${res.status}`);
+  return res.headers.get('docker-content-digest');
+}
+
+async function githubReleases(repo: string, pin: ImagePin): Promise<Release[]> {
+  const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
+  const res = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=30`, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'scanboard-pins',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+  if (!res.ok)
+    throw new Error(`GitHub: ${repo}'s releases answered HTTP ${res.status}${res.status === 403 ? ' (rate limit: set GH_TOKEN)' : ''}`);
+  const list = (await res.json()) as { tag_name: string; published_at: string; draft: boolean; prerelease: boolean }[];
+  return list.flatMap((r) => {
+    const version = !r.draft && !r.prerelease ? pin.version(r.tag_name) : undefined;
+    return version ? [{ version, published: r.published_at }] : [];
+  });
+}
+
+async function nugetReleases(id: string): Promise<Release[]> {
+  const index = (await (await fetch(`https://api.nuget.org/v3/registration5-gz-semver2/${id.toLowerCase()}/index.json`)).json()) as {
+    items: { '@id': string; items?: { catalogEntry: { version: string; published: string; listed?: boolean } }[] }[];
+  };
+  const pages = await Promise.all(
+    index.items.map(async (p) => p.items ?? ((await (await fetch(p['@id'])).json()) as typeof p).items ?? []),
+  );
+  return pages
+    .flat()
+    .map((i) => i.catalogEntry)
+    .filter((e) => e.listed !== false && !e.version.includes('-'))
+    .map((e) => ({ version: e.version, published: e.published }));
+}
+
+// ---------- main
+
+interface Planned {
+  pin: Pin;
+  current: string;
+  decision?: Decision;
+  error?: string;
+}
+
+async function plan(pin: Pin, source: string, now: number, minAge: number): Promise<Planned> {
+  const current = readGroup(source, pin.versionAt);
+  try {
+    if (pin.kind === 'nuget') {
+      const choice = choose(current, await nugetReleases(pin.package), now, minAge);
+      const notes = waitingNotes(choice);
+      return {
+        pin,
+        current,
+        decision: choice.ready
+          ? {
+              status: 'update',
+              to: { version: choice.ready.version },
+              notes: [`released ${choice.ready.published.slice(0, 10)} on nuget.org`, ...notes],
+            }
+          : { status: 'current', notes },
+      };
+    }
+    const digest = readGroup(source, pin.digestAt);
+    const choice = choose(current, await githubReleases(pin.releases, pin), now, minAge);
+    const refs = [pin.tag(current), `sha256:${digest}`, ...(choice.ready ? [pin.tag(choice.ready.version)] : [])];
+    const hub: Lookup = {};
+    const mirror: Lookup = {};
+    for (const ref of refs) hub[ref] = await digestOf(pin.image, ref);
+    if (pin.mirror) for (const ref of refs.filter((r) => !r.startsWith('sha256:'))) mirror[ref] = await digestOf(pin.mirror, ref);
+    return { pin, current, decision: decideImage(pin, { version: current, digest }, choice, hub, mirror) };
+  } catch (e) {
+    return { pin, current, error: (e as Error).message };
+  }
+}
+
+async function main(): Promise<number> {
+  const { values: opts } = parseArgs({
+    options: { write: { type: 'boolean' }, 'min-age': { type: 'string', default: '14' }, 'no-verify': { type: 'boolean' } },
+  });
+  const minAge = Number(opts['min-age']);
+  if (!Number.isInteger(minAge) || minAge < 0) {
+    console.error('--min-age takes a number of days');
+    return 2;
+  }
+  const root = join(import.meta.dirname, '..');
+  const read = (f: string) => readFileSync(join(root, f), 'utf8');
+  const now = Date.now();
+  const planned: Planned[] = [];
+  for (const pin of PINS) planned.push(await plan(pin, read(pin.file), now, minAge));
+
+  const width = Math.max(...PINS.map((p) => p.name.length));
+  const MARK: Record<Status | 'error', string> = { current: '✔', update: '↑', rebuilt: '↻', alarm: '✖', error: '✖' };
+  console.log(`The pinned scanners (releases out for ${minAge} days or more):\n`);
+  for (const p of planned) {
+    const status = p.error ? 'error' : p.decision!.status;
+    const to = p.decision?.to && p.decision.to.version !== p.current ? ` → ${p.decision.to.version}` : '';
+    console.log(`  ${MARK[status]} ${p.pin.name.padEnd(width)}  ${p.current}${to}${status === 'rebuilt' ? ' (rebuilt)' : ''}`);
+    for (const n of p.error ? [p.error] : p.decision!.notes) console.log(`      ${n}`);
+  }
+  const moves = planned.filter((p) => p.decision?.to);
+  const problems = planned.filter((p) => p.error || p.decision?.status === 'alarm');
+  if (!opts.write) {
+    console.log(moves.length ? `\n${moves.length} to move: pnpm pins --write (then pnpm verify runs).` : '\nNothing to move.');
+    return problems.length ? 2 : moves.length ? 1 : 0;
+  }
+  if (!moves.length) {
+    console.log('\nNothing to move.');
+    return problems.length ? 2 : 0;
+  }
+
+  // write: each file once, with every move in it; the README's examples follow the image tags
+  const files = new Map<string, string>();
+  let readme = read('README.md');
+  for (const { pin, current, decision } of moves) {
+    let source = files.get(pin.file) ?? read(pin.file);
+    const to = decision!.to!;
+    source = writeGroup(source, pin.versionAt, to.version);
+    if (pin.kind === 'image') {
+      source = writeGroup(source, pin.digestAt, to.digest!);
+      for (const x of (await pin.also?.(to.version)) ?? []) source = writeGroup(source, x.at, x.value);
+      const name = pin.image.replace(/^library\//, '');
+      readme = readme.split(`${name}:${pin.tag(current)}@sha256:`).join(`${name}:${pin.tag(to.version)}@sha256:`);
+    }
+    files.set(pin.file, source);
+  }
+  for (const [f, s] of files) writeFileSync(join(root, f), s);
+  writeFileSync(join(root, 'README.md'), readme);
+  const changed = [...files.keys(), 'README.md'];
+  // pnpm is a .cmd on Windows, which runs only through a shell: one command line there, of these fixed arguments
+  const pnpm = (args: string[]) =>
+    (process.platform === 'win32'
+      ? spawnSync(`pnpm ${args.map((a) => `"${a}"`).join(' ')}`, { cwd: root, stdio: 'inherit', shell: true })
+      : spawnSync('pnpm', args, { cwd: root, stdio: 'inherit' })
+    ).status;
+  pnpm(['exec', 'prettier', '--write', ...changed]);
+  console.log(`\nWritten: ${changed.join(', ')}. For the CHANGELOG:\n`);
+  console.log(
+    `- The scanners' images: ${moves.map(({ pin, current, decision }) => (decision!.status === 'rebuilt' ? `${pin.name} ${current} rebuilt` : `${pin.name} ${decision!.to!.version} (was ${current})`)).join(', ')}.`,
+  );
+  if (opts['no-verify']) return problems.length ? 2 : 0;
+  console.log('\npnpm verify:');
+  const verified = pnpm(['verify']);
+  if (verified !== 0) {
+    console.error('\npnpm verify failed: the files above are changed and not committed (git diff; git checkout -- them to undo).');
+    return 1;
+  }
+  return problems.length ? 2 : 0;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main();

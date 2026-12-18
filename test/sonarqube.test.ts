@@ -31,7 +31,9 @@ import {
   SonarApi,
   SONAR_SCANNER_DOTNET_VERSION,
   SONAR_SCANNER_IMAGE,
+  SONAR_SCANNER_VERSION,
   SONARQUBE_IMAGE,
+  SONARQUBE_VERSION,
   testGlobs,
   type Docker,
   type RawIssue,
@@ -424,7 +426,7 @@ describe('scanboard tool sonarqube: a scan', () => {
     const results = JSON.parse(readFileSync(t.results, 'utf8'));
     expect(results).toMatchObject({
       sonarqube: '26.12.0.136340',
-      scanner: '8.5.0.16571',
+      scanner: SONAR_SCANNER_VERSION,
       projectKey: t.key,
       analyzedAt: '2026-12-09T18:32:07+0000',
       notRead: 0,
@@ -464,7 +466,7 @@ describe('scanboard tool sonarqube: a scan', () => {
       /Maintainability A · reliability D · security — · duplication 0% · cognitive complexity 3035 · technical debt 2 min/,
     );
     expect(r.out).toMatch(/\[HIGH reliability\] typescript:S2871\n {4}src\/config\.mts:401 {2}Provide a compare function/);
-    expect(r.out).toMatch(/created the server \(SonarQube 26\.12\.0\.136340\)/);
+    expect(r.out).toContain(`created the server (SonarQube ${SONARQUBE_VERSION})`);
     expect(r.out).toMatch(
       /▶ \[1\/4\] SonarQube server[\s\S]*▶ \[2\/4\] Scan[\s\S]*▶ \[3\/4\] Server processing[\s\S]*processed in 2\.8s[\s\S]*▶ \[4\/4\] Read results/,
     );
@@ -648,7 +650,7 @@ describe('scanboard tool sonarqube: a scan', () => {
     );
     const r = await t.run();
     expect(r.code, r.out + r.err).toBe(3);
-    expect(r.out).toMatch(/✖ couldn't pull sonarqube:26\.12\.0\.136340-community@sha256:94ee.*: net\/http: TLS handshake timeout/);
+    expect(r.out).toContain(`✖ couldn't pull ${SONARQUBE_IMAGE}: net/http: TLS handshake timeout`);
   });
 
   it('issues past one page are all read; past the API limit of 10,000, the rest counted as not read', async () => {
@@ -699,7 +701,7 @@ describe('scanboard tool sonarqube: a scan', () => {
       '-Dsonar.working.directory=/tmp/scannerwork',
     ]);
     expect(JSON.parse(readFileSync(t.results, 'utf8'))).toMatchObject({
-      scanner: '8.5.0.16571',
+      scanner: SONAR_SCANNER_VERSION,
       notAnalyzed: ["C# and VB.NET: the .NET SDK isn't installed (SonarScanner for .NET builds the projects)"],
     });
     expect(r.out).toMatch(/Not analyzed: C# and VB.NET: the \.NET SDK isn't installed/);
@@ -973,7 +975,7 @@ describe('scanboard tool sonarqube: dotnet projects, with SonarScanner for .NET'
     expect(sonarscanner(from).map((c) => c.args[0])).toEqual(['begin']);
     expect(t.did('run', '--rm')).toBe(true);
     expect(r.out).toContain('no dotnet project built: the other files are analyzed without them');
-    expect(JSON.parse(readFileSync(t.results, 'utf8'))).toMatchObject({ scanner: '8.5.0.16571' });
+    expect(JSON.parse(readFileSync(t.results, 'utf8'))).toMatchObject({ scanner: SONAR_SCANNER_VERSION });
     expect(JSON.parse(readFileSync(t.results, 'utf8')).notAnalyzed).toHaveLength(2);
   });
 
