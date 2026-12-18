@@ -447,6 +447,35 @@ by a page, is in no lockfile, so `audit` never saw it, and legacy agency sites a
 - Not done: LibMan's `libman.json` and Bower's `bower.json` (the files they copy are read, which is what ships); a
   library on a CDN loaded by a script, not a tag; the libraries retire.js has no signature for.
 
+### 17. The install posture of node projects, in audit
+
+**Status:** done 2026-12-18 (the third of the notes below): `src/posture.mts`, its findings `audit`'s.
+
+**Why.** The attacks on npm now are malicious releases of real packages, run by their install scripts within hours of
+publishing, more than old CVEs; a project's settings decide whether one runs, and its lockfile whether it installs
+from somewhere no audit can name.
+
+**What was settled.**
+
+- Part of `audit` (the user's choice), not a check of its own: findings `audit-…` with `posture/…` rules, in the
+  `config` area, without `package` (no KEV or EPSS). Read from the project's files, so a project whose package
+  manager is missing still gets them; `mergeAudit` keeps them when every audit failed.
+- Severities: install scripts unrestricted, git or tarball dependencies, registry packages without integrity:
+  medium; no minimum release age, a registry host the project doesn't configure: low; one step lower when only dev
+  dependencies are concerned. One finding per rule and project (per host for registry-host), listing the packages:
+  the board doesn't fill with one per dependency.
+- Only whether an allowlist exists, not what it allows: what it approves is the team's decision.
+- The defaults by version, from each package manager's changelog (2026-12-18): pnpm 10.0 blocks builds, 10.16 has
+  `minimumReleaseAge`, 11.0 defaults it to a day (settings from `pnpm-workspace.yaml` alone); npm 11.10 has
+  `min-release-age`, 11.16 `allowScripts` and `strict-allow-scripts`, 12.0 blocks unapproved scripts and git and
+  remote dependencies; Yarn 4.10 has `npmMinimalAgeGate`, 4.14 defaults `enableScripts: false`, 4.15 the gate to a
+  day; bun has always run only trusted packages' scripts, 1.3 has `minimumReleaseAge`.
+- The version judged: the declared one (`packageManager`, an exact `devEngines.packageManager`), else the one that
+  ran the audit; neither, the settings aren't judged. Only the repository's files: a user's `~/.npmrc` protects one
+  machine.
+- Not done: uv (the same questions for Python: `exclude-newer`, sources other than the index), pnpm's `trustPolicy`,
+  npm 12's `allow-git` and `allow-remote` settings themselves (the lockfile's git and URL entries are the finding).
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |
@@ -486,13 +515,14 @@ today against the cost, and puts first what runs locally and needs no one's deci
    _Why here:_ a blind spot in exactly the legacy sites an agency maintains, with known vulnerabilities in deployed
    code: 2–3 days.
 
-3. **npm supply-chain posture.** The attacks on npm now are malicious releases of real packages, run by install
-   scripts, more than old CVEs. A lockfile and settings check, deterministic and local: dependencies resolved from git,
-   a tarball URL or a non-registry host; entries without `integrity`; packages with install scripts that run without
-   being allowed by name (pnpm's built-dependencies lists, npm's `ignore-scripts`, bun's `trustedDependencies`,
-   yarn's `enableScripts`); no minimum release age set where the package manager offers one. Each a finding with the
-   setting that fixes it, in the `config` area. To settle: its own check or part of `audit`; the severities; what
-   each package manager version supports (a setting it doesn't have is no finding); later, the same for uv.
+3. **npm supply-chain posture.** Done 2026-12-18: milestone 17. The attacks on npm now are malicious releases of real
+   packages, run by install scripts, more than old CVEs. A lockfile and settings check, deterministic and local:
+   dependencies resolved from git, a tarball URL or a non-registry host; entries without `integrity`; packages with
+   install scripts that run without being allowed by name (pnpm's built-dependencies lists, npm's `ignore-scripts`,
+   bun's `trustedDependencies`, yarn's `enableScripts`); no minimum release age set where the package manager offers
+   one. Each a finding with the setting that fixes it, in the `config` area. To settle: its own check or part of
+   `audit`; the severities; what each package manager version supports (a setting it doesn't have is no finding); later,
+   the same for uv.
 
    _Why here:_ local, deterministic, no new tool, aimed at the attacks happening now: 1–2 days.
 

@@ -43,7 +43,8 @@ const pnpmProd: AuditReport = { advisories: { '1102': pnpmAudit.advisories!['110
 
 /** The audit check's result, and the findings report's open ones. */
 const audit = (repo: string) => json(security(repo, 'checks', 'audit.json'));
-const open = (repo: string) => json(security(repo, 'findings.json')).open as { area: string; package?: { version?: string } }[];
+const open = (repo: string) =>
+  json(security(repo, 'findings.json')).open as { area: string; rule?: string; location?: string; package?: { version?: string } }[];
 const configured = (...projects: { type: string; path: string }[]) => config({ checks: ['audit'], projects });
 
 /** A command matched by its first arguments. */
@@ -174,6 +175,47 @@ describe('npm', () => {
     expect(open(repo).every((f) => !f.package?.version)).toBe(true);
   });
 
+  // the install posture (posture.mts): from the project's files, judged for the npm that ran or the one it declares
+  const posture = (name: string) => readFileSync(join(import.meta.dirname, 'samples', 'posture', `${name}.sample`), 'utf8');
+  const cleanNpm = JSON.stringify({ auditReportVersion: 2, vulnerabilities: {}, metadata: { vulnerabilities: {} } });
+
+  it('the install posture: settings and lockfile as audit findings in the config area, the log saying for which npm', async () => {
+    const repo = tempRepo({ 'package.json': posture('package.json'), 'package-lock.json': posture('package-lock.json') });
+    fakeTools(
+      ...npmTools({ all: { stdout: cleanNpm }, prod: { stdout: cleanNpm } }).slice(0, 2),
+      exactly('npm', ['--version'], { stdout: '11.20.0' }),
+    );
+    expect((await scan(repo, ['audit'])).code).toBe(1);
+    expect(audit(repo)).toMatchObject({ status: 'findings', tool: 'npm 11.20.0' });
+    expect(
+      open(repo)
+        .map((f) => `${f.rule} ${f.area} ${f.location}`)
+        .sort(),
+    ).toEqual([
+      'posture/git config package-lock.json:497',
+      'posture/install-scripts config package.json',
+      'posture/release-age config package.json',
+      'posture/tarball config package-lock.json:485',
+    ]);
+    expect(readFileSync(security(repo, 'logs', 'audit.log'), 'utf8')).toContain(
+      'posture of node .: npm 11.20.0 (the one that ran), 4 problem(s)\n',
+    );
+  });
+
+  it('npm missing: the audit fails, the posture stays, judged for the npm the project declares', async () => {
+    const pkg = JSON.stringify({ ...JSON.parse(posture('package.json')), packageManager: 'npm@12.2.3' });
+    const repo = tempRepo({ 'package.json': pkg, 'package-lock.json': posture('package-lock.json'), '.npmrc': 'min-release-age=3\n' });
+    fakeTools();
+    expect((await scan(repo, ['audit'])).code).toBe(2);
+    expect(audit(repo)).toMatchObject({ status: 'error', reason: 'npm not found: spawn npm ENOENT' });
+    // npm 12 blocks install scripts, and min-release-age is set: the lockfile's problems alone
+    expect(
+      open(repo)
+        .map((f) => f.rule)
+        .sort(),
+    ).toEqual(['posture/git', 'posture/tarball']);
+  });
+
   it('npm missing, no JSON, an error report, the production run failing: an error', async () => {
     const repo = tempRepo({ 'package.json': '{}', 'package-lock.json': '{}' });
     const reason = async (handlers: Handler[]) => {
@@ -217,7 +259,18 @@ describe('yarn', () => {
     expect((await scan(repo, ['audit'])).code).toBe(1);
     expect(audit(repo)).toMatchObject({ status: 'findings', target: 'dependencies in yarn.lock', tool: 'yarn 1.22.22' });
     expect(calls().find((c) => c.cmd === 'yarn')!.env).toMatchObject({ COREPACK_ENABLE_DOWNLOAD_PROMPT: '0', YARN_ENABLE_TELEMETRY: '0' });
-    expect(new Set(open(repo).map((f) => f.area))).toEqual(new Set(['prod-dependency', 'dev-dependency']));
+    const posture = (f: { rule?: string }) => !!f.rule?.startsWith('posture/');
+    expect(
+      new Set(
+        open(repo)
+          .filter((f) => !posture(f))
+          .map((f) => f.area),
+      ),
+    ).toEqual(new Set(['prod-dependency', 'dev-dependency']));
+    // yarn 1 runs every dependency's install scripts: the project's posture, judged for the version that ran
+    expect(open(repo).filter(posture)).toEqual([
+      expect.objectContaining({ rule: 'posture/install-scripts', area: 'config', severity: 'medium', location: 'package.json' }),
+    ]);
   });
 
   it('yarn 1 failing: no audit summary in either run; a yarn 2+ lockfile; yarn missing', async () => {

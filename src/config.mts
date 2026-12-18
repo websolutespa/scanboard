@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { isTestProject } from './dotnet.mjs';
 import type { Escalation, Suppression } from './findings.mjs';
+import type { Manifest } from './node-lock.mjs';
 import { byCodeUnit, cutComment, trimEnd } from './text.mjs';
 
 /** settings and suppressions, at the repository root */
@@ -458,6 +459,61 @@ export function repositoryFiles(root: string): string[] {
     return [];
   }
 }
+
+const readOrUndefined = (path: string) => {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return undefined;
+  }
+};
+
+/** The root package.json and each workspace's (yarn's lockfile doesn't tell their dev dependencies apart). */
+export function nodeManifests(dir: string): Manifest[] {
+  const root = readOrUndefined(join(dir, 'package.json'));
+  if (!root) return [];
+  let pkg: Manifest & { workspaces?: string[] | { packages?: string[] } };
+  try {
+    pkg = JSON.parse(root) as typeof pkg;
+  } catch {
+    return [];
+  }
+  const patterns = Array.isArray(pkg.workspaces) ? pkg.workspaces : (pkg.workspaces?.packages ?? []);
+  const folders = new Set<string>();
+  for (const pattern of patterns) {
+    // "packages/*" and "apps/web": what workspaces use; "**" is searched to any depth
+    const parts = pattern.replace(/\/$/, '').split('/');
+    const walk = (base: string, i: number) => {
+      if (i === parts.length) return folders.add(base);
+      const part = parts[i];
+      if (part === '**') {
+        walk(base, i + 1);
+        for (const e of subfolders(base)) walk(join(base, e), i);
+      } else if (part.includes('*')) {
+        const re = new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
+        for (const e of subfolders(base)) if (re.test(e)) walk(join(base, e), i + 1);
+      } else walk(join(base, part), i + 1);
+    };
+    walk(dir, 0);
+  }
+  const workspaces = [...folders].flatMap((f) => {
+    try {
+      return [JSON.parse(readOrUndefined(join(f, 'package.json')) ?? 'null') as Manifest].filter(Boolean);
+    } catch {
+      return [];
+    }
+  });
+  return [pkg, ...workspaces];
+}
+const subfolders = (dir: string) => {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && e.name !== 'node_modules' && !e.name.startsWith('.'))
+      .map((e) => e.name);
+  } catch {
+    return [];
+  }
+};
 
 /** The folder of a project: itself, or for a dotnet solution or project file, the folder it's in. */
 export const projectDir = (p: ProjectSpec) =>

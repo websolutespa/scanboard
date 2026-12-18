@@ -137,6 +137,9 @@ For each, read the flagged code and enough context to decide, and the rule docum
   alike: `cve`, `kev` (known to be exploited: which CVE, since when, `ransomware`) and `epss` (`score`: the
   probability of an exploit in the next 30 days, 0 to 1). They rank the work; they don't say the app is reachable
   that way, which is still yours to check.
+- audit's install posture (rule `posture/…`, area `config`, no `package`): the `details` say what makes it so
+  (the package manager's version and the setting, or the packages concerned, `(dev)` marked) and the `fix` names
+  the setting; the `location` is the settings file, or the lockfile at the first entry concerned.
 - eol: the `title` (what ended, and when), the `fix` (the smallest supported step and the latest), `details` (what
   sets the version: `.nvmrc`, `engines.node`, a `FROM` line, a dependency), the `url` (endoflife.date's page).
 - image: `package` and `fixedIn`; the `details` say which scanner found it (Docker Scout, Trivy or both), list the
@@ -220,6 +223,18 @@ By kind:
   version; a transitive one through the direct dependency that pulls it in (`package.via`) when a release carries the
   fix, else the package manager's override, with the advisory named; never a hand-edited lockfile. Then verify, and any
   check the project's docs ask for after a dependency change.
+- **Install posture (audit, `posture/…`).** A setting in the project's files, never the user's `~/.npmrc`: every
+  clone and CI must get it. Install scripts: turn on the allowlist the `fix` names, then approve only the packages
+  whose install the project needs (a native build such as esbuild, sharp, bcrypt; the details list the candidates
+  for npm), and check that a clean install still builds and the tests pass; a package that needs its script and isn't
+  approved fails at run time, not at install. Release age: add the setting with the value the `fix` suggests; a
+  security fix released this week then needs the package added to the exclusion list the `fix` names, in the same
+  commit as the upgrade. Git, tarball or unconfigured-registry dependencies: replace each with its registry release
+  when one exists (same version, or the closest with a changelog read); a fork or a private package with no registry
+  is an escalation (publishing it to the team's registry is the team's decision). Missing integrity: reinstall the
+  entries named with the project's package manager so it writes their hashes; never hand-edit a lockfile. A version
+  the project pins in `packageManager` is the one judged: a move to a newer package manager is a change of its own,
+  committed and verified apart.
 - **End of life (eol).** A runtime: change the version where the finding says, and everywhere else that sets the same
   runtime (search for it: `.nvmrc`, `engines`, Dockerfiles, CI workflows, `global.json`, hosting config), then
   verify. A range (`"php": "^7.4"`, `engines.node`): widen it only once the project runs on the new version. A base

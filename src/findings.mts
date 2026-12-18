@@ -32,6 +32,7 @@ import {
 import { trivyMisconfigurations, trivySourcePackage, trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
 import { directDependents, fixedFromRange, installedVersions, type NpmAdvisory, type NpmAuditReport, type PackageLock } from './npm.mjs';
 import { isAtOrAbove, type Found, type Vulnerability } from './libraries.mjs';
+import type { PostureProblem, PostureRule } from './posture.mjs';
 import { cweIds } from './owasp.mjs';
 import { normalizeName, type PipAuditReport } from './python.mjs';
 import { byCodeUnit } from './text.mjs';
@@ -1114,6 +1115,8 @@ export interface AuditPart {
   findings: SecurityFinding[];
   /** why this project couldn't be audited (a missing tool or lockfile, a failed run): the others still count */
   problem?: string;
+  /** a node project's install posture (posture.mts): read from its files, so there even when its audit failed */
+  posture?: SecurityFinding[];
 }
 
 /**
@@ -1127,9 +1130,10 @@ export function mergeAudit(parts: AuditPart[]): Pick<CheckResult, 'status' | 're
   const ok = parts.filter((p) => !p.problem);
   const problems = parts.filter((p) => p.problem).map((p) => p.problem!);
   const target = parts.map((p) => p.target).join(', ');
-  if (!ok.length) return { status: 'error', reason: problems.join('; '), target, findings: [] };
+  const posture = parts.flatMap((p) => p.posture ?? []);
+  if (!ok.length) return { status: 'error', reason: problems.join('; '), target, findings: posture };
   const byId = new Map<string, SecurityFinding>();
-  for (const f of ok.flatMap((p) => p.findings)) {
+  for (const f of [...ok.flatMap((p) => p.findings), ...posture]) {
     const seen = byId.get(f.id);
     if (!seen) byId.set(f.id, f);
     else {
@@ -1147,6 +1151,40 @@ export function mergeAudit(parts: AuditPart[]): Pick<CheckResult, 'status' | 're
     report: ok.find((p) => p.report)?.report,
     findings,
   };
+}
+
+// ---------- the install posture of a node project (posture.mts), part of audit
+
+const POSTURE_CWE: Record<PostureRule, string> = {
+  'install-scripts': 'CWE-829', // inclusion of functionality from an untrusted control sphere
+  'release-age': 'CWE-1357', // reliance on insufficiently trustworthy component
+  git: 'CWE-829',
+  tarball: 'CWE-829',
+  integrity: 'CWE-494', // download of code without integrity check
+  'registry-host': 'CWE-829',
+};
+
+/**
+ * A finding per problem of a project (`dir`, its folder): settings and lockfile, in the `config` area. No `package`:
+ * a setting isn't an advisory, so KEV and EPSS don't apply. The ID is the rule and the project's folder (and the host,
+ * for one registry from another), so it stays while the problem does, whatever the packages it lists.
+ */
+export function fromPosture(problems: PostureProblem[], dir: string): SecurityFinding[] {
+  const where = dir === '.' ? '' : `${dir}/`;
+  return problems.map((p) => ({
+    id: idOf('audit', `posture\0${p.rule}\0${dir}${p.key ? `\0${p.key}` : ''}`),
+    check: 'audit',
+    severity: p.severity,
+    area: 'config',
+    rule: `posture/${p.rule}`,
+    title: p.title,
+    location: `${where}${p.file}${p.line ? `:${p.line}` : ''}`,
+    file: `${where}${p.file}`,
+    ...(p.line ? { line: p.line } : {}),
+    fix: p.fix,
+    cwe: [POSTURE_CWE[p.rule]],
+    details: p.details,
+  }));
 }
 
 // ---------- docker scout cves --format sarif

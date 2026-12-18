@@ -10,12 +10,12 @@
  * Exit code: 0 every SBOM written · 2 one couldn't be (the others are still written).
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { loadProjectOrExit, projectDir, type ProjectSpec } from './config.mjs';
+import { loadProjectOrExit, nodeManifests, projectDir, type ProjectSpec } from './config.mjs';
 import { isTestProject, type DotnetListReport } from './dotnet.mjs';
-import { bunProduction, npmProduction, pnpmProduction, yarnProduction, type Manifest } from './node-lock.mjs';
+import { bunProduction, npmProduction, pnpmProduction, yarnProduction } from './node-lock.mjs';
 import type { PackageLock } from './npm.mjs';
 import { isDevRequirements, normalizeName, parsePinned, parsePipfileLock } from './python.mjs';
 import {
@@ -131,53 +131,6 @@ function pythonProduction(dir: string): { keep: (c: CdxComponent) => boolean; so
     source: 'the requirements files that are not dev ones; only their pinned (==) entries: lock them for the rest',
   };
 }
-
-/** The root package.json and each workspace's (yarn's lockfile doesn't tell their dev dependencies apart). */
-function nodeManifests(dir: string): Manifest[] {
-  const root = read(join(dir, 'package.json'));
-  if (!root) return [];
-  let pkg: Manifest & { workspaces?: string[] | { packages?: string[] } };
-  try {
-    pkg = JSON.parse(root) as typeof pkg;
-  } catch {
-    return [];
-  }
-  const patterns = Array.isArray(pkg.workspaces) ? pkg.workspaces : (pkg.workspaces?.packages ?? []);
-  const folders = new Set<string>();
-  for (const pattern of patterns) {
-    // "packages/*" and "apps/web": what workspaces use; "**" is searched to any depth
-    const parts = pattern.replace(/\/$/, '').split('/');
-    const walk = (base: string, i: number) => {
-      if (i === parts.length) return folders.add(base);
-      const part = parts[i];
-      if (part === '**') {
-        walk(base, i + 1);
-        for (const e of subfolders(base)) walk(join(base, e), i);
-      } else if (part.includes('*')) {
-        const re = new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
-        for (const e of subfolders(base)) if (re.test(e)) walk(join(base, e), i + 1);
-      } else walk(join(base, part), i + 1);
-    };
-    walk(dir, 0);
-  }
-  const workspaces = [...folders].flatMap((f) => {
-    try {
-      return [JSON.parse(read(join(f, 'package.json')) ?? 'null') as Manifest].filter(Boolean);
-    } catch {
-      return [];
-    }
-  });
-  return [pkg, ...workspaces];
-}
-const subfolders = (dir: string) => {
-  try {
-    return readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && e.name !== 'node_modules' && !e.name.startsWith('.'))
-      .map((e) => e.name);
-  } catch {
-    return [];
-  }
-};
 
 /** A node project's production packages (node-lock.mts), from the lockfile its package manager wrote. */
 function nodeProduction(dir: string): { keep: (c: CdxComponent) => boolean; source: string } | string {

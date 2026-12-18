@@ -11,6 +11,14 @@
   finding per advisory of each copy, or of each CDN URL however many pages load it, with the version that clears them
   all; CVEs get KEV and EPSS. Every library recognised is in `libraries.json`. A `scanboard.json` that lists
   `"checks"` doesn't gain it: add `"libraries"` (`doctor` says so); `init` adds its launch entry.
+- **The install posture of node projects, in `audit`.** How each node project is set up against a malicious release
+  of a real package, from its own files (no tool, no network, so it stays when the audit fails): every dependency's
+  install scripts running (medium), no minimum release age where the package manager has one (low), dependencies from
+  git or a tarball URL and registry packages without an integrity hash (medium), packages from a host the project
+  doesn't configure as a registry (low); one step lower when only dev dependencies are concerned. Each an `audit`
+  finding in the `config` area (`posture/…` rules), with the setting that fixes it, judged for the package manager's
+  version the project declares, else the one that ran: a setting that version doesn't have is no finding (npm 12,
+  pnpm 11, Yarn 4.15 and bun's defaults are known).
 
 ### Changed
 

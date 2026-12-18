@@ -84,6 +84,7 @@ import {
   loadProjectOrExit,
   projectDir,
   RENAMED_CHECKS,
+  nodeManifests,
   repositoryFiles,
   scannedImages,
   scannerArgs,
@@ -91,6 +92,7 @@ import {
 } from './config.mjs';
 import { collectPins, evaluatePins, loadCatalogue } from './eol.mjs';
 import { loadSignatures, MAX_BYTES, scanFiles } from './libraries.mjs';
+import { nodePosture, type Pm } from './posture.mjs';
 import {
   applyEscalations,
   applySuppressions,
@@ -118,6 +120,7 @@ import {
   fromDotnetAudit,
   fromEol,
   fromLibraries,
+  fromPosture,
   fromNpmAudit,
   fromPipAudit,
   fromSemgrep,
@@ -496,7 +499,7 @@ const runAudit: Runner = async (logFile) => {
   const many = project.projects.length > 1;
   const parts = await Promise.all(
     project.projects.map((p): Promise<AuditPart> => {
-      if (p.type === 'node') return auditNode(p, logFile, many);
+      if (p.type === 'node') return auditNode(p, logFile, many).then((part) => withPosture(p, part, logFile));
       if (p.type === 'python') return auditPython(p, logFile);
       if (p.type === 'php') return auditPhp(p, logFile);
       return auditDotnet(p, logFile);
@@ -504,6 +507,47 @@ const runAudit: Runner = async (logFile) => {
   );
   return mergeAudit(parts);
 };
+
+/** The lockfiles of a node project, in the order auditNode picks one, with their package manager. */
+const NODE_LOCKS: [string, Pm][] = [
+  ['pnpm-lock.yaml', 'pnpm'],
+  ['package-lock.json', 'npm'],
+  ['npm-shrinkwrap.json', 'npm'],
+  ['yarn.lock', 'yarn'],
+  ['bun.lock', 'bun'],
+  ['bun.lockb', 'bun'],
+];
+
+/**
+ * A node project's install posture (posture.mts) added to its audit part: from its files, so there even when the
+ * audit failed. The package manager's version: the one the project declares, else the one that ran the audit.
+ */
+function withPosture(p: ProjectSpec, part: AuditPart, logFile: WriteStream): AuditPart {
+  const dir = projectDir(p);
+  const cwd = join(root, dir);
+  const lock = NODE_LOCKS.find(([file]) => existsSync(join(cwd, file)));
+  if (!lock) return part;
+  const [lockFile, pm] = lock;
+  const ran = /^(npm|pnpm|yarn|bun) (\d+\.\d+\.\d+)/.exec(part.tool ?? '');
+  const read = (file: string) => {
+    try {
+      return readFileSync(join(cwd, file), 'utf8');
+    } catch {
+      return undefined;
+    }
+  };
+  const posture = nodePosture({
+    pm,
+    lockFile,
+    read,
+    ranVersion: ran?.[1] === pm ? ran[2] : undefined,
+    manifests: pm === 'yarn' ? nodeManifests(cwd) : undefined,
+  });
+  logFile.write(
+    `posture of node ${dir}: ${posture.version ? `${pm} ${posture.version} (${posture.versionFrom === 'declared' ? 'declared by the project' : 'the one that ran'})` : `${pm}, its version unknown: the settings not judged`}, ${posture.problems.length} problem(s)\n`,
+  );
+  return { ...part, posture: fromPosture(posture.problems, dir) };
+}
 
 /**
  * A dotnet solution or project: `dotnet restore`, then `dotnet list package --vulnerable --include-transitive`, which

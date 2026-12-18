@@ -12,17 +12,17 @@ known to exploit ahead of the rest), each with its fix. One of them, a local Son
 a section of their own, and never fail a run. A Claude Code skill (`scanboard-fix`) then turns the findings into tested fixes, justified
 suppressions or escalations.
 
-| Check       | Tool                                                                                       | Looks at                                                                                             | Finds                                                                                                                          |
-| ----------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `audit`     | pnpm, npm, yarn or bun's audit · uv + pip-audit · `dotnet list package` · `composer audit` | each project's lockfile or packages                                                                  | published advisories for the dependencies, production and dev told apart                                                       |
-| `eol`       | endoflife.date                                                                             | runtimes, frameworks, base images                                                                    | Node, Python, PHP, .NET; Laravel, Drupal, Next.js, Django, Umbraco…; base images past (or within 90 days of) their end of life |
-| `libraries` | retire.js's signatures                                                                     | JavaScript files and pages: copies in `wwwroot/lib`, `public/`, a theme; `<script src>` from a CDN   | jQuery, Bootstrap, AngularJS, Moment.js… that no lockfile lists, with their known vulnerabilities                              |
-| `image`     | Docker Scout (when installed) and Trivy (in Docker)                                        | the built image                                                                                      | CVEs in OS packages and every npm, PyPI or NuGet package the image ships, the two scanners' findings as one list               |
-| `secrets`   | gitleaks                                                                                   | git history, working tree, image                                                                     | secrets outside `.env*`: committed, in build output or logs, baked into the image                                              |
-| `iac`       | Trivy (in Docker)                                                                          | Dockerfiles, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM, Ansible        | misconfigurations: a container running as root or privileged, a public bucket, a security group open to the internet…          |
-| `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles, GitHub Actions workflows                                                   | insecure patterns and configuration, from the registry rulesets                                                                |
-| `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it); GitHub Actions workflows | vulnerable data flows: injection, unsafe file or network use, …; code quality (dead code, likely bugs) as quality findings     |
-| `sonarqube` | SonarQube Community Build (in Docker)                                                      | the sources; C# and VB.NET by building the dotnet projects                                           | code quality and security issues: reliability bugs, maintainability issues, vulnerabilities, complexity, duplication, debt     |
+| Check       | Tool                                                                                       | Looks at                                                                                             | Finds                                                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `audit`     | pnpm, npm, yarn or bun's audit · uv + pip-audit · `dotnet list package` · `composer audit` | each project's lockfile or packages; a node project's install settings                               | published advisories for the dependencies, production and dev told apart; install scripts and sources left open to a malicious release |
+| `eol`       | endoflife.date                                                                             | runtimes, frameworks, base images                                                                    | Node, Python, PHP, .NET; Laravel, Drupal, Next.js, Django, Umbraco…; base images past (or within 90 days of) their end of life         |
+| `libraries` | retire.js's signatures                                                                     | JavaScript files and pages: copies in `wwwroot/lib`, `public/`, a theme; `<script src>` from a CDN   | jQuery, Bootstrap, AngularJS, Moment.js… that no lockfile lists, with their known vulnerabilities                                      |
+| `image`     | Docker Scout (when installed) and Trivy (in Docker)                                        | the built image                                                                                      | CVEs in OS packages and every npm, PyPI or NuGet package the image ships, the two scanners' findings as one list                       |
+| `secrets`   | gitleaks                                                                                   | git history, working tree, image                                                                     | secrets outside `.env*`: committed, in build output or logs, baked into the image                                                      |
+| `iac`       | Trivy (in Docker)                                                                          | Dockerfiles, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM, Ansible        | misconfigurations: a container running as root or privileged, a public bucket, a security group open to the internet…                  |
+| `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles, GitHub Actions workflows                                                   | insecure patterns and configuration, from the registry rulesets                                                                        |
+| `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it); GitHub Actions workflows | vulnerable data flows: injection, unsafe file or network use, …; code quality (dead code, likely bugs) as quality findings             |
+| `sonarqube` | SonarQube Community Build (in Docker)                                                      | the sources; C# and VB.NET by building the dotnet projects                                           | code quality and security issues: reliability bugs, maintainability issues, vulnerabilities, complexity, duplication, debt             |
 
 It's a developer tool, run when you choose (before a push, after a dependency update), not a CI gate. A full run
 takes as long as the slowest check: Semgrep, CodeQL or SonarQube, a few minutes. It finds known kinds of problems: a clean board
@@ -406,6 +406,31 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
 --save-text-lockfile` writes the text one). Their fixes name the version, the direct dependency that pulls a
     package in, or a `resolutions` (yarn) or `overrides` (bun) entry. The same advisory on the same package has the
     same finding ID with any of the four.
+  - **node, the install posture:** how the project is set up against the attacks on npm now, a malicious release of a
+    real package run by its install script within hours of publishing. Read from the project's own files, with no
+    tool and no network, so it's there even when the audit itself fails. One finding per problem and project, in
+    the `config` area (rule `posture/…`, no KEV or EPSS: they aren't advisories), each with the setting that fixes it:
+    - `posture/install-scripts` (medium): every dependency's install scripts run. Not with pnpm 10 or later, Yarn
+      4.14 or later, npm 12 or later (only what an allowlist approves) or bun (its trusted list), unless a setting
+      allows them all (`dangerouslyAllowAllBuilds`, `dangerously-allow-all-scripts`, `enableScripts: true`); with
+      older ones unless `ignore-scripts`, `strict-allow-scripts` (npm 11.16+) or an allowlist stops them. The
+      details list the packages `package-lock.json` says have install scripts.
+    - `posture/release-age` (low): no minimum release age, where the version has one: npm 11.10+ `min-release-age`,
+      pnpm 10.16+ `minimumReleaseAge` (a day by default from pnpm 11), Yarn 4.10+ `npmMinimalAgeGate` (a day by
+      default from 4.15), bun 1.3+ `minimumReleaseAge`.
+    - From the lockfile: `posture/git` and `posture/tarball` (medium), dependencies from git or a tarball URL;
+      `posture/integrity` (medium), registry packages without an integrity hash (Yarn's packages for other
+      platforms, never downloaded, excepted); `posture/registry-host` (low), packages from a host the project doesn't
+      configure as a registry (in `.npmrc`, `.yarnrc`, `.yarnrc.yml` or `bunfig.toml`), one finding per host.
+      One step lower (medium to low, low to note) when only dev dependencies are concerned; the location is the
+      first entry's line.
+
+    The settings are judged for the package manager's version the project declares (`packageManager`, an exact
+    `devEngines.packageManager`), else the one that ran the audit; with neither, they aren't (the audit log says so).
+    A setting a version doesn't have is no finding. Only the repository's files count (`.npmrc`,
+    `pnpm-workspace.yaml` and pnpm 10's `pnpm` field, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`): a setting in
+    your own `~/.npmrc` or an environment variable protects one machine, not every clone or CI.
+
   - **python:** uv makes a fully pinned list, pip-audit audits it without resolving anything
     (`--no-deps --disable-pip`). From `uv.lock`: `uv export` with all groups, and without them for production;
     from `Pipfile.lock`: its `default` and `develop` sections, read directly; from requirements files and a plain

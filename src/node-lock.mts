@@ -62,7 +62,7 @@ export function npmProduction(lock: PackageLock): Set<string> {
 // ---------- pnpm-lock.yaml
 
 /** "react-dom@18.2.0(react@18.2.0)" or "/@scope/a@1.0.0" → [name, version] */
-function pnpmId(key: string): [string, string] {
+export function pnpmId(key: string): [string, string] {
   const base = before(key.replace(/^\//, ''), '(');
   const at = base.lastIndexOf('@');
   return at > 0 ? [base.slice(0, at), base.slice(at + 1)] : [base, ''];
