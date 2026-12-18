@@ -135,7 +135,7 @@ describe('pnpm', () => {
     fakeTools();
     const r = await scan(repo, ['audit']);
     expect(r.code).toBe(0);
-    expect(audit(repo)).toMatchObject({ status: 'skipped', reason: 'no node, python, dotnet or php project found' });
+    expect(audit(repo)).toMatchObject({ status: 'skipped', reason: 'no node, python, dotnet, php or wordpress project found' });
   });
 });
 

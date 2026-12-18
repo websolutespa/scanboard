@@ -18,6 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DotnetListReport } from './dotnet.mjs';
 import { normalizeName } from './python.mjs';
+import type { WpSite } from './wordpress.mjs';
 
 export const SYFT_VERSION = '1.57.2';
 /** pinned by digest, the same on Docker Hub and ghcr.io/anchore/syft: `pnpm pins` moves it, as TRIVY_IMAGE (trivy.mts) */
@@ -66,7 +67,7 @@ export function checkBom(bom: unknown): CdxBom | string {
 
 /** The project an SBOM describes: its name and version from its manifest, else its folder's name. */
 export interface SbomSubject {
-  type: 'node' | 'python' | 'php' | 'dotnet';
+  type: 'node' | 'python' | 'php' | 'dotnet' | 'wordpress';
   name: string;
   version?: string;
   /** its direct production dependencies, by name */
@@ -106,7 +107,7 @@ export function subjectOf(type: SbomSubject['type'], manifest: string | undefine
 const PURL_TYPE = { node: 'npm', python: 'pypi', php: 'composer', dotnet: 'nuget' } as const;
 
 /** pkg:npm/%40scope/name@1.0.0, pkg:composer/vendor/name, pkg:pypi/name@1.0 */
-export function purlOf(type: SbomSubject['type'], name: string, version?: string): string {
+export function purlOf(type: keyof typeof PURL_TYPE, name: string, version?: string): string {
   const path =
     type === 'node' && name.startsWith('@')
       ? `%40${name.slice(1)}`
@@ -130,12 +131,13 @@ const ROOT_REF = 'project';
 export function finishBom(
   bom: CdxBom,
   subject: SbomSubject,
-  opts: { keep?: (c: CdxComponent) => boolean; scanboardVersion: string; now: Date },
+  opts: { keep?: (c: CdxComponent) => boolean; scanboardVersion: string; now: Date; selfListed?: boolean },
 ): CdxBom {
   const norm = (name: string) => (subject.type === 'python' ? normalizeName(name) : name);
   const key = (c: CdxComponent) => norm(c.group ? `${c.group}/${c.name}` : c.name);
-  // the project itself: npm's lockfile and yarn 4's list it (as 0.0.0-use.local), uv.lock too
-  const self = norm(subject.name);
+  // the project itself: npm's lockfile and yarn 4's list it (as 0.0.0-use.local), uv.lock too; `selfListed: false`
+  // for a list that can't have it (a WordPress site in a folder named wordpress isn't its core)
+  const self = opts.selfListed === false ? undefined : norm(subject.name);
   const components = (bom.components ?? []).filter((c) => c.type !== 'file' && key(c) !== self && (opts.keep?.(c) ?? true));
   const kept = new Set(components.map((c) => c['bom-ref']).filter(Boolean));
   const direct = new Set(subject.direct.map(norm));
@@ -173,8 +175,44 @@ function projectComponent(s: SbomSubject): CdxComponent {
     type: 'application',
     name: s.name,
     ...(s.version ? { version: s.version } : {}),
-    purl: purlOf(s.type, s.name, s.version),
+    // a WordPress site has no package of its own, so no purl
+    ...(s.type !== 'wordpress' ? { purl: purlOf(s.type, s.name, s.version) } : {}),
   };
+}
+
+/**
+ * A WordPress site's SBOM (wordpress.mts): core, with WordPress's CPE (no purl type exists for WordPress: a generic
+ * one), and each plugin, must-use plugin and theme by its slug, its kind and file as properties, at its header's
+ * version. All of them the site's direct dependencies: WordPress loads them itself.
+ */
+export function wordpressBom(site: WpSite, subject: SbomSubject, opts: { scanboardVersion: string; now: Date }): CdxBom {
+  const components: CdxComponent[] = [];
+  if (site.core)
+    components.push({
+      'bom-ref': 'wordpress',
+      type: 'framework',
+      name: 'wordpress',
+      version: site.core.version,
+      cpe: `cpe:2.3:a:wordpress:wordpress:${site.core.version}:*:*:*:*:*:*:*`,
+      purl: `pkg:generic/wordpress@${encodeURIComponent(site.core.version)}`,
+    });
+  for (const e of site.extensions)
+    components.push({
+      'bom-ref': `wordpress-${e.kind}:${e.slug}`,
+      type: 'library',
+      name: e.slug,
+      ...(e.version ? { version: e.version } : {}),
+      ...(e.name !== e.slug ? { description: e.name } : {}),
+      properties: [
+        { name: 'scanboard:wordpress:kind', value: e.kind },
+        { name: 'scanboard:wordpress:file', value: e.file },
+      ],
+    });
+  return finishBom(
+    { bomFormat: 'CycloneDX', specVersion: SPEC_VERSION, version: 1, components },
+    { ...subject, direct: components.map((c) => c.name) },
+    { ...opts, selfListed: false },
+  );
 }
 
 /**

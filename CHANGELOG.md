@@ -19,8 +19,21 @@
   finding in the `config` area (`posture/…` rules), with the setting that fixes it, judged for the package manager's
   version the project declares, else the one that ran: a setting that version doesn't have is no finding (npm 12,
   pnpm 11, Yarn 4.15 and bun's defaults are known).
+- **WordPress outside Composer: a `wordpress` project type.** A folder with `wp-includes/version.php`, or with plugins
+  or themes in `wp-content/`, is a WordPress site. `eol` checks core's version from `wp-includes/version.php`, and
+  also whether it's behind its line's latest release (`eol/wordpress/behind`, medium: WordPress gives every line from
+  4.7 its security fixes only as that line's next release; core in Composer too). `audit` lists core, plugins,
+  must-use plugins and themes from their headers, in its log, and reports them as not checked: there's no
+  WordPress vulnerability feed yet, so a site is never reported clean (a repository with nothing else: `audit`
+  skipped, saying why). `sbom` writes the site's: core by its CPE, plugins and themes by slug. Nothing leaves the
+  machine. Core's folders (`wp-admin`, `wp-includes`) hold no projects (core's bundled `composer.json` isn't one)
+  and `libraries` leaves them out: the libraries WordPress bundles go with core's update.
 
 ### Changed
+
+- A repository with WordPress in it and no `"projects"` in `scanboard.json` now has a `wordpress` project, and its
+  defaults: CodeQL skips `wp-admin`, `wp-includes` and the uploads (fewer findings from core's scripts), Semgrep adds
+  `p/php`. A `scanboard.json` that lists `"projects"` doesn't gain it: `doctor` says so.
 
 - The scanners' images: Trivy 0.77.0 (was 0.76.2) for `image` and `iac`, the same findings on this repository;
   SonarQube 26.12.0.136340's image as Docker rebuilt it (same version, a newer base image).

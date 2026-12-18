@@ -68,7 +68,7 @@ export const RENAMED_CHECKS: Record<string, (typeof ALL_CHECKS)[number]> = { sco
 export const IMAGE_SCANNERS = ['scout', 'trivy'] as const;
 export type ImageScanner = (typeof IMAGE_SCANNERS)[number];
 
-export const PROJECT_TYPES = ['node', 'python', 'dotnet', 'php'] as const;
+export const PROJECT_TYPES = ['node', 'python', 'dotnet', 'php', 'wordpress'] as const;
 export type ProjectType = (typeof PROJECT_TYPES)[number];
 /** A project in the repository: its type, and its folder (`.` for the root), or for dotnet a solution or project file. */
 export interface ProjectSpec {
@@ -400,22 +400,34 @@ const PHP_MARKER = /^composer\.json$/;
 const PYTHON_MARKER = /^(pyproject\.toml|uv\.lock|Pipfile|Pipfile\.lock|setup\.py|requirements[\w.-]*\.txt)$/;
 const SOLUTION = /\.slnx?$/;
 const DOTNET_PROJECT = /\.(cs|fs|vb)proj$/;
+/** a WordPress site's folder: the one with wp-includes/version.php, or with wp-content/ and plugins or themes in it */
+const WORDPRESS_MARKER = /^(?:(.+)\/)?(?:wp-includes\/version\.php|wp-content\/(?:plugins|mu-plugins|themes)\/.+)$/;
 
 /**
  * The projects in a repository, from the paths of the files git sees (so nothing git-ignored: no node_modules, .venv,
  * bin). node: a folder with package.json; python: a folder with pyproject.toml, uv.lock, a Pipfile, setup.py or
  * requirements files (also a requirements/ folder of them); php: a folder with composer.json; a folder of one of these
  * types inside another of the same type is part of it (a workspace package, a sub-package, a path repository). dotnet: each solution, and each project file no solution in its
- * folder or above covers. Sorted by path, then type.
+ * folder or above covers. wordpress: a folder with wp-includes/version.php, or with plugins or themes in wp-content/
+ * (WordPress installed by hand or by its own updater: in Composer, roots/wordpress or wpackagist, it's a php project);
+ * nothing in its core (wp-admin, wp-includes: the libraries WordPress bundles) is a project of its own. Sorted by
+ * path, then type.
  */
 export function detectProjects(files: string[]): ProjectSpec[] {
-  const dirs: Record<'node' | 'python' | 'php', Set<string>> = { node: new Set(), python: new Set(), php: new Set() };
+  const dirs: Record<'node' | 'python' | 'php' | 'wordpress', Set<string>> = {
+    node: new Set(),
+    python: new Set(),
+    php: new Set(),
+    wordpress: new Set(),
+  };
   const solutions: string[] = [];
   const projectFiles: string[] = [];
   for (const raw of files) {
     const f = normalizePath(raw);
     const dir = posix.dirname(f) === '.' ? '.' : posix.dirname(f);
     const name = posix.basename(f);
+    const wp = WORDPRESS_MARKER.exec(f);
+    if (wp) dirs.wordpress.add(wp[1] ?? '.');
     if (NODE_MARKER.test(name)) dirs.node.add(dir);
     else if (PYTHON_MARKER.test(name)) dirs.python.add(dir);
     else if (PHP_MARKER.test(name)) dirs.php.add(dir);
@@ -433,17 +445,25 @@ export function detectProjects(files: string[]): ProjectSpec[] {
     return kept;
   };
   const solutionDirs = solutions.map((s) => (posix.dirname(s) === '.' ? '.' : posix.dirname(s)));
+  const sites = outermost(dirs.wordpress);
+  const core = sites.flatMap(wordpressCore);
   const found: ProjectSpec[] = [
     ...outermost(dirs.node).map((path) => ({ type: 'node' as const, path })),
     ...outermost(dirs.python).map((path) => ({ type: 'python' as const, path })),
     ...outermost(dirs.php).map((path) => ({ type: 'php' as const, path })),
+    ...sites.map((path) => ({ type: 'wordpress' as const, path })),
     ...solutions.map((path) => ({ type: 'dotnet' as const, path })),
     ...projectFiles
       .filter((p) => !solutionDirs.some((d) => covers(d, posix.dirname(p) === '.' ? '.' : posix.dirname(p))))
       .map((path) => ({ type: 'dotnet' as const, path })),
   ];
-  return found.sort((a, b) => a.path.localeCompare(b.path) || a.type.localeCompare(b.type));
+  return found
+    .filter((p) => !core.some((c) => covers(c, projectDir(p))))
+    .sort((a, b) => a.path.localeCompare(b.path) || a.type.localeCompare(b.type));
 }
+
+/** A WordPress site's core folders (`dir`: the site's): WordPress's own code and the libraries it bundles. */
+export const wordpressCore = (dir: string) => ['wp-admin', 'wp-includes'].map((x) => (dir === '.' ? x : `${dir}/${x}`));
 
 /** The files git sees in the repository (tracked, and untracked but not ignored); outside git, the root's own files. */
 export function repositoryFiles(root: string): string[] {
@@ -602,6 +622,11 @@ export function defaultsFor(
       areas.scripts.push(under('scripts/'));
       areas.tests.push(under('tests/'), under('test/'));
       pathsIgnore.push(under('vendor'));
+      semgrep.push('p/php');
+    } else if (p.type === 'wordpress') {
+      // the site's own code is in wp-content; core (wp-admin, wp-includes) and the uploads aren't the project's
+      areas.app.push(under('wp-content/'));
+      pathsIgnore.push(...wordpressCore(dir), under('wp-content/uploads'), under('**/node_modules'));
       semgrep.push('p/php');
     } else {
       areas.app.push(dir === '.' ? './' : `${dir}/`);

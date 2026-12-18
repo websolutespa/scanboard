@@ -284,8 +284,8 @@ const STATUS_LABEL: Record<CheckEntry['status'], string> = {
 
 const METHOD: Record<Check, string> = {
   audit:
-    "Known vulnerabilities in each project's dependencies, from its package manager's audit (npm, pnpm, yarn, bun, pip-audit with OSV, dotnet list package, composer audit), production and development dependencies told apart; and each node project's install posture: whether every dependency's install scripts run, whether a minimum release age is set, and dependencies from git, a tarball URL or an unconfigured registry, or without an integrity hash.",
-  eol: 'Runtimes, frameworks and base images past or near their end of life (endoflife.date), as the projects and the Dockerfile pin them.',
+    "Known vulnerabilities in each project's dependencies, from its package manager's audit (npm, pnpm, yarn, bun, pip-audit with OSV, dotnet list package, composer audit), production and development dependencies told apart; and each node project's install posture: whether every dependency's install scripts run, whether a minimum release age is set, and dependencies from git, a tarball URL or an unconfigured registry, or without an integrity hash. A WordPress site's core, plugins and themes are listed but not checked: no vulnerability feed for them yet.",
+  eol: "Runtimes, frameworks and base images past or near their end of life (endoflife.date), as the projects and the Dockerfile pin them; WordPress core also when behind its release line's latest version, which carries that line's security fixes.",
   libraries:
     "Front-end libraries no lockfile lists (a jQuery copied into the site, a library a page loads from a CDN), recognised by retire.js's signatures, with their known vulnerabilities.",
   image:

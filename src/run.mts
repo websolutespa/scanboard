@@ -88,11 +88,13 @@ import {
   repositoryFiles,
   scannedImages,
   scannerArgs,
+  wordpressCore,
   type ProjectSpec,
 } from './config.mjs';
 import { collectPins, evaluatePins, loadCatalogue } from './eol.mjs';
 import { loadSignatures, MAX_BYTES, scanFiles } from './libraries.mjs';
 import { nodePosture, type Pm } from './posture.mjs';
+import { siteSummary, wordpressSite } from './wordpress.mjs';
 import {
   applyEscalations,
   applySuppressions,
@@ -502,6 +504,7 @@ const runAudit: Runner = async (logFile) => {
       if (p.type === 'node') return auditNode(p, logFile, many).then((part) => withPosture(p, part, logFile));
       if (p.type === 'python') return auditPython(p, logFile);
       if (p.type === 'php') return auditPhp(p, logFile);
+      if (p.type === 'wordpress') return Promise.resolve(auditWordpress(p, logFile));
       return auditDotnet(p, logFile);
     }),
   );
@@ -597,6 +600,37 @@ async function auditDotnet(p: ProjectSpec, logFile: WriteStream): Promise<AuditP
   const findings = fromDotnetAudit(vulns, isTest, rel, osv, label);
   const sdk = await run('dotnet', ['--version']);
   return { project: label, target, tool: sdk.status === 0 ? `.NET SDK ${sdk.out}` : undefined, report: rel(reportFile), findings };
+}
+
+/**
+ * A WordPress site (wordpress.mts): its core, plugins and themes listed in the log, none checked for vulnerabilities:
+ * scanboard has no WordPress vulnerability feed yet, so the part says so (unchecked), never clean. Core's release is
+ * eol's (wp-includes/version.php against endoflife.date).
+ */
+function auditWordpress(p: ProjectSpec, logFile: WriteStream): AuditPart {
+  const dir = projectDir(p);
+  const label = `wordpress ${dir}`;
+  const read = (f: string) => {
+    try {
+      return readFileSync(join(root, f), 'utf8');
+    } catch {
+      return undefined;
+    }
+  };
+  const site = wordpressSite(
+    dir,
+    repositoryFiles(root).map((f) => f.replace(/\\/g, '/')),
+    read,
+  );
+  const summary = siteSummary(site);
+  logFile.write(`${label}: ${summary}\n`);
+  for (const e of site.extensions) logFile.write(`  ${e.kind} ${e.slug} ${e.version ?? '(no version)'} (${e.file})\n`);
+  return {
+    project: label,
+    target: `WordPress at ${dir}: ${summary}`,
+    findings: [],
+    unchecked: `${label}: core, plugins and themes not checked for vulnerabilities (no WordPress vulnerability feed yet; eol checks core's release)`,
+  };
 }
 
 /**
@@ -1434,9 +1468,12 @@ const runLibraries: Runner = async (logFile) => {
   const loaded = await loadSignatures(join(out, 'libraries-signatures.json'));
   if (typeof loaded === 'string') return { status: 'error', reason: loaded, target, findings: [] };
   const data = project.dataInProject?.replace(/\/$/, '');
+  // a WordPress site's core bundles its libraries, updated with it: eol says when core is behind
+  const core = project.projects.filter((p) => p.type === 'wordpress').flatMap((p) => wordpressCore(projectDir(p)));
+  const under = (f: string, dir: string) => f === dir || f.startsWith(`${dir}/`);
   const files = repositoryFiles(root)
     .map((f) => f.replace(/\\/g, '/'))
-    .filter((f) => !(data && (f === data || f.startsWith(`${data}/`))) && !/(^|\/)node_modules\//.test(f));
+    .filter((f) => !(data && under(f, data)) && !/(^|\/)node_modules\//.test(f) && !core.some((c) => under(f, c)));
   const scan = await scanFiles(
     files,
     (f) => {

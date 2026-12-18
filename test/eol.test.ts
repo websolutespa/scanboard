@@ -508,3 +508,52 @@ describe('workspace packages', () => {
     expect(frameworks(pins)).toEqual(['nextjs 13.5.6 apps/web/package.json:4']);
   });
 });
+
+describe('WordPress core', () => {
+  const wp: Record<string, string> = {
+    'site/wp-includes/version.php': "<?php\n/**\n * The WordPress version string.\n */\n$wp_version = '6.8.2';\n",
+    'old/wp-includes/version.php': "<?php\n$wp_version = '4.6.1';\n",
+    'current/wp-includes/version.php': "<?php\n$wp_version = '7.1.5';\n",
+    'bedrock/composer.json': JSON.stringify({ require: { 'roots/wordpress': '^6.4' } }, null, 2),
+    'bedrock/composer.lock': JSON.stringify({ packages: [{ name: 'roots/wordpress', version: '6.4.3' }] }),
+    'docker/Dockerfile': 'FROM wordpress:6.4-apache\n',
+  };
+  const wpProjects: ProjectSpec[] = [
+    { type: 'wordpress', path: 'site' },
+    { type: 'wordpress', path: 'old' },
+    { type: 'wordpress', path: 'current' },
+    { type: 'php', path: 'bedrock' },
+  ];
+  const wpPins = collectPins(wpProjects, Object.keys(wp), (f) => wp[f], catalogue);
+  const wpFindings = fromEol(evaluatePins(wpPins, catalogue, TODAY));
+
+  it("a wordpress project's wp-includes/version.php is a pin, as Composer's roots/wordpress and an image's tag are", () => {
+    expect(wpPins.map((p) => `${p.product} ${p.version} ${p.file}:${p.line ?? ''} ${p.what} ${p.kind}`)).toEqual([
+      'wordpress 6.8.2 site/wp-includes/version.php:5 WordPress core framework',
+      'wordpress 4.6.1 old/wp-includes/version.php:2 WordPress core framework',
+      'wordpress 7.1.5 current/wp-includes/version.php:2 WordPress core framework',
+      'wordpress 6.4.3 bedrock/composer.json:3 roots/wordpress framework',
+      'wordpress 6.4 docker/Dockerfile:1 FROM wordpress:6.4-apache image',
+    ]);
+    expect(wpPins[0].package).toEqual({ name: 'wordpress', version: '6.8.2', ecosystem: 'wordpress', purl: 'pkg:generic/wordpress@6.8.2' });
+  });
+
+  it("behind its line's latest release: a finding of its own; a line past its end of life: the usual one; an image's tag: none", () => {
+    expect(wpFindings.map((f) => `${f.id} ${f.severity} ${f.rule} ${f.location} · ${f.title}`)).toEqual([
+      'eol-ed39e309 medium eol/wordpress/behind site/wp-includes/version.php:5 · WordPress 6.8.2 is behind 6.8.13, the latest 6.8 release',
+      'eol-8b7b40a2 high eol/wordpress old/wp-includes/version.php:2 · WordPress 4.6 reached its end of life on 2025-07-31',
+      'eol-dd089b5f medium eol/wordpress/behind bedrock/composer.json:3 · WordPress 6.4.3 is behind 6.4.15, the latest 6.4 release',
+    ]);
+    const [behind, , composer] = wpFindings;
+    expect(behind).toMatchObject({
+      area: 'prod-dependency',
+      package: { name: 'wordpress', version: '6.8.2', fixedIn: '6.8.13', purl: 'pkg:generic/wordpress@6.8.2' },
+      cwe: ['CWE-1395'],
+      fix: "Update to WordPress 6.8.13 (wp core update --minor, or Dashboard → Updates, and commit it: WordPress doesn't update itself in a git checkout) and check the site; later, plan the move to WordPress 7.1, the newest release.",
+      details: "WordPress core 6.8.2; WordPress delivers each line's security fixes only as that line's next release · wordpress site",
+    });
+    expect(composer.fix).toMatch(
+      /^Update to WordPress 6\.4\.15 \(composer update roots\/wordpress, with its version constraint allowing it\)/,
+    );
+  });
+});

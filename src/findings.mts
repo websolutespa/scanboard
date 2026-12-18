@@ -1046,7 +1046,13 @@ const releaseName = (r: EolRelease) => `${r.name}${r.codename ? ` (${r.codename}
  */
 export function fromEol(hits: EolHit[]): SecurityFinding[] {
   const byId = new Map<string, SecurityFinding>();
-  for (const { pin, product, release, status, step, latest } of hits) {
+  for (const hit of hits) {
+    const { pin, product, release, status, step, latest } = hit;
+    if (status === 'behind') {
+      const finding = behindFinding(hit);
+      byId.set(finding.id, finding);
+      continue;
+    }
     const id = idOf('eol', `${product.name}\0${release.name}\0${pin.file}`);
     const severity: Severity = status === 'ended' ? (pin.secondary ? 'medium' : 'high') : pin.secondary ? 'note' : 'low';
     const seen = byId.get(id);
@@ -1101,6 +1107,47 @@ export function fromEol(hits: EolHit[]): SecurityFinding[] {
   return [...byId.values()];
 }
 
+/**
+ * A version behind its line's latest (BEHIND_PRODUCTS: WordPress), whose security fixes come only as that release:
+ * medium (low for a dev pin), as the security releases it lacks aren't named. Its own ID: the line, the file and
+ * "behind", so it stays while the site keeps falling behind and is gone once updated.
+ */
+function behindFinding({ pin, product, release, latest }: EolHit): SecurityFinding {
+  const id = idOf('eol', `${product.name}\0${release.name}\0${pin.file}\0behind`);
+  const newest = release.latest!;
+  const composer = pin.package?.ecosystem === 'packagist';
+  const how = composer
+    ? `composer update ${pin.what}, with its version constraint allowing it`
+    : product.name === 'wordpress'
+      ? "wp core update --minor, or Dashboard → Updates, and commit it: WordPress doesn't update itself in a git checkout"
+      : `change ${pin.what} in ${pin.file}`;
+  const further =
+    latest && latest.name !== release.name ? `; later, plan the move to ${product.label} ${latest.name}, the newest release` : '';
+  return {
+    id,
+    check: 'eol',
+    severity: pin.secondary ? 'low' : 'medium',
+    area: pin.secondary ? 'dev-dependency' : 'prod-dependency',
+    rule: `eol/${product.name}/behind`,
+    title: `${product.label} ${pin.version} is behind ${newest}, the latest ${releaseName(release)} release`,
+    location: pin.line ? `${pin.file}:${pin.line}` : pin.file,
+    file: pin.file,
+    line: pin.line,
+    package: pin.package ? { ...pin.package, fixedIn: newest } : undefined,
+    fix: `Update to ${product.label} ${newest} (${how}) and check the site${further}.`,
+    fixable: false,
+    url: `https://endoflife.date/${product.name}`,
+    cwe: ['CWE-1395'], // dependency on vulnerable third-party component
+    details: [
+      `${pin.what} ${pin.version}; ${product.label} delivers each line's security fixes only as that line's next release`,
+      pin.secondary ? 'dev or test only' : '',
+      pin.project ?? '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  };
+}
+
 // ---------- audit: one part per project, merged into the one check
 
 /** One project's audit: its findings, or why it couldn't be audited. */
@@ -1115,6 +1162,8 @@ export interface AuditPart {
   findings: SecurityFinding[];
   /** why this project couldn't be audited (a missing tool or lockfile, a failed run): the others still count */
   problem?: string;
+  /** what of this project no audit covers, and why (a WordPress site's plugins: no feed): not a failure, never clean */
+  unchecked?: string;
   /** a node project's install posture (posture.mts): read from its files, so there even when its audit failed */
   posture?: SecurityFinding[];
 }
@@ -1122,16 +1171,18 @@ export interface AuditPart {
 /**
  * The audit check from its parts. The same finding from two projects (same ID: same advisory and package) is one, a
  * production dependency if either says so. A part with a problem doesn't hide the others' findings: the check fails
- * only when no part could be audited, and otherwise carries the problems as its reason.
+ * only when no part could be audited, and otherwise carries the problems as its reason. A part left unchecked goes in
+ * the reason too; when no part was checked and none failed, the check is skipped, never clean.
  */
 export function mergeAudit(parts: AuditPart[]): Pick<CheckResult, 'status' | 'reason' | 'target' | 'tool' | 'report' | 'findings'> {
   if (!parts.length)
-    return { status: 'skipped', reason: 'no node, python, dotnet or php project found', target: 'dependencies', findings: [] };
-  const ok = parts.filter((p) => !p.problem);
+    return { status: 'skipped', reason: 'no node, python, dotnet, php or wordpress project found', target: 'dependencies', findings: [] };
+  const ok = parts.filter((p) => !p.problem && !p.unchecked);
   const problems = parts.filter((p) => p.problem).map((p) => p.problem!);
+  const reasons = [...problems, ...parts.filter((p) => p.unchecked && !p.problem).map((p) => p.unchecked!)];
   const target = parts.map((p) => p.target).join(', ');
   const posture = parts.flatMap((p) => p.posture ?? []);
-  if (!ok.length) return { status: 'error', reason: problems.join('; '), target, findings: posture };
+  if (!ok.length) return { status: problems.length ? 'error' : 'skipped', reason: reasons.join('; '), target, findings: posture };
   const byId = new Map<string, SecurityFinding>();
   for (const f of [...ok.flatMap((p) => p.findings), ...posture]) {
     const seen = byId.get(f.id);
@@ -1145,7 +1196,7 @@ export function mergeAudit(parts: AuditPart[]): Pick<CheckResult, 'status' | 're
   const tools = [...new Set(ok.map((p) => p.tool).filter(Boolean))];
   return {
     status: findings.length ? 'findings' : 'clean',
-    reason: problems.length ? problems.join('; ') : undefined,
+    reason: reasons.length ? reasons.join('; ') : undefined,
     target,
     tool: tools.length ? tools.join(', ') : undefined,
     report: ok.find((p) => p.report)?.report,

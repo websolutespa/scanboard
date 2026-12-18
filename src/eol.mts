@@ -13,8 +13,11 @@
  *   `packages` in pnpm-workspace.yaml): Next.js is often in `apps/web/package.json`, not in the root's.
  * - base images: every Dockerfile's `FROM` (node:18-alpine, php:7.4-fpm, mcr.microsoft.com/dotnet/aspnet:6.0), and
  *   the Alpine, Debian or Ubuntu release a tag names (node:18-bullseye).
+ * - WordPress core: a wordpress project's wp-includes/version.php (WordPress installed by hand or by its updater).
  *
- * A version that runs (.nvmrc, a lockfile, a FROM tag) is checked as it is. A range a manifest allows (`^7.4`,
+ * A version that runs (.nvmrc, a lockfile, a FROM tag) is checked as it is. WordPress's is also checked against its
+ * line's latest release (BEHIND_PRODUCTS): WordPress gives every line from 4.7 its security fixes, but only as that
+ * line's next release, so a site on 6.8.2 when 6.8.13 is out lacks them, though 6.8 has no end of life. A range a manifest allows (`^7.4`,
  * `16.x`, `>=3.8`) is a finding only when every release it allows is past its end of life: `>=18` allows supported
  * ones, so it isn't.
  *
@@ -27,6 +30,7 @@ import { projectDir, type ProjectSpec } from './config.mjs';
 import { isTestProject } from './dotnet.mjs';
 import { isDevRequirements, normalizeName, parsePinned, parsePipfileLock } from './python.mjs';
 import { before, cutComment } from './text.mjs';
+import { wordpressSite } from './wordpress.mjs';
 
 // ---------- the catalogue
 
@@ -326,7 +330,7 @@ export interface Pin {
   kind: 'runtime' | 'framework' | 'image';
   /** a dev dependency, a test project, a build stage: less urgent */
   secondary: boolean;
-  package?: { name: string; version: string; ecosystem: string };
+  package?: { name: string; version: string; ecosystem: string; purl?: string };
   /** "node web", "php ." */
   project?: string;
 }
@@ -817,6 +821,26 @@ export function collectPins(
         if (text !== undefined)
           for (const pin of parsePinned(text)) framework('pypi', pin.name, pin.version, isDevRequirements(f), f, text, label);
       }
+    } else if (p.type === 'wordpress') {
+      const core = wordpressSite(dir, files, read).core;
+      if (core)
+        add({
+          product: 'wordpress',
+          version: core.version,
+          file: core.file,
+          line: core.line,
+          what: 'WordPress core',
+          kind: 'framework',
+          secondary: false,
+          // no purl type for WordPress: a generic one (Dependency-Track matches it by the CPE in the SBOM)
+          package: {
+            name: 'wordpress',
+            version: core.version,
+            ecosystem: 'wordpress',
+            purl: `pkg:generic/wordpress@${encodeURIComponent(core.version)}`,
+          },
+          project: label,
+        });
     } else {
       // dotnet: its project files (a solution: those under its folder), Directory.*.props there
       const projectFiles = DOTNET_PROJECT.test(p.path)
@@ -879,12 +903,23 @@ export interface EolHit {
   product: EolProduct;
   /** the release the pin runs, or for a range the newest it allows */
   release: EolRelease;
-  status: Exclude<EolStatus, 'supported'>;
+  /** behind: a supported release, but not its latest version (BEHIND_PRODUCTS only) */
+  status: Exclude<EolStatus, 'supported'> | 'behind';
   step?: EolRelease;
   latest?: EolRelease;
 }
 
-/** The pins past their end of life or ending within SOON_DAYS. Versions and ranges the catalogue can't place are skipped. */
+/**
+ * The products whose security fixes come only as a line's next release, for every line still supported: a version
+ * behind its line's latest lacks them. WordPress: every line from 4.7 gets them (endoflife.date gives those lines no
+ * end of life), each as a minor release of that line.
+ */
+export const BEHIND_PRODUCTS = new Set(['wordpress']);
+
+/**
+ * The pins past their end of life or ending within SOON_DAYS, and those of BEHIND_PRODUCTS behind their line's latest
+ * version (not an image's: its tag follows the line). Versions and ranges the catalogue can't place are skipped.
+ */
 export function evaluatePins(pins: Pin[], catalogue: EolCatalogue, today: string): EolHit[] {
   const byName = new Map(catalogue.products.map((p) => [p.name, p]));
   const hits: EolHit[] = [];
@@ -906,7 +941,14 @@ export function evaluatePins(pins: Pin[], catalogue: EolCatalogue, today: string
     }
     if (!release) continue;
     const status = statusOf(release, today);
-    if (status === 'supported') continue;
+    if (status === 'supported') {
+      const version = pin.version !== undefined ? versionParts(pin.version) : undefined;
+      const latest = release.latest !== undefined ? versionParts(release.latest) : undefined;
+      // an image's tag (wordpress:6.8) moves to the line's latest by itself: only what the repository fixes is behind
+      if (BEHIND_PRODUCTS.has(product.name) && pin.kind !== 'image' && version && latest && compareParts(version, latest) < 0)
+        hits.push({ pin, product, release, status: 'behind', ...targetsFor(product, release, today) });
+      continue;
+    }
     hits.push({ pin, product, release, status, ...targetsFor(product, release, today) });
   }
   return hits;

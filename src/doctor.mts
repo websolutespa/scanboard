@@ -261,6 +261,15 @@ if (phpProjects.length && uses('audit')) {
 if (phpProjects.length && uses('codeql'))
   add('note', 'codeql', 'CodeQL has no PHP analysis: the php projects are covered by Semgrep (p/php)');
 
+// WordPress outside Composer: listed, its core's release checked by eol; its plugins and themes by nothing yet
+for (const p of (project?.projects ?? []).filter((x) => x.type === 'wordpress'))
+  if (uses('audit') || uses('eol'))
+    add(
+      'note',
+      'wordpress',
+      `wordpress ${p.path}: core's release is checked by eol; its plugins' and themes' vulnerabilities aren't checked yet (no WordPress vulnerability feed), so audit reports them as not checked`,
+    );
+
 // the images: the image check reads them (Scout and Trivy), and the secret scan too when the project builds one
 const images = (project?.images ?? []).map((image) => {
   const dockerfile = (image.dockerfile ?? join(image.context, 'Dockerfile')).replace(/\\/g, '/');

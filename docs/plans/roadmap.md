@@ -476,6 +476,42 @@ from somewhere no audit can name.
 - Not done: uv (the same questions for Python: `exclude-newer`, sources other than the index), pnpm's `trustPolicy`,
   npm 12's `allow-git` and `allow-remote` settings themselves (the lockfile's git and URL entries are the finding).
 
+### 18. WordPress outside Composer: listed, core's line checked
+
+**Status:** core and the inventory done 2026-12-18 (the fourth of the notes below): `src/wordpress.mts`, a
+`wordpress` project type. The plugins' and themes' vulnerabilities wait for a feed.
+
+**Why.** Agency sites are often WordPress installed by hand or by its own updater: no lockfile, so neither `audit`
+nor `eol` saw them, and a board without them looked clean.
+
+**What was settled.**
+
+- The feed, not yet (the user's choice: core only for now). Wordfence Intelligence's v3 feed is free for commercial
+  use, but needs a key from a Wordfence account and acceptance of its Terms and Conditions, which a person has to
+  read (wordfence.com answers automated reads with an empty page). WPScan's API needs a paid licence for commercial
+  use. What the feed would be, from Wordfence's own CLI (`wordfence/api/intelligence.py`, GPL-3.0): a GET of
+  `https://www.wordfence.com/api/intelligence/v3/vulnerabilities/scanner` (or `/production`, with CVE, CVSS, CWE
+  and remediation), a bearer key, one JSON object keyed by record ID; each record's `software` (`core`, `plugin` or
+  `theme`, the slug, `affected_versions` as from/to ranges with inclusiveness, `patched_versions`) and `copyrights`
+  (the notices and licences a display must keep). When decided: the key from an environment variable, the feed
+  downloaded whole and cached a day (it's rate-limited), the notices in each finding; plugins whose `Update URI`
+  points outside wordpress.org reported as not checked.
+- A project type (the user's choice: part of `audit`, as each ecosystem is): `wordpress`, a folder with
+  `wp-includes/version.php` or with plugins or themes in `wp-content/`; a repository of `wp-content` alone is
+  declared. Core and the uploads skipped by CodeQL (JavaScript stays on for the themes' scripts), `p/php` added.
+- Core's folders (`wp-admin`, `wp-includes`) are WordPress's: no project in them (6.8.2 ships
+  `wp-includes/sodium_compat/composer.json`, which made `audit` fail), and `libraries` leaves them out (on a real
+  6.8.2, 48 findings in the TinyMCE, lodash and Plupload core bundles, which only core's update changes: `eol`'s).
+- In `audit`: the site listed (core, plugins, must-use plugins, themes, from their headers as `get_file_data` reads
+  them) and reported as not checked (`AuditPart.unchecked`): in the reason, never clean; alone, the check is skipped.
+- In `eol`: core's version as a pin. endoflife.date gives the lines before 4.7 an end of life and the later ones
+  none (WordPress backports security fixes to them all), so a line alone says little; the catalogue's latest release
+  per line says more: a version behind it lacks the security releases since (`eol/wordpress/behind`, medium; core in
+  Composer too, not an image's tag).
+- `sbom`: core by WordPress's CPE (a generic package URL: there's no type for WordPress), plugins and themes by slug.
+- Not done: the feed; WordPress's `Requires PHP` against the PHP in use; a theme nested a folder deeper; a
+  `WP_CONTENT_DIR` moved elsewhere (Bedrock's `web/app` is Composer's: a `php` project).
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |
@@ -528,7 +564,8 @@ today against the cost, and puts first what runs locally and needs no one's deci
 
 ### Next: each needs a decision first
 
-4. **WordPress outside Composer.** Many agency sites are WordPress installed by hand or by its own updater, so neither
+4. **WordPress outside Composer.** Core and the inventory done 2026-12-18: milestone 18; the feed waits for its terms
+   to be read. Many agency sites are WordPress installed by hand or by its own updater, so neither
    `audit` nor `eol` sees them (milestone 4's "not done"). The core version from `wp-includes/version.php`, each
    plugin's and theme's from its header (`wp-content/plugins/<slug>/`, the theme's `style.css`), matched against a
    vulnerability feed downloaded whole, never queried per plugin (nothing about the site leaves the machine). The

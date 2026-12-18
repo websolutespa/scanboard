@@ -1227,4 +1227,25 @@ describe('audit from several projects', () => {
     expect(mergeAudit([part({ problem: 'a' }), part({ problem: 'b' })])).toMatchObject({ status: 'error', reason: 'a; b', findings: [] });
     expect(mergeAudit([])).toMatchObject({ status: 'skipped' });
   });
+
+  it('a project left unchecked (a WordPress site: no feed) is in the reason, never clean: alone, the check is skipped', () => {
+    const wp = part({ project: 'wordpress .', target: 'WordPress at .: core 6.8.2, 3 plugins', unchecked: 'wordpress .: not checked' });
+    expect(mergeAudit([wp])).toEqual({
+      status: 'skipped',
+      reason: 'wordpress .: not checked',
+      target: 'WordPress at .: core 6.8.2, 3 plugins',
+      findings: [],
+    });
+    // with a project audited clean: clean is that one's, the reason says what wasn't checked
+    expect(mergeAudit([part({ tool: 'pnpm 12' }), wp])).toMatchObject({
+      status: 'clean',
+      reason: 'wordpress .: not checked',
+      tool: 'pnpm 12',
+    });
+    // with one that failed: an error, both said
+    expect(mergeAudit([part({ problem: 'node .: no lockfile' }), wp])).toMatchObject({
+      status: 'error',
+      reason: 'node .: no lockfile; wordpress .: not checked',
+    });
+  });
 });

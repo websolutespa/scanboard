@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "scanboard.json",
-  "description": "scanboard settings, the findings accepted on purpose (suppressions) and those waiting for a person (escalations). Every setting is optional: the defaults follow the projects in the repository (node, python, dotnet, php).",
+  "description": "scanboard settings, the findings accepted on purpose (suppressions) and those waiting for a person (escalations). Every setting is optional: the defaults follow the projects in the repository (node, python, dotnet, php, wordpress).",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -22,10 +22,10 @@
         "required": ["type", "path"],
         "properties": {
           "type": {
-            "enum": ["node", "python", "dotnet", "php"]
+            "enum": ["node", "python", "dotnet", "php", "wordpress"]
           },
           "path": {
-            "description": "Relative to the repository root, \".\" for the root: a folder (node, python, php), or a solution or project file (dotnet).",
+            "description": "Relative to the repository root, \".\" for the root: a folder (node, python, php; wordpress: the site's, with wp-content in it, or a wp-content folder alone), or a solution or project file (dotnet).",
             "type": "string",
             "minLength": 1,
             "not": {

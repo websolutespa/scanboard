@@ -1,6 +1,6 @@
 ---
 name: scanboard-fix
-description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET or PHP (Composer) - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / vendored front-end library (libraries, retire.js) / Docker Scout or Trivy alerts, or code quality findings from SonarQube or CodeQL (only when asked for: `quality` or `sonarqube`), or runs /scanboard-fix (optionally with finding IDs, a check name, a severity, checks to skip, `plan` for the triage table alone, or instructions in words).
+description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET, PHP (Composer) or WordPress - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / vendored front-end library (libraries, retire.js) / Docker Scout or Trivy alerts, or code quality findings from SonarQube or CodeQL (only when asked for: `quality` or `sonarqube`), or runs /scanboard-fix (optionally with finding IDs, a check name, a severity, checks to skip, `plan` for the triage table alone, or instructions in words).
 ---
 
 # scanboard-fix
@@ -10,8 +10,9 @@ Turns the open findings of scanboard into fixes, justified suppressions or escal
 **First, in this repository:**
 
 - `scanboard.json`: `dataDir` is where the scanners write (default `.scanboard`). Below, `<dataDir>` means
-  that folder. `projects` lists the repository's projects (`node`, `python`, `dotnet`, `php`) and their folders; without
-  it, scanboard detects them (`scanboard doctor` lists them).
+  that folder. `projects` lists the repository's projects (`node`, `python`, `dotnet`, `php`, `wordpress`) and their
+  folders; without it, scanboard detects them (`scanboard doctor` lists them). A `wordpress` site's plugins and themes
+  aren't checked for vulnerabilities (`audit` says so): don't report them as safe.
 - How scanboard runs here: the `security` script in `package.json` (`pnpm security`, `yarn security`, `bun run
 security`; in an npm project, one with `package-lock.json`, `npx scanboard`, since `npm run` takes `--flags` as its
   own); else `pnpm exec scanboard` (npm:
@@ -142,6 +143,8 @@ For each, read the flagged code and enough context to decide, and the rule docum
   the setting; the `location` is the settings file, or the lockfile at the first entry concerned.
 - eol: the `title` (what ended, and when), the `fix` (the smallest supported step and the latest), `details` (what
   sets the version: `.nvmrc`, `engines.node`, a `FROM` line, a dependency), the `url` (endoflife.date's page).
+  `eol/wordpress/behind`: core on a supported line but behind its latest release, which carries the line's security
+  fixes; `fixedIn` is that release.
 - image: `package` and `fixedIn`; the `details` say which scanner found it (Docker Scout, Trivy or both), list the
   files a language package was found in (`usr/local/lib/node_modules/npm/…` is the npm the Node.js base image ships,
   not the app's) and, for an OS package (named by its source package, `openssl`), the binary packages built from it
@@ -242,7 +245,11 @@ By kind:
   end of life (Laravel, Drupal, Next.js, Angular, Umbraco…): a major upgrade, often several, is a project, not a fix:
   don't start it. Escalate it with the finding, the smallest supported step, the framework's upgrade guide and what
   it touches here, unless the user asked for that upgrade. The same for a runtime whose move breaks the build or the
-  tests.
+  tests. WordPress core behind its line (`eol/wordpress/behind`): a minor release, core's files only (`wp-admin`,
+  `wp-includes`, the root's `wp-*.php`), `wp-content` untouched: `wp core update --minor` where WP-CLI can load the
+  site, else the release's files from wordpress.org (`wordpress-<version>.zip`, without its `wp-content`), then
+  `wp-includes/version.php` names the new version. Commit it on the branch; with no copy of the site to load it in,
+  escalate the check on staging with the commit.
 - **Vendored front-end libraries (libraries).** No package manager owns the copy: replace it by hand. A copied
   file: download the version the `fix` names (from npm or the library's release, the same build: minified or not, with
   the same plugins, `jquery.min.js` for `jquery.min.js`), put it in place of the old one, and keep its file name

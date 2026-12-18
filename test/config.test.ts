@@ -318,11 +318,45 @@ describe('projects', () => {
       { type: 'node', path: '.' },
       { type: 'php', path: '.' },
     ]);
-    // no composer.json at the root: each plugin or theme with its own is a project
+    // no composer.json at the root: each plugin or theme with its own is a project (and the site is a wordpress one)
     expect(detectProjects(['wp-content/plugins/shop/composer.json', 'wp-content/themes/acme/composer.json'])).toEqual([
+      { type: 'wordpress', path: '.' },
       { type: 'php', path: 'wp-content/plugins/shop' },
       { type: 'php', path: 'wp-content/themes/acme' },
     ]);
+  });
+
+  it('detection: wordpress by wp-includes/version.php, or by plugins or themes in wp-content/; the outermost site', () => {
+    expect(
+      detectProjects([
+        'public/index.php',
+        'public/wp-includes/version.php',
+        'public/wp-content/plugins/akismet/akismet.php',
+        'public/wp-content/themes/acme/package.json', // a theme's build: a node project of its own
+        'public/wp-content/themes/acme/style.css',
+        'public/wp-content/plugins/demo/tests/site/wp-includes/version.php', // inside the site: part of it
+      ]),
+    ).toEqual([
+      { type: 'wordpress', path: 'public' },
+      { type: 'node', path: 'public/wp-content/themes/acme' },
+    ]);
+    // core alone (plugins git-ignored), or wp-content alone (core installed elsewhere): still a site
+    expect(detectProjects(['wp-includes/version.php', 'wp-config-sample.php'])).toEqual([{ type: 'wordpress', path: '.' }]);
+    expect(detectProjects(['www/wp-content/mu-plugins/loader.php'])).toEqual([{ type: 'wordpress', path: 'www' }]);
+    // core's bundled libraries (sodium_compat's composer.json) are no project of their own; a plugin's are
+    expect(
+      detectProjects([
+        'wp-includes/version.php',
+        'wp-includes/sodium_compat/composer.json',
+        'wp-admin/js/package.json',
+        'wp-content/plugins/shop/composer.json',
+      ]),
+    ).toEqual([
+      { type: 'wordpress', path: '.' },
+      { type: 'php', path: 'wp-content/plugins/shop' },
+    ]);
+    // wp-content with nothing WordPress loads in it, a WordPress in Composer (Bedrock's web/app): not one
+    expect(detectProjects(['wp-content/uploads/2026/12/logo.png', 'web/app/plugins/akismet/akismet.php'])).toEqual([]);
   });
 
   it('defaults for a node project at the root (or none detected) are exactly 0.2.0 DEFAULTS', () => {
@@ -366,6 +400,20 @@ describe('projects', () => {
     expect(defaultsFor([{ type: 'python', path: '.' }]).areas.app).toEqual(['./']);
   });
 
+  it('defaults for wordpress: wp-content is the app; core, the uploads and node_modules skipped; p/php added', () => {
+    const d = defaultsFor([{ type: 'wordpress', path: 'public' }]);
+    expect(d.areas).toEqual({ app: ['public/wp-content/'], scripts: [], tests: [] });
+    expect(d.pathsIgnore).toEqual(['public/wp-admin', 'public/wp-includes', 'public/wp-content/uploads', 'public/**/node_modules']);
+    expect(d.semgrepConfigs).toEqual([...DEFAULTS.semgrep.configs, 'p/php']);
+    // with a php project in the same folder (a theme's composer.json at the root): one p/php, both apps
+    const both = defaultsFor([
+      { type: 'php', path: '.' },
+      { type: 'wordpress', path: '.' },
+    ]);
+    expect(both.areas.app).toEqual(['./', 'wp-content/']);
+    expect(both.semgrepConfigs).toEqual([...DEFAULTS.semgrep.configs, 'p/php']);
+  });
+
   it('defaults for php: the whole folder is the app, tests/ the tests, vendor/ skipped, p/php added', () => {
     const laravel = defaultsFor([
       { type: 'node', path: '.' },
@@ -391,8 +439,9 @@ describe('CodeQL languages', () => {
     ).toEqual(['javascript']);
     expect(codeqlLanguages([])).toEqual(['javascript']);
     expect(codeqlLanguages([{ type: 'python', path: '.' }])).toEqual(['python']);
-    // no PHP in CodeQL: the check says so (run.mts)
+    // no PHP in CodeQL: the check says so (run.mts); a WordPress site's themes and plugins have their scripts
     expect(codeqlLanguages([{ type: 'php', path: '.' }])).toEqual([]);
+    expect(codeqlLanguages([{ type: 'wordpress', path: '.' }])).toEqual(['javascript']);
     expect(
       codeqlLanguages([
         { type: 'python', path: 'worker' },

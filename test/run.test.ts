@@ -365,6 +365,41 @@ describe('eol', () => {
     expect(existsSync(security(repo, 'checks', 'eol.running.json'))).toBe(false);
   });
 
+  it('WordPress outside Composer: core behind its line in eol; audit lists core, plugins and themes, checks none: skipped', async () => {
+    const wp = (name: string) => readFileSync(join(import.meta.dirname, 'samples', 'wordpress', `${name}.sample`), 'utf8');
+    const repo = tempRepo({
+      'index.php': '<?php\n',
+      'wp-includes/version.php': wp('version.php'),
+      'wp-content/plugins/hello.php': wp('hello.php'),
+      'wp-content/plugins/akismet/akismet.php': wp('akismet.php'),
+      'wp-content/themes/twentytwentyfive/style.css': wp('style.css'),
+      'scanboard.json': config({ checks: ['audit', 'eol'] }),
+      '.gitignore': '/.scanboard/\n',
+    });
+    write(security(repo, 'eol-catalogue.json'), cachedCatalogue(1));
+    fakeTools();
+    const r = await scan(repo, []);
+    expect(r.code).toBe(1);
+    expect(json(security(repo, 'checks', 'audit.json'))).toMatchObject({
+      status: 'skipped',
+      target: 'WordPress at .: core 6.8.2, 2 plugins, 1 theme',
+      reason:
+        "wordpress .: core, plugins and themes not checked for vulnerabilities (no WordPress vulnerability feed yet; eol checks core's release)",
+    });
+    expect(readFileSync(security(repo, 'logs', 'audit.log'), 'utf8')).toContain(
+      'wordpress .: core 6.8.2, 2 plugins, 1 theme\n  plugin akismet 5.5 (wp-content/plugins/akismet/akismet.php)\n  plugin hello 1.7.2',
+    );
+    expect(json(security(repo, 'findings.json')).open).toEqual([
+      expect.objectContaining({
+        check: 'eol',
+        rule: 'eol/wordpress/behind',
+        severity: 'medium',
+        location: 'wp-includes/version.php:19',
+        title: 'WordPress 6.8.2 is behind 6.8.13, the latest 6.8 release',
+      }),
+    ]);
+  });
+
   it('no catalogue yet: downloaded from endoflife.date and cached; nothing to read: clean, exit 0', async () => {
     const repo = tempRepo({ 'README.md': '# x\n' });
     fakeTools();
@@ -463,6 +498,21 @@ describe('libraries', () => {
     env.fetch().urls.length = 0;
     expect((await scan(repo, ['libraries'])).code).toBe(1);
     expect(butExploit(env.fetch().urls)).toEqual([]);
+  });
+
+  it("a WordPress site: its core's bundled libraries left out (core's update is eol's), its themes' and plugins' read", async () => {
+    const repo = tempRepo({
+      'site/wp-includes/version.php': "<?php\n$wp_version = '6.8.2';\n",
+      'site/wp-includes/js/jquery/jquery.min.js': '/*! jQuery v3.4.1 | (c) JS Foundation and other contributors */\n',
+      'site/wp-admin/js/vendor/jquery.min.js': '/*! jQuery v3.4.1 | (c) JS Foundation and other contributors */\n',
+      'site/wp-content/themes/acme/js/jquery.min.js': '/*! jQuery v3.4.1 | (c) JS Foundation and other contributors */\n',
+      '.gitignore': '/.scanboard/\n',
+    });
+    fakeTools();
+    expect((await scan(repo, ['libraries'])).code).toBe(1);
+    expect(json(security(repo, 'libraries.json')).found).toEqual([
+      expect.objectContaining({ file: 'site/wp-content/themes/acme/js/jquery.min.js', library: 'jquery', version: '3.4.1' }),
+    ]);
   });
 
   it('the signatures unreachable and none cached: an error, exit 2', async () => {

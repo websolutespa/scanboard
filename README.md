@@ -6,23 +6,23 @@
 [![MIT](https://img.shields.io/npm/l/@websolutespa/scanboard)](LICENSE)
 [![verify](https://github.com/websolutespa/scanboard/actions/workflows/verify.yml/badge.svg)](https://github.com/websolutespa/scanboard/actions/workflows/verify.yml)
 
-On-demand security checks for **Node (pnpm, npm, yarn or bun), Python, .NET and PHP (Composer)** projects, and repositories that mix them, with or
+On-demand security checks for **Node (pnpm, npm, yarn or bun), Python, .NET, PHP (Composer) and WordPress** projects, and repositories that mix them, with or
 without Docker: nine checks in parallel, **one board** of every open finding, most urgent first (what attackers are
 known to exploit ahead of the rest), each with its fix. One of them, a local SonarQube, also judges **code quality**: its measures and quality findings (and CodeQL's) get
 a section of their own, and never fail a run. A Claude Code skill (`scanboard-fix`) then turns the findings into tested fixes, justified
 suppressions or escalations.
 
-| Check       | Tool                                                                                       | Looks at                                                                                             | Finds                                                                                                                                  |
-| ----------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `audit`     | pnpm, npm, yarn or bun's audit · uv + pip-audit · `dotnet list package` · `composer audit` | each project's lockfile or packages; a node project's install settings                               | published advisories for the dependencies, production and dev told apart; install scripts and sources left open to a malicious release |
-| `eol`       | endoflife.date                                                                             | runtimes, frameworks, base images                                                                    | Node, Python, PHP, .NET; Laravel, Drupal, Next.js, Django, Umbraco…; base images past (or within 90 days of) their end of life         |
-| `libraries` | retire.js's signatures                                                                     | JavaScript files and pages: copies in `wwwroot/lib`, `public/`, a theme; `<script src>` from a CDN   | jQuery, Bootstrap, AngularJS, Moment.js… that no lockfile lists, with their known vulnerabilities                                      |
-| `image`     | Docker Scout (when installed) and Trivy (in Docker)                                        | the built image                                                                                      | CVEs in OS packages and every npm, PyPI or NuGet package the image ships, the two scanners' findings as one list                       |
-| `secrets`   | gitleaks                                                                                   | git history, working tree, image                                                                     | secrets outside `.env*`: committed, in build output or logs, baked into the image                                                      |
-| `iac`       | Trivy (in Docker)                                                                          | Dockerfiles, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM, Ansible        | misconfigurations: a container running as root or privileged, a public bucket, a security group open to the internet…                  |
-| `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles, GitHub Actions workflows                                                   | insecure patterns and configuration, from the registry rulesets                                                                        |
-| `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it); GitHub Actions workflows | vulnerable data flows: injection, unsafe file or network use, …; code quality (dead code, likely bugs) as quality findings             |
-| `sonarqube` | SonarQube Community Build (in Docker)                                                      | the sources; C# and VB.NET by building the dotnet projects                                           | code quality and security issues: reliability bugs, maintainability issues, vulnerabilities, complexity, duplication, debt             |
+| Check       | Tool                                                                                       | Looks at                                                                                             | Finds                                                                                                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audit`     | pnpm, npm, yarn or bun's audit · uv + pip-audit · `dotnet list package` · `composer audit` | each project's lockfile or packages; a node project's install settings                               | published advisories for the dependencies, production and dev told apart; install scripts and sources left open to a malicious release                                          |
+| `eol`       | endoflife.date                                                                             | runtimes, frameworks, base images                                                                    | Node, Python, PHP, .NET; Laravel, Drupal, Next.js, Django, Umbraco…; base images past (or within 90 days of) their end of life; WordPress core behind its line's latest release |
+| `libraries` | retire.js's signatures                                                                     | JavaScript files and pages: copies in `wwwroot/lib`, `public/`, a theme; `<script src>` from a CDN   | jQuery, Bootstrap, AngularJS, Moment.js… that no lockfile lists, with their known vulnerabilities                                                                               |
+| `image`     | Docker Scout (when installed) and Trivy (in Docker)                                        | the built image                                                                                      | CVEs in OS packages and every npm, PyPI or NuGet package the image ships, the two scanners' findings as one list                                                                |
+| `secrets`   | gitleaks                                                                                   | git history, working tree, image                                                                     | secrets outside `.env*`: committed, in build output or logs, baked into the image                                                                                               |
+| `iac`       | Trivy (in Docker)                                                                          | Dockerfiles, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM, Ansible        | misconfigurations: a container running as root or privileged, a public bucket, a security group open to the internet…                                                           |
+| `semgrep`   | Semgrep (in Docker)                                                                        | the sources, Dockerfiles, GitHub Actions workflows                                                   | insecure patterns and configuration, from the registry rulesets                                                                                                                 |
+| `codeql`    | CodeQL                                                                                     | the sources: JavaScript/TypeScript, Python, C# (no PHP: Semgrep covers it); GitHub Actions workflows | vulnerable data flows: injection, unsafe file or network use, …; code quality (dead code, likely bugs) as quality findings                                                      |
+| `sonarqube` | SonarQube Community Build (in Docker)                                                      | the sources; C# and VB.NET by building the dotnet projects                                           | code quality and security issues: reliability bugs, maintainability issues, vulnerabilities, complexity, duplication, debt                                                      |
 
 It's a developer tool, run when you choose (before a push, after a dependency update), not a CI gate. A full run
 takes as long as the slowest check: Semgrep, CodeQL or SonarQube, a few minutes. It finds known kinds of problems: a clean board
@@ -66,12 +66,13 @@ older version), with the line to use.
 
 scanboard finds the projects in the repository from the files git sees (so nothing git-ignored):
 
-| Type     | A project is                                                                                            | Its `path`                   |
-| -------- | ------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `node`   | a folder with `package.json` (a workspace's packages are part of it)                                    | the folder                   |
-| `python` | a folder with `pyproject.toml`, `uv.lock`, `Pipfile.lock`, `Pipfile`, `requirements*.txt` or `setup.py` | the folder                   |
-| `dotnet` | a solution (`.sln`, `.slnx`), or a project file (`.csproj`, `.fsproj`, `.vbproj`) no solution covers    | the solution or project file |
-| `php`    | a folder with `composer.json` (a Laravel app with a Vite front end is a `node` and a `php` project)     | the folder                   |
+| Type        | A project is                                                                                                                                                               | Its `path`                                        |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `node`      | a folder with `package.json` (a workspace's packages are part of it)                                                                                                       | the folder                                        |
+| `python`    | a folder with `pyproject.toml`, `uv.lock`, `Pipfile.lock`, `Pipfile`, `requirements*.txt` or `setup.py`                                                                    | the folder                                        |
+| `dotnet`    | a solution (`.sln`, `.slnx`), or a project file (`.csproj`, `.fsproj`, `.vbproj`) no solution covers                                                                       | the solution or project file                      |
+| `php`       | a folder with `composer.json` (a Laravel app with a Vite front end is a `node` and a `php` project)                                                                        | the folder                                        |
+| `wordpress` | a folder with `wp-includes/version.php`, or with plugins or themes in `wp-content/`: WordPress installed by hand or by its own updater (in Composer, it's a `php` project) | the site's folder, or a `wp-content` folder alone |
 
 `init` writes what it finds into `scanboard.json`, so runs are predictable and the list can be edited:
 
@@ -81,6 +82,9 @@ scanboard finds the projects in the repository from the files git sees (so nothi
   { "type": "dotnet", "path": "api/Shop.slnx" }
 ]
 ```
+
+A repository of `wp-content` alone (core deployed apart) has plugins and themes at its root, which detection doesn't
+take for a site: list it as `{ "type": "wordpress", "path": "." }`.
 
 Without `projects`, they're detected at each run. `doctor` lists them and warns when the repository no longer matches
 the list. The projects decide which audits and CodeQL languages run, and the defaults of `areas`, `codeql.pathsIgnore`
@@ -314,7 +318,7 @@ marked † follow the projects: below, those of a node project at the root.
 | Setting                | Default                                                                    | Meaning                                                                                                                                               |
 | ---------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `dataDir`              | `.scanboard`                                                               | git-ignored folder for all output (`security/`, `codeql/`, `gitleaks/`, `semgrep/`)                                                                   |
-| `projects`             | detected                                                                   | the projects in the repository: `{ "type": "node" \| "python" \| "dotnet" \| "php", "path" }` (see Projects)                                          |
+| `projects`             | detected                                                                   | the projects in the repository: `{ "type": "node" \| "python" \| "dotnet" \| "php" \| "wordpress", "path" }` (see Projects)                           |
 | `checks`               | all nine                                                                   | what `scanboard` runs when no check is named                                                                                                          |
 | `image`                | one image                                                                  | the image the image checks read, as the four settings below; or a list of them, each with its `name` (see below)                                      |
 | `image.name`           | `<folder>:latest`                                                          | the image the image check and the image secret scan read, and `--build` tags; without it, `<folder>:local` (the tag before 0.7) when only that exists |
@@ -339,8 +343,10 @@ For other projects, under each project's folder: **node** the same lists; **pyth
 (tests matched first), `tests/` and `test/`, `.venv`, `venv` and `__pycache__` skipped by CodeQL, `p/python` added;
 **dotnet** the folder as `app`, test projects' folders as `tests`, `bin` and `obj` skipped, `p/csharp` added; **php**
 the whole folder as `app` (Laravel's `app/`, `routes/`, `config/`, Symfony's `src/`…), `tests/` and `test/`, `vendor`
-skipped, `p/php` added. A repository with **GitHub Actions workflows** (a `.yml` or `.yaml` file in
-`.github/workflows`) adds `p/github-actions`, whatever its projects. A setting in the file replaces its default.
+skipped, `p/php` added; **wordpress** `wp-content/` as `app`, core (`wp-admin`, `wp-includes`), the uploads and
+`node_modules` skipped by CodeQL (which reads the themes' and plugins' JavaScript), `p/php` added. A repository with
+**GitHub Actions workflows** (a `.yml` or `.yaml` file in `.github/workflows`) adds `p/github-actions`, whatever its
+projects. A setting in the file replaces its default.
 `init` leaves `codeql` out of `checks` when no project is in a language CodeQL analyzes (a PHP-only repository) and
 there's no workflow for it to read.
 
@@ -449,6 +455,11 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
     GHSA (FriendsOfPHP's only) are identified by their CVE. Abandoned packages are `note` findings, with the
     replacement their maintainers suggest; a project whose Composer config sets `audit.abandoned` to `ignore` has
     none. A project with no `composer.lock` is reported as not audited.
+  - **wordpress:** core's version (`wp-includes/version.php`), and each plugin's, must-use plugin's and theme's from
+    its header (the plugin's main PHP file, the theme's `style.css`), read as WordPress reads them and listed in
+    `audit.log`. None is checked for vulnerabilities yet: scanboard has no WordPress vulnerability feed (the
+    candidates need an account and terms of their own), so the site is reported as not checked, never as clean (the
+    check is skipped when it's the only project). Core's release line is checked by `eol`.
   - **OSV** ([osv.dev](https://osv.dev)) fills what pip-audit, NuGet and Composer leave out: the severity and score of
     a Python advisory (GitHub's rating when the advisory has a GHSA, else its CVSS 3.x score) or of a Composer one
     without a rating, the fixed version of a NuGet one (the lowest above the installed version). Only advisory IDs
@@ -468,12 +479,16 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
     each: in a monorepo, Next.js is in `apps/web/package.json`.
   - base images: each Dockerfile's `FROM` (`node:18-alpine`, `php:7.4-fpm`, `mcr.microsoft.com/dotnet/aspnet:6.0`,
     `nginx:1.25`), and the Alpine, Debian or Ubuntu release its tag names (`node:18-bullseye`). ARGs are filled in.
+  - WordPress core: a wordpress project's `wp-includes/version.php`.
 
   A version that runs (`.nvmrc`, a lockfile, a tag) is checked as it is; a range a manifest allows (`"php": "^7.4"`,
   `engines: "16.x"`) only when every release it allows is past its end of life (`>=18` isn't). Past its end of life
   `high`, ending within 90 days `low`; one step lower for a dev dependency, a test project or a build stage. The fix
   names the smallest supported step and the latest (LTS lines only, for products that have them). One finding per
-  product, release line and file. The catalogue is downloaded whole (about 3 MB) and cached for 7 days in
+  product, release line and file. WordPress is also checked against its line's latest release: it gives every line
+  from 4.7 its security fixes, but only as that line's next release (6.8.13 for 6.8), so a site on 6.8.2 lacks them
+  though 6.8 has no end of life: `medium`, the rule `eol/wordpress/behind` (core in Composer too; not an image's tag,
+  which follows its line). The catalogue is downloaded whole (about 3 MB) and cached for 7 days in
   `<dataDir>/security/eol-catalogue.json`; offline, an older copy is used and the target says so. What was read is in
   `eol.json`. A config whose `checks` was written before 0.6.0 doesn't list `eol`: `doctor` says so.
 
@@ -486,12 +501,13 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   code, are left out). An npm CDN's path (jsDelivr's `/npm/bootstrap@5.3.3/…`, unpkg's `/jquery@3.7.1`) names the
   package and its version outright, so it is read too.
 
-  It reads the files git sees, `node_modules` and the data folder left out (`node_modules` is `audit`'s): the
-  content of each `.js`, `.mjs` and `.cjs` file, and the `<script src>` URLs of pages and templates (`.html`,
-  `.cshtml`, `.razor`, `.php`, `.twig`, `.vue` and the like; a relative URL is the repository's own file, read as
-  such). A file over 16 MB is left out and counted in the target. One finding per advisory of each copy: a copy is
-  fixed or suppressed on its own. A CDN URL is one finding per advisory however many pages load it (`http:`,
-  `https:` and `//` alike), listing the pages. The severity is the signatures'; the fix names the version that
+  It reads the files git sees, `node_modules`, the data folder and a WordPress site's core (`wp-admin`,
+  `wp-includes`) left out (`node_modules` is `audit`'s; the libraries WordPress bundles go with core's update, which
+  `eol` checks): the content of each `.js`, `.mjs` and `.cjs` file, and the `<script src>` URLs of pages and
+  templates (`.html`, `.cshtml`, `.razor`, `.php`, `.twig`, `.vue` and the like; a relative URL is the repository's
+  own file, read as such). A file over 16 MB is left out and counted in the target. One finding per advisory of each
+  copy: a copy is fixed or suppressed on its own. A CDN URL is one finding per advisory however many pages load it
+  (`http:`, `https:` and `//` alike), listing the pages. The severity is the signatures'; the fix names the version that
   clears every advisory of that copy, as the CDN URL to point to (with its `integrity` hash) or the file to replace.
   The area is `prod-dependency` (a library a site ships), or `tests` and `scripts` under their folders. jQuery 1.x
   and 2.x get a `low` finding of their own: their end of life. CVEs get KEV and EPSS, as `audit`'s do. The
@@ -656,6 +672,8 @@ find:
 - **AI features:** prompt injection reaching a tool, an agent allowed more than the user it acts for.
 - **What isn't in the repository:** cloud permissions, firewall and WAF rules, the production configuration and its
   secrets, the headers the hosting adds.
+- **WordPress plugins' and themes' vulnerabilities:** listed, not checked, until scanboard has a feed for them (`audit`
+  says so).
 - **Flaws nobody has published yet,** in the dependencies or in the code; and each tool's own blind spots (CodeQL
   has no PHP and misses endpoints in `Program.cs`'s top-level statements; the image check sees the image as built,
   not the server it runs on).
@@ -741,6 +759,8 @@ and it isn't in the report.
   give only their pinned (`==`) entries, without the packages they pull in: lock the project for a complete SBOM.
 - **dotnet:** `dotnet restore`, then `dotnet list package --include-transitive`: every package the build resolves, in
   any target framework, test projects left out.
+- **wordpress:** core (WordPress's CPE, and a generic package URL: there's no package type for WordPress) and each
+  plugin, must-use plugin and theme by its slug, at its header's version, with its kind and file as properties.
 
 Each SBOM names the project as its subject (`metadata.component`: the name and version from `package.json`,
 `composer.json` or `pyproject.toml`, else the folder's), lists the packages with their package URLs (and the licences
@@ -787,6 +807,7 @@ database and matches locally). The KEV and EPSS catalogues are downloaded whole.
 | `audit`, python, dotnet, php  | advisory IDs only, never a package list, to fill in severities and fixed versions (cached 7 days)                                                                                                                          | [OSV](https://osv.dev)                                                                          |
 | `audit`, `image`              | advisory IDs only (the GHSA of a finding whose tool names no CVE: npm, yarn 4, bun, some image packages), to find its CVE (cached 7 days)                                                                                  | [OSV](https://osv.dev)                                                                          |
 | `audit`, `libraries`, `image` | nothing about the project: the KEV and EPSS catalogues are downloaded whole, once a day, when a finding has a CVE                                                                                                          | cisa.gov (or raw.githubusercontent.com, CISA's copy); epss.empiricalsecurity.com (FIRST's EPSS) |
+| `audit`, wordpress            | nothing: core, plugins and themes are read locally, and not checked yet                                                                                                                                                    |
 | `eol`                         | nothing about the project: the whole catalogue is downloaded                                                                                                                                                               | endoflife.date                                                                                  |
 | `libraries`                   | nothing about the project: the whole signature file is downloaded                                                                                                                                                          | raw.githubusercontent.com (retire.js's repository)                                              |
 | `image`, Docker Scout         | the image's package identifiers (PURLs) and layer digests, not the image; Docker [doesn't keep them](https://docs.docker.com/scout/deep-dive/data-handling/) after a local analysis; not with `"imageScanners": ["trivy"]` | Docker Scout                                                                                    |

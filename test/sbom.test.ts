@@ -18,6 +18,7 @@ import {
   purlOf,
   subjectOf,
   SYFT_IMAGE,
+  wordpressBom,
   type CdxBom,
   type CdxComponent,
 } from '../src/sbom.mjs';
@@ -152,6 +153,69 @@ describe('.NET', () => {
     expect(bom.metadata?.component).toMatchObject({ name: 'Shop', purl: 'pkg:nuget/Shop', type: 'application' });
     expect(bom.dependencies).toEqual([
       { ref: 'project', dependsOn: ['pkg:nuget/Microsoft.Data.SqlClient@5.1.0', 'pkg:nuget/Newtonsoft.Json@12.0.1'] },
+    ]);
+  });
+});
+
+describe('WordPress', () => {
+  const site = {
+    content: 'wp-content',
+    core: { version: '6.8.2', file: 'wp-includes/version.php', line: 19 },
+    extensions: [
+      {
+        kind: 'plugin' as const,
+        slug: 'akismet',
+        name: 'Akismet Anti-spam: Spam Protection',
+        version: '5.5',
+        line: 9,
+        file: 'wp-content/plugins/akismet/akismet.php',
+      },
+      { kind: 'mu-plugin' as const, slug: 'acme-loader', name: 'acme-loader', file: 'wp-content/mu-plugins/acme-loader.php' },
+    ],
+  };
+  const bom = wordpressBom(site, subjectOf('wordpress', undefined, 'acme-site'), opts);
+
+  it("core by WordPress's CPE, plugins and themes by slug with their kind and file; the site has no purl", () => {
+    expect(bom.metadata?.component).toEqual({ 'bom-ref': 'project', type: 'application', name: 'acme-site' });
+    expect(bom.components).toEqual([
+      {
+        'bom-ref': 'wordpress',
+        type: 'framework',
+        name: 'wordpress',
+        version: '6.8.2',
+        cpe: 'cpe:2.3:a:wordpress:wordpress:6.8.2:*:*:*:*:*:*:*',
+        purl: 'pkg:generic/wordpress@6.8.2',
+      },
+      {
+        'bom-ref': 'wordpress-plugin:akismet',
+        type: 'library',
+        name: 'akismet',
+        version: '5.5',
+        description: 'Akismet Anti-spam: Spam Protection',
+        properties: [
+          { name: 'scanboard:wordpress:kind', value: 'plugin' },
+          { name: 'scanboard:wordpress:file', value: 'wp-content/plugins/akismet/akismet.php' },
+        ],
+      },
+      {
+        'bom-ref': 'wordpress-mu-plugin:acme-loader',
+        type: 'library',
+        name: 'acme-loader',
+        properties: [
+          { name: 'scanboard:wordpress:kind', value: 'mu-plugin' },
+          { name: 'scanboard:wordpress:file', value: 'wp-content/mu-plugins/acme-loader.php' },
+        ],
+      },
+    ]);
+    // WordPress loads them all itself: each a direct dependency
+    expect(bom.dependencies).toEqual([
+      { ref: 'project', dependsOn: ['wordpress', 'wordpress-plugin:akismet', 'wordpress-mu-plugin:acme-loader'] },
+    ]);
+    // a site in a folder named wordpress, as many are: its core is still listed
+    expect(names(wordpressBom(site, subjectOf('wordpress', undefined, 'wordpress'), opts))).toEqual([
+      'wordpress',
+      'akismet',
+      'acme-loader',
     ]);
   });
 });

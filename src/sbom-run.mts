@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { loadProjectOrExit, nodeManifests, projectDir, type ProjectSpec } from './config.mjs';
+import { loadProjectOrExit, nodeManifests, projectDir, repositoryFiles, type ProjectSpec } from './config.mjs';
 import { isTestProject, type DotnetListReport } from './dotnet.mjs';
 import { bunProduction, npmProduction, pnpmProduction, yarnProduction } from './node-lock.mjs';
 import type { PackageLock } from './npm.mjs';
@@ -27,9 +27,11 @@ import {
   subjectOf,
   SYFT_CATALOGERS,
   SYFT_IMAGE,
+  wordpressBom,
   type CdxBom,
   type CdxComponent,
 } from './sbom.mjs';
+import { siteSummary, wordpressSite } from './wordpress.mjs';
 
 const USAGE = `Usage: scanboard sbom [--out <folder>]
 
@@ -68,7 +70,7 @@ const read = (path: string) => {
 };
 
 /** syft on the project's folder, its lockfile cataloger only, no network; node_modules, vendor and venvs skipped */
-function syft(p: Exclude<ProjectSpec['type'], 'dotnet'>, dir: string): CdxBom | string {
+function syft(p: keyof typeof SYFT_CATALOGERS, dir: string): CdxBom | string {
   const r = run('docker', [
     'run',
     '--rm',
@@ -174,6 +176,11 @@ function sbomOf(p: ProjectSpec): { bom: CdxBom; note?: string } | string {
     }
     const isTest = (file: string) => isTestProject(read(file) ?? '');
     return { bom: dotnetBom(report, isTest, subjectOf('dotnet', undefined, fallback), { scanboardVersion, now }) };
+  }
+  if (p.type === 'wordpress') {
+    const files = repositoryFiles(root).map((f) => f.replace(/\\/g, '/'));
+    const site = wordpressSite(projectDir(p), files, (f) => read(join(root, f)));
+    return { bom: wordpressBom(site, subjectOf('wordpress', undefined, fallback), { scanboardVersion, now }), note: siteSummary(site) };
   }
   const manifest = { node: 'package.json', php: 'composer.json', python: 'pyproject.toml' }[p.type];
   const subject = subjectOf(p.type, read(join(dir, manifest)), fallback);
