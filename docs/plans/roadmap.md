@@ -48,9 +48,10 @@ Estimates are rough, for one person, spike included. "To confirm" marks what a s
 
 ### 1. CI for scanboard itself, and publishing with provenance
 
-**Status:** CI done 2026-12-02: `verify.yml` green on Linux, Windows and macOS, Node 22 and current, the audit end to
-end on Linux and Windows (its first run found a test that assumed Windows paths). Left: the trusted publisher on
-npmjs.com, and the first release through `publish.yml`.
+**Status:** done 2026-12-02: `verify.yml` green on Linux, Windows and macOS, Node 22 and current, the audit end to
+end on Linux and Windows (its first run found a test that assumed Windows paths); the trusted publisher set on
+npmjs.com, and the first release through `publish.yml` the same day. Every release since 0.5.0 is published from it,
+staged and approved with 2FA, with npm provenance (0.10.0 on 2026-12-17 too).
 
 **Why.** There's no workflow in the repository. Much of the code handles Windows (`cmd.exe` for pnpm and npm, 8.3
 temp paths), and Linux and macOS have only been checked by hand. Provenance links the published package to its source
@@ -267,10 +268,10 @@ and points to the right tool.
 
 ### 9. Code quality: SonarQube
 
-**Status:** planned 2026-12-09, on the `sonarqube` branch: [sonarqube.md](sonarqube.md). Phases 1 (what the spike
-left open), 2 (`scanboard tool sonarqube`), 3 (the findings and their IDs), 4 (the board: the Code quality
-section, out of the exit code), 5 (doctor, README, CHANGELOG, the skill's recipe) and 6 (C# and VB.NET, by building
-the dotnet projects in a copy) done the same day: ready to merge and release.
+**Status:** done, released in 0.9.0 (2026-12-10). Planned 2026-12-09 on the `sonarqube` branch
+([sonarqube.md](sonarqube.md)); phases 1 (what the spike left open), 2 (`scanboard tool sonarqube`), 3 (the findings
+and their IDs), 4 (the board: the Code quality section, out of the exit code), 5 (doctor, README, CHANGELOG, the
+skill's recipe) and 6 (C# and VB.NET, by building the dotnet projects in a copy) done the same day, then merged.
 
 **Why.** The checks find what's unsafe, not what's in bad shape: reliability bugs, code smells, duplication,
 complexity, technical debt. SonarQube Community Build measures those, free for any code.
@@ -408,38 +409,127 @@ ones) moved to `references/`, read only for the findings at hand; `init --skill`
 | .NET secrets outside `.env*` (`appsettings.*.json`, user secrets) as own   | Would need a reliable rule for which values are secrets; gitleaks' generic rules already see committed ones.                                                                             |
 | A standalone binary or Docker image of scanboard for machines without Node | Node 22 is on every machine that runs it so far; `npx` covers the rest.                                                                                                                  |
 
-## Notes: ideas to evaluate (2026-12-17)
+## Notes: ideas to evaluate, in priority order (2026-12-17)
 
-Not milestones yet: each needs its own plan before work starts.
+Not milestones yet: each needs its own plan before work starts. The order weighs what an agency's projects risk
+today against the cost, and puts first what runs locally and needs no one's decision. Each ends with why it's there.
 
-- **Moving the pinned images from VS Code.** A launch or task entry that updates the digests scanboard pins by hand
-  (Trivy and syft in `src/trivy.mts` and `src/sbom.mts`, Semgrep in `src/semgrep.mts`, SonarQube's two images in
-  `src/sonarqube-server.mts`): find each image's latest release, check it's been out for a few weeks (as Dependabot
-  waits for the dependencies), check that Docker Hub and the mirror give the same digest, write the new constant, and
-  run `pnpm verify`. Dependabot can't do it: the digests are constants in TypeScript, not in a Dockerfile.
-- **A compose for a full stack: scanboard as a remote service.** scanboard in an image with CodeQL and Docker Scout
-  installed, next to the scanners' and SonarQube's images, deployable as a service that scans repositories on request.
-  It reopens the out-of-scope row about a Docker image of scanboard, and moves away from "a developer tool, run on
-  demand" (Rules). To settle first: the CodeQL licence on a shared server (non-OSI code needs GitHub Code Security,
-  licensed per user); Scout's sign-in (a Docker account on the server); how the service runs the scanners' containers
-  without handing them the Docker socket; where results and suppressions live when the repository isn't local.
-- **An AI check, with a skill manager (skillkit, openskills or the like) and a local Ollama, running Cloudflare's
-  skills.** It revisits the out-of-scope LLM audit: a local model answers "sends the source to a model provider" and
-  "costs tokens per run". What remains is the findings changing from run to run, which breaks stable IDs,
-  suppressions and "fixed" (rule 1, and "no LLM inside a check" in Rules). Options to weigh: its findings kept apart
-  (never in the exit code, as quality findings are), keyed on rule and file rather than the model's wording, and
-  confirmed by a second run before they count.
-- **Opengrep in place of Semgrep.** Opengrep is the open-source fork of Semgrep's engine. To compare on this
-  repository and the samples before deciding:
-  - where its rules come from: the `semgrep` check downloads the registry rulesets (`p/default`, `p/security-audit`…)
-    at each run, under the Semgrep Rules License; whether Opengrep can use them, has its own rule set, or would need
-    rules vendored with scanboard. This decides the "What leaves your machine" row and the `semgrep.configs` setting.
-  - its output: the same JSON as Semgrep's (then `fromSemgrep` stays), or a converter of its own.
-  - the finding IDs: a different rule ID or prefix (`check_id`) changes every `semgrep-…` ID (rule 1); either a
-    breaking release, as `image` was, or a key that maps the two.
-  - distribution: an official image to pin by digest, as Semgrep's is, or a binary; its Windows support.
-  - coverage, run side by side on the samples: what one finds and the other doesn't, the rules Semgrep reserves to
-    its Pro engine (listed as "not run" today), and GitHub Actions workflows (`p/github-actions`).
-  - Docker Compose: Semgrep's Compose rules match only a file with a `version:` key, which current Compose files
-    leave out. If Opengrep's rules cover them, the Compose rules of scanboard's own proposed for that (a prototype,
-    not built) aren't needed.
+### Now: small, local, closing blind spots
+
+1. **Moving the pinned images from VS Code.** A launch or task entry that updates the digests scanboard pins by hand
+   (Trivy and syft in `src/trivy.mts` and `src/sbom.mts`, Semgrep in `src/semgrep.mts`, SonarQube's two images in
+   `src/sonarqube-server.mts`): find each image's latest release, check it's been out for a few weeks (as Dependabot
+   waits for the dependencies), check that Docker Hub and the mirror give the same digest, write the new constant, and
+   run `pnpm verify`. Dependabot can't do it: the digests are constants in TypeScript, not in a Dockerfile.
+
+   _Why here:_ small, and every check depends on its scanner being current: half a day.
+
+2. **Vendored front-end libraries.** A jQuery, Bootstrap or Moment copied into `wwwroot/lib`, `public/` or a theme
+   folder is in no lockfile, so `audit` never sees it, and legacy agency sites are full of them. Detection as
+   [retire.js](https://retirejs.github.io/retire.js/) does it, from its signature file (`jsrepository.json`) downloaded
+   whole and cached, as the KEV catalogue is: a library and version recognised by the file's name, a version comment or
+   its content, in the files git sees (not `node_modules` or build output), each vulnerable range with its advisory and
+   CVEs, so KEV and EPSS apply. Nothing but that download leaves the machine (a row in "What leaves your machine"). To
+   settle: a check of its own (a default one, as `iac` was: rule 2, `doctor` says so) or part of `audit`; how fresh
+   the signatures are kept, and their licence; minified bundles that inline a library.
+
+   _Why here:_ a blind spot in exactly the legacy sites an agency maintains, with known vulnerabilities in deployed
+   code: 2–3 days.
+
+3. **npm supply-chain posture.** The attacks on npm now are malicious releases of real packages, run by install
+   scripts, more than old CVEs. A lockfile and settings check, deterministic and local: dependencies resolved from git,
+   a tarball URL or a non-registry host; entries without `integrity`; packages with install scripts that run without
+   being allowed by name (pnpm's built-dependencies lists, npm's `ignore-scripts`, bun's `trustedDependencies`,
+   yarn's `enableScripts`); no minimum release age set where the package manager offers one. Each a finding with the
+   setting that fixes it, in the `config` area. To settle: its own check or part of `audit`; the severities; what
+   each package manager version supports (a setting it doesn't have is no finding); later, the same for uv.
+
+   _Why here:_ local, deterministic, no new tool, aimed at the attacks happening now: 1–2 days.
+
+### Next: each needs a decision first
+
+4. **WordPress outside Composer.** Many agency sites are WordPress installed by hand or by its own updater, so neither
+   `audit` nor `eol` sees them (milestone 4's "not done"). The core version from `wp-includes/version.php`, each
+   plugin's and theme's from its header (`wp-content/plugins/<slug>/`, the theme's `style.css`), matched against a
+   vulnerability feed downloaded whole, never queried per plugin (nothing about the site leaves the machine). The
+   feed of [Wordfence Intelligence](https://www.wordfence.com/threat-intel/) is a candidate: check its terms first (use
+   in a tool for client work, attribution, an API key), and WPScan's for comparison. Core goes to `eol` too, if
+   endoflife.date's data for WordPress fits. Plugins from outside the WordPress directory (premium ones) have no slug
+   to match: reported as not checked, never as clean.
+
+   _Why here:_ possibly the largest gap if many client sites are WordPress outside Composer; first an hour on the
+   feed's terms, and a count of those sites: 3–5 days.
+
+5. **Projects nobody runs it on: a portfolio in Dependency-Track.** For an agency the question is "which client
+   projects are exposed to X", and a dormant project is never scanned, so new advisories against it go unseen. Rather
+   than a page of our own, an opt-in push to a self-hosted [Dependency-Track](https://dependencytrack.org) (OWASP,
+   open source): it re-checks every uploaded SBOM against new advisories without a re-scan, answers "which projects use
+   this package at this version", and notifies Teams, Slack or email itself. `scanboard sbom` already writes CycloneDX
+   SBOMs: `scanboard sbom --upload` sends them, with the API key from an environment variable. Later, the suppressions
+   as VEX, so accepted risks show as such there. The component list leaves the machine for a server of your own: a row
+   in "What leaves your machine" (rule 3). It covers dependencies only (not eol, the image's packages without an image
+   SBOM, or the code checks), and the server needs a few GB of RAM; it fits the remote-service note (9). A local
+   `scanboard portfolio <folders…>` page from several `findings.json` is cheap (the renderers exist) but only as fresh
+   as each repository's last scan. To settle: where the client repositories live (GitHub, Azure DevOps, GitLab), and
+   whether a self-hosted server is acceptable.
+
+   _Why here:_ the agency-wide answer for dependencies, once a server is accepted: 1–2 days for the upload.
+
+6. **Scheduled runs that notify of new findings.** An opt-in workflow template, not a gate: on a cron, the checks whose
+   findings change without code changes, `eol` (dates pass) and `audit` (new advisories; not needed with
+   Dependency-Track), plus `image` when CI builds it. CodeQL, Semgrep, secrets and iac don't change on a dormant
+   project. "New" is what scanboard already tracks (new since the check's previous run), so the template keeps the
+   previous run between jobs (a CI cache); `--baseline` is for accepted findings, not this. A small option writing the
+   new findings as Markdown would feed the webhook and the job summary alike. The message holds counts, IDs and a link,
+   never details, and is listed in "What leaves your machine". SARIF upload to GitHub code scanning needs GitHub
+   Advanced Security on private repositories; Dependabot alerts, free there, already cover dependencies on GitHub.
+
+   _Why here:_ slimmer once Dependency-Track watches the dependencies (then eol and image only): a day.
+
+### Then
+
+7. **Licences.** A deny-list policy over the SBOM `scanboard sbom` already writes: `"licences": { "deny": ["GPL-*",
+"AGPL-*"] }`, for a proprietary client project that mustn't ship a copyleft dependency. Production dependencies
+   only, SPDX expressions read as they are (`MIT OR GPL-3.0` passes), and a package whose lockfile records no licence
+   reported as unknown, never as allowed. Not a security finding: kept apart as quality findings are, out of the exit
+   code unless asked. To settle: where each client's policy comes from; the lockfiles that record no licences (pnpm's),
+   which need the installed packages' `package.json`.
+
+   _Why here:_ cheap over the SBOM, but only some clients need a policy: 1–2 days.
+
+8. **Opengrep in place of Semgrep.** Opengrep is the open-source fork of Semgrep's engine. To compare on this
+   repository and the samples before deciding:
+   - where its rules come from: the `semgrep` check downloads the registry rulesets (`p/default`, `p/security-audit`…)
+     at each run, under the Semgrep Rules License; whether Opengrep can use them, has its own rule set, or would need
+     rules vendored with scanboard. This decides the "What leaves your machine" row and the `semgrep.configs` setting.
+   - its output: the same JSON as Semgrep's (then `fromSemgrep` stays), or a converter of its own.
+   - the finding IDs: a different rule ID or prefix (`check_id`) changes every `semgrep-…` ID (rule 1); either a
+     breaking release, as `image` was, or a key that maps the two.
+   - distribution: an official image to pin by digest, as Semgrep's is, or a binary; its Windows support.
+   - coverage, run side by side on the samples: what one finds and the other doesn't, the rules Semgrep reserves to
+     its Pro engine (listed as "not run" today), and GitHub Actions workflows (`p/github-actions`).
+   - Docker Compose: Semgrep's Compose rules match only a file with a `version:` key, which current Compose files
+     leave out. If Opengrep's rules cover them, the Compose rules of scanboard's own proposed for that (a prototype,
+     not built) aren't needed.
+
+   _Why here:_ Semgrep works today, so no pressure; the spike also settles the Compose rules: a day.
+
+### Later: a design discussion first
+
+9. **A compose for a full stack: scanboard as a remote service.** scanboard in an image with CodeQL and Docker Scout
+   installed, next to the scanners' and SonarQube's images, deployable as a service that scans repositories on request.
+   It reopens the out-of-scope row about a Docker image of scanboard, and moves away from "a developer tool, run on
+   demand" (Rules). To settle first: the CodeQL licence on a shared server (non-OSI code needs GitHub Code Security,
+   licensed per user); Scout's sign-in (a Docker account on the server); how the service runs the scanners' containers
+   without handing them the Docker socket; where results and suppressions live when the repository isn't local.
+
+   _Why here:_ large, changes what scanboard is: a design discussion first.
+
+10. **An AI check, with a skill manager (skillkit, openskills or the like) and a local Ollama, running Cloudflare's
+    skills.** It revisits the out-of-scope LLM audit: a local model answers "sends the source to a model provider" and
+    "costs tokens per run". What remains is the findings changing from run to run, which breaks stable IDs,
+    suppressions and "fixed" (rule 1, and "no LLM inside a check" in Rules). Options to weigh: its findings kept apart
+    (never in the exit code, as quality findings are), keyed on rule and file rather than the model's wording, and
+    confirmed by a second run before they count.
+
+    _Why here:_ large, and against two rules: last, after the others.
