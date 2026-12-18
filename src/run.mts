@@ -1,7 +1,7 @@
 /**
  * Every security check in one run, and one report of what they found.
  *
- *   scanboard                       # the configured checks (default all nine: audit, eol, libraries, image, secrets, iac, semgrep, codeql, sonarqube)
+ *   scanboard                       # the configured checks (default all eight: audit, eol, image, secrets, iac, semgrep, codeql, sonarqube)
  *   scanboard audit image           # some of them (the others keep their last result in the report)
  *   scanboard --build               # rebuild the Docker images first (the image check and the image secret scan read them)
  *   scanboard --report-only         # no scan: rebuild the report from the last results (after editing suppressions)
@@ -11,10 +11,10 @@
  *   scanboard --save-baseline       # accept the current findings: --baseline then counts only the others
  *   scanboard --baseline            # exit 1 only for open findings not in the baseline (a pre-push hook)
  *
- *   audit    pnpm, npm, yarn, bun, pip-audit, dotnet, composer: known vulnerabilities in the dependencies (production and dev, told apart)
+ *   audit    pnpm, npm, yarn, bun, pip-audit, dotnet, composer: known vulnerabilities in the dependencies (production and dev, told apart);
+ *            retire.js's signatures (libraries.mts): front-end libraries no lockfile lists, copied into the repository
+ *            or loaded from a CDN by a page
  *   eol      endoflife.date (eol.mts): runtimes, frameworks and base images past their end of life
- *   libraries  retire.js's signatures (libraries.mts): front-end libraries no lockfile lists, copied into the
- *            repository or loaded from a CDN by a page, with their known vulnerabilities
  *   image    Docker Scout (when installed) and Trivy (trivy.mts) on the image, at the same time: CVEs in its OS
  *            packages and the npm, PyPI or NuGet packages it ships, as one list (mergeImageScans)
  *   secrets  gitleaks (gitleaks.mts): git history, working tree and image, including own .env values
@@ -92,7 +92,7 @@ import {
   type ProjectSpec,
 } from './config.mjs';
 import { collectPins, evaluatePins, loadCatalogue } from './eol.mjs';
-import { loadSignatures, MAX_BYTES, scanFiles } from './libraries.mjs';
+import { loadSignatures, MAX_BYTES, PAGE_FILE, scanFiles, SCRIPT_FILE } from './libraries.mjs';
 import { nodePosture, type Pm } from './posture.mjs';
 import { siteSummary, wordpressSite } from './wordpress.mjs';
 import {
@@ -177,10 +177,10 @@ import type { SonarqubeResults } from './sonarqube-server.mjs';
 import { toSarif } from './sarif.mjs';
 import { byCodeUnit } from './text.mjs';
 
-const USAGE = `Usage: scanboard [audit] [eol] [libraries] [image] [secrets] [iac] [semgrep] [codeql] [sonarqube] [--build] [--image <name>]... [--report-only] [--open]
+const USAGE = `Usage: scanboard [audit] [eol] [image] [secrets] [iac] [semgrep] [codeql] [sonarqube] [--build] [--image <name>]... [--report-only] [--open]
                  [--fail-on <severity|exploited>] [--baseline] [--save-baseline] [--data-dir <folder> | --tmp]
 
-  audit | eol | libraries | image | secrets | iac | semgrep | codeql | sonarqube
+  audit | eol | image | secrets | iac | semgrep | codeql | sonarqube
                    the checks to run (default: "checks" in scanboard.json, or all of them)
   --build          rebuild the Docker images first (docker build --pull, with "image" from scanboard.json)
   --image <name>   an image for the image check and the image secret scan, in place of the configured ones (repeatable;
@@ -496,19 +496,23 @@ async function withExploitData(outcome: Outcome): Promise<Outcome> {
   };
 }
 
-/** Each project's dependencies, with its own tool, merged into the one audit check (mergeAudit). */
+/**
+ * Each project's dependencies, with its own tool, and the front-end libraries no lockfile lists, merged into the one
+ * audit check (mergeAudit).
+ */
 const runAudit: Runner = async (logFile) => {
   const many = project.projects.length > 1;
-  const parts = await Promise.all(
-    project.projects.map((p): Promise<AuditPart> => {
+  const parts = await Promise.all([
+    ...project.projects.map((p): Promise<AuditPart> => {
       if (p.type === 'node') return auditNode(p, logFile, many).then((part) => withPosture(p, part, logFile));
       if (p.type === 'python') return auditPython(p, logFile);
       if (p.type === 'php') return auditPhp(p, logFile);
       if (p.type === 'wordpress') return Promise.resolve(auditWordpress(p, logFile));
       return auditDotnet(p, logFile);
     }),
-  );
-  return mergeAudit(parts);
+    auditLibraries(logFile),
+  ]);
+  return mergeAudit(parts.filter((p) => p !== undefined));
 };
 
 /** The lockfiles of a node project, in the order auditNode picks one, with their package manager. */
@@ -1459,21 +1463,30 @@ const runEol: Runner = async () => {
 };
 
 /**
- * The front-end libraries no lockfile lists (libraries.mts): the JavaScript files git sees (copies in wwwroot/lib,
- * public/, a theme) and the CDN scripts its pages load, against retire.js's signatures (downloaded, cached a day).
- * Read here, in the process: no tool to install, nothing sent but the signatures' download.
+ * audit's part for the front-end libraries no lockfile lists (libraries.mts), the whole repository's: the JavaScript
+ * files git sees (copies in wwwroot/lib, public/, a theme) and the CDN scripts its pages load, against retire.js's
+ * signatures (downloaded, cached a day). Read here, in the process: no tool to install, nothing sent but the
+ * signatures' download. No script or page to read: no part, nothing downloaded.
  */
-const runLibraries: Runner = async (logFile) => {
-  const target = 'front-end libraries';
-  const loaded = await loadSignatures(join(out, 'libraries-signatures.json'));
-  if (typeof loaded === 'string') return { status: 'error', reason: loaded, target, findings: [] };
+async function auditLibraries(logFile: WriteStream): Promise<AuditPart | undefined> {
+  const label = 'front-end libraries';
   const data = project.dataInProject?.replace(/\/$/, '');
   // a WordPress site's core bundles its libraries, updated with it: eol says when core is behind
   const core = project.projects.filter((p) => p.type === 'wordpress').flatMap((p) => wordpressCore(projectDir(p)));
   const under = (f: string, dir: string) => f === dir || f.startsWith(`${dir}/`);
   const files = repositoryFiles(root)
     .map((f) => f.replace(/\\/g, '/'))
-    .filter((f) => !(data && under(f, data)) && !/(^|\/)node_modules\//.test(f) && !core.some((c) => under(f, c)));
+    // node_modules is the lockfiles'; Yarn's own release, plugins and PnP loader (.yarn/, .pnp.*) are tooling, not shipped
+    .filter(
+      (f) =>
+        !(data && under(f, data)) &&
+        !/(^|\/)(node_modules|\.yarn)\//.test(f) &&
+        !/(^|\/)\.pnp\.[^/]+$/.test(f) &&
+        !core.some((c) => under(f, c)),
+    );
+  if (!files.some((f) => SCRIPT_FILE.test(f) || PAGE_FILE.test(f))) return undefined;
+  const loaded = await loadSignatures(join(out, 'libraries-signatures.json'));
+  if (typeof loaded === 'string') return { project: label, target: label, findings: [], problem: `${label}: ${loaded}` };
   const scan = await scanFiles(
     files,
     (f) => {
@@ -1515,18 +1528,18 @@ const runLibraries: Runner = async (logFile) => {
   const libraries = new Set(scan.found.map((d) => `${d.library} ${d.version}`)).size;
   const read = `${plural(scan.scripts, 'script')} and ${plural(scan.pages, 'page')} read, ${plural(libraries, 'library', 'libraries')} recognised`;
   const large = scan.tooLarge.length ? `, ${plural(scan.tooLarge.length, 'file')} over 16 MB left out` : '';
-  return withFindings({
-    target: `${target}: ${read}${large}, retire.js signatures of ${of}${loaded.note ? ` (${loaded.note})` : ''}`,
+  return {
+    project: label,
+    target: `${label}: ${read}${large}, retire.js signatures of ${of}${loaded.note ? ` (${loaded.note})` : ''}`,
     tool: 'retire.js signatures',
     report: rel(reportFile),
     findings: fromLibraries(scan.found, areas),
-  });
-};
+  };
+}
 
 const RUNNERS: Record<Check, Runner> = {
   audit: runAudit,
   eol: runEol,
-  libraries: runLibraries,
   image: runImage,
   iac: runIac,
   secrets: runSecrets,

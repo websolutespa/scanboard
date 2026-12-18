@@ -30,7 +30,7 @@ import {
 describe('scanboard.json', () => {
   it('nothing set: the defaults', () => {
     expect(parseConfig({})).toEqual(DEFAULTS);
-    expect(DEFAULTS.checks).toEqual(['audit', 'eol', 'libraries', 'image', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube']);
+    expect(DEFAULTS.checks).toEqual(['audit', 'eol', 'image', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube']);
     expect(DEFAULTS.imageScanners).toEqual(['scout', 'trivy']);
   });
 

@@ -1176,7 +1176,12 @@ export interface AuditPart {
  */
 export function mergeAudit(parts: AuditPart[]): Pick<CheckResult, 'status' | 'reason' | 'target' | 'tool' | 'report' | 'findings'> {
   if (!parts.length)
-    return { status: 'skipped', reason: 'no node, python, dotnet, php or wordpress project found', target: 'dependencies', findings: [] };
+    return {
+      status: 'skipped',
+      reason: 'no node, python, dotnet, php or wordpress project, and no script or page, found',
+      target: 'dependencies',
+      findings: [],
+    };
   const ok = parts.filter((p) => !p.problem && !p.unchecked);
   const problems = parts.filter((p) => p.problem).map((p) => p.problem!);
   const reasons = [...problems, ...parts.filter((p) => p.unchecked && !p.problem).map((p) => p.unchecked!)];
@@ -1632,7 +1637,7 @@ export function fromLibraries(found: Found[], areas?: Areas): SecurityFinding[] 
     for (const v of d.vulnerabilities) {
       const rule = retireRule(d.library, v);
       const url = d.url?.replace(/^(https?:)?\/\//i, '');
-      const id = idOf('libraries', `${url ? `url\0${url}` : `file\0${d.file}`}\0${d.library}\0${d.version}\0${rule}`);
+      const id = idOf('audit', `libraries\0${url ? `url\0${url}` : `file\0${d.file}`}\0${d.library}\0${d.version}\0${rule}`);
       const seen = byId.get(id);
       if (seen) {
         if (!seen.pages.includes(d.file)) seen.pages.push(d.file);
@@ -1654,7 +1659,7 @@ export function fromLibraries(found: Found[], areas?: Areas): SecurityFinding[] 
         pages: [d.file],
         finding: {
           id,
-          check: 'libraries',
+          check: 'audit',
           severity: RETIRE_SEVERITY[v.severity ?? ''] ?? 'medium',
           area: fileArea === 'tests' || fileArea === 'scripts' ? fileArea : 'prod-dependency',
           rule,
@@ -1874,7 +1879,6 @@ export function byPriority(a: SecurityFinding, b: SecurityFinding): number {
 export const CHECK_LABEL: Record<Check, string> = {
   audit: 'dependency audit',
   eol: 'end of life',
-  libraries: 'front-end libraries',
   image: 'container image',
   secrets: 'gitleaks',
   iac: 'IaC',

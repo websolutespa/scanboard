@@ -135,7 +135,10 @@ describe('pnpm', () => {
     fakeTools();
     const r = await scan(repo, ['audit']);
     expect(r.code).toBe(0);
-    expect(audit(repo)).toMatchObject({ status: 'skipped', reason: 'no node, python, dotnet, php or wordpress project found' });
+    expect(audit(repo)).toMatchObject({
+      status: 'skipped',
+      reason: 'no node, python, dotnet, php or wordpress project, and no script or page, found',
+    });
   });
 });
 
@@ -351,6 +354,7 @@ describe('yarn', () => {
       }),
     );
     expect((await scan(repo, ['audit'])).code).toBe(1);
+    // yarn's own release (.yarn/releases) isn't a front-end library: nothing else to read, so no libraries part
     expect(audit(repo)).toMatchObject({ status: 'findings', tool: 'yarn 4.9.2', report: '.scanboard/security/audit.json' });
     expect(open(repo).some((f) => f.package?.version)).toBe(true);
     expect(existsSync(join(repo, '.yarn', 'releases', 'yarn-4.9.2.cjs'))).toBe(true);

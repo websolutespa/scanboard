@@ -423,17 +423,21 @@ for some weeks, the same digest on two registries) easy to skip.
   never commits (moving a scanner is a change to review: its output may differ). A test keeps the README's examples on
   the pinned versions, and the tests that named a pinned version read the constants now.
 
-### 16. Vendored front-end libraries: the libraries check
+### 16. Vendored front-end libraries, in audit
 
-**Status:** done 2026-12-18 (the second of the notes below): `libraries`, a default check, in `src/libraries.mts`.
+**Status:** done 2026-12-18 (the second of the notes below): `src/libraries.mts`, a part of `audit`. First a check of
+its own (`libraries`); moved into `audit` before any release, so its `libraries-…` IDs were never published.
 
 **Why.** A jQuery, Bootstrap or Moment copied into `wwwroot/lib`, `public/` or a theme folder, or loaded from a CDN
 by a page, is in no lockfile, so `audit` never saw it, and legacy agency sites are full of them.
 
 **What was settled.**
 
-- A check of its own, not part of `audit`: it reads files, not lockfiles, and runs without a package manager. A
-  default one, as `iac` was (rule 2: a config listing `"checks"` doesn't gain it, `doctor` says so).
+- Part of `audit` (the user's choice, as for the install posture and WordPress): the same kind of finding, a known
+  advisory in third-party code the site ships, with KEV and EPSS. One part for the whole repository, beside the
+  projects' (findings `audit-…`, their ID keyed `libraries`, the file or URL, the library, version and advisory);
+  only when there's a script or a page to read, so a repository without them downloads nothing; the signatures
+  unreachable is that part's problem, not the check's. `node_modules`, Yarn's `.yarn/` and `.pnp.*` left out.
 - retire.js's signatures (`jsrepository-v5.json`, the file its CLI uses; Apache-2.0, updated every few days),
   downloaded whole and cached for a day, as the KEV catalogue is. Its matching ported, not run: content, then a
   rewrite of the content, then SHA-1, then file name; CDN URLs. Its `func` and `ast` extractors left out (they need
@@ -500,8 +504,9 @@ nor `eol` saw them, and a board without them looked clean.
   `wp-includes/version.php` or with plugins or themes in `wp-content/`; a repository of `wp-content` alone is
   declared. Core and the uploads skipped by CodeQL (JavaScript stays on for the themes' scripts), `p/php` added.
 - Core's folders (`wp-admin`, `wp-includes`) are WordPress's: no project in them (6.8.2 ships
-  `wp-includes/sodium_compat/composer.json`, which made `audit` fail), and `libraries` leaves them out (on a real
-  6.8.2, 48 findings in the TinyMCE, lodash and Plupload core bundles, which only core's update changes: `eol`'s).
+  `wp-includes/sodium_compat/composer.json`, which made `audit` fail), and the front-end libraries leave them out (on
+  a real 6.8.2, 48 findings in the TinyMCE, lodash and Plupload core bundles, which only core's update changes:
+  `eol`'s).
 - In `audit`: the site listed (core, plugins, must-use plugins, themes, from their headers as `get_file_data` reads
   them) and reported as not checked (`AuditPart.unchecked`): in the reason, never clean; alone, the check is skipped.
 - In `eol`: core's version as a pin. endoflife.date gives the lines before 4.7 an end of life and the later ones

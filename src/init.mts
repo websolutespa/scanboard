@@ -192,19 +192,18 @@ const entries = [
     1,
     'every check in parallel, after rebuilding the image: one report of every open finding',
   ),
-  entry('security:audit', `${runCommand} audit`, 2, "known vulnerabilities in each project's dependencies"),
+  entry(
+    'security:audit',
+    `${runCommand} audit`,
+    2,
+    "known vulnerabilities in each project's dependencies, and in the front-end libraries no lockfile lists",
+  ),
   entry('security:image', `${runCommand} image`, 3, 'Docker Scout and Trivy: CVEs in the image as built (security:all rebuilds it)'),
   entry('security:secrets', `${runCommand} secrets`, 4, 'gitleaks: git history, working tree and image, including own .env values'),
   entry('security:semgrep', `${runCommand} semgrep`, 5, 'Semgrep registry rulesets on the sources, in Docker'),
   entry('security:codeql', `${runCommand} codeql`, 6, 'CodeQL security-extended and code-quality queries on the sources'),
   entry('security:sonarqube', `${runCommand} sonarqube`, 7, 'SonarQube: code quality and security issues, with a local server in Docker'),
   entry('security:iac', `${runCommand} iac`, 8, 'Trivy: misconfigurations in Dockerfiles, Kubernetes, Helm, Terraform…, in Docker'),
-  entry(
-    'security:libraries',
-    `${runCommand} libraries`,
-    9,
-    "retire.js's signatures: front-end libraries copied into the repository or loaded from a CDN, with known vulnerabilities",
-  ),
 ].join(',\n');
 const launch = read('.vscode/launch.json');
 if (launch === undefined) {

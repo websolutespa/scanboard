@@ -4,13 +4,14 @@
 
 ### Added
 
-- **`libraries`: front-end libraries no lockfile lists.** A new default check for the jQuery copied into
-  `wwwroot/lib`, the Bootstrap in a theme folder, the AngularJS a page loads from a CDN: the files git sees
-  (`node_modules` excepted) against retire.js's signatures, downloaded from its repository and cached for a day. Each
-  JavaScript file is recognised by its content, its SHA-1 or its name, each page's `<script src>` by the CDN URL. One
-  finding per advisory of each copy, or of each CDN URL however many pages load it, with the version that clears them
-  all; CVEs get KEV and EPSS. Every library recognised is in `libraries.json`. A `scanboard.json` that lists
-  `"checks"` doesn't gain it: add `"libraries"` (`doctor` says so); `init` adds its launch entry.
+- **Front-end libraries no lockfile lists, in `audit`.** The jQuery copied into `wwwroot/lib`, the Bootstrap in a
+  theme folder, the AngularJS a page loads from a CDN: a part of `audit` for the whole repository, reading the files
+  git sees (`node_modules`, Yarn's `.yarn/` and `.pnp.*` excepted) against retire.js's signatures, downloaded from
+  its repository and cached for a day, only when there's a script or a page to read. Each JavaScript file is
+  recognised by its content, its SHA-1 or its name, each page's `<script src>` by the CDN URL. One `audit` finding per
+  advisory of each copy, or of each CDN URL however many pages load it, with the version that clears them all; CVEs
+  get KEV and EPSS. Every library recognised is in `libraries.json`; the signatures unreachable is this part's
+  problem, in `audit`'s reason, and the projects' audits still count.
 - **The install posture of node projects, in `audit`.** How each node project is set up against a malicious release
   of a real package, from its own files (no tool, no network, so it stays when the audit fails): every dependency's
   install scripts running (medium), no minimum release age where the package manager has one (low), dependencies from
@@ -24,10 +25,10 @@
   also whether it's behind its line's latest release (`eol/wordpress/behind`, medium: WordPress gives every line from
   4.7 its security fixes only as that line's next release; core in Composer too). `audit` lists core, plugins,
   must-use plugins and themes from their headers, in its log, and reports them as not checked: there's no
-  WordPress vulnerability feed yet, so a site is never reported clean (a repository with nothing else: `audit`
-  skipped, saying why). `sbom` writes the site's: core by its CPE, plugins and themes by slug. Nothing leaves the
+  WordPress vulnerability feed yet, so its reason says so whatever else `audit` finds (with nothing else to audit, it's
+  skipped). `sbom` writes the site's: core by its CPE, plugins and themes by slug. Nothing leaves the
   machine. Core's folders (`wp-admin`, `wp-includes`) hold no projects (core's bundled `composer.json` isn't one)
-  and `libraries` leaves them out: the libraries WordPress bundles go with core's update.
+  and `audit`'s front-end libraries leave them out: the libraries WordPress bundles go with core's update.
 
 ### Changed
 

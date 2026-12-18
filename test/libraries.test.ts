@@ -218,8 +218,8 @@ describe('the findings', () => {
       ['GHSA-gxr4-xjj5-5px2', 'medium', '3.5.0'],
     ]);
     expect(findings[3]).toEqual({
-      id: 'libraries-ca47fda3',
-      check: 'libraries',
+      id: 'audit-6afcc40e',
+      check: 'audit',
       severity: 'medium',
       area: 'prod-dependency',
       rule: 'GHSA-6c3j-c64m-qhgq',
@@ -306,14 +306,14 @@ describe('the findings', () => {
     );
     expect(findings.map((f) => `${f.id} ${f.rule} ${f.location}`)).toMatchInlineSnapshot(`
       [
-        "libraries-0cb42ceb GHSA-jpcq-cgw6-v4j6 Views/Home/Index.cshtml:1",
-        "libraries-dc7118ea GHSA-gxr4-xjj5-5px2 Views/Home/Index.cshtml:1",
-        "libraries-b1d3e892 retire/jquery/issue-11974 wwwroot/lib/jquery/dist/jquery.min.js",
-        "libraries-185ff531 retire/jquery/issue-162 wwwroot/lib/jquery/dist/jquery.min.js",
-        "libraries-6158e689 GHSA-rmxg-73gg-4p98 wwwroot/lib/jquery/dist/jquery.min.js",
-        "libraries-ca47fda3 GHSA-6c3j-c64m-qhgq wwwroot/lib/jquery/dist/jquery.min.js",
-        "libraries-bd1ecd37 GHSA-jpcq-cgw6-v4j6 wwwroot/lib/jquery/dist/jquery.min.js",
-        "libraries-20b95af7 GHSA-gxr4-xjj5-5px2 wwwroot/lib/jquery/dist/jquery.min.js",
+        "audit-68205a03 GHSA-jpcq-cgw6-v4j6 Views/Home/Index.cshtml:1",
+        "audit-1f05d983 GHSA-gxr4-xjj5-5px2 Views/Home/Index.cshtml:1",
+        "audit-7c655ca5 retire/jquery/issue-11974 wwwroot/lib/jquery/dist/jquery.min.js",
+        "audit-4fb1c14f retire/jquery/issue-162 wwwroot/lib/jquery/dist/jquery.min.js",
+        "audit-d1699940 GHSA-rmxg-73gg-4p98 wwwroot/lib/jquery/dist/jquery.min.js",
+        "audit-6afcc40e GHSA-6c3j-c64m-qhgq wwwroot/lib/jquery/dist/jquery.min.js",
+        "audit-3524ab79 GHSA-jpcq-cgw6-v4j6 wwwroot/lib/jquery/dist/jquery.min.js",
+        "audit-146d56fc GHSA-gxr4-xjj5-5px2 wwwroot/lib/jquery/dist/jquery.min.js",
       ]
     `);
   });

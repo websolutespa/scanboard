@@ -1,6 +1,6 @@
 ---
 name: scanboard-fix
-description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET, PHP (Composer) or WordPress - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / vendored front-end library (libraries, retire.js) / Docker Scout or Trivy alerts, or code quality findings from SonarQube or CodeQL (only when asked for: `quality` or `sonarqube`), or runs /scanboard-fix (optionally with finding IDs, a check name, a severity, checks to skip, `plan` for the triage table alone, or instructions in words).
+description: Work through the findings of scanboard (`<dataDir>/security/findings.json`) in this repository, whether its projects are Node (npm, pnpm, yarn or bun), Python, .NET, PHP (Composer) or WordPress - fix each one with a test, re-scan to confirm it is gone, commit it on a branch, or suppress it with a justified reason, and escalate what only a human can decide (secret rotation, risk acceptance). Use when the user asks to fix, triage or resolve security findings, CodeQL / Semgrep / gitleaks / npm, pnpm, yarn or bun audit / pip-audit / NuGet vulnerability / composer audit / end-of-life (eol) / vendored front-end library (retire.js) / Docker Scout or Trivy alerts, or code quality findings from SonarQube or CodeQL (only when asked for: `quality` or `sonarqube`), or runs /scanboard-fix (optionally with finding IDs, a check name, a severity, checks to skip, `plan` for the triage table alone, or instructions in words).
 ---
 
 # scanboard-fix
@@ -32,7 +32,7 @@ security`; in an npm project, one with `package-lock.json`, `npx scanboard`, sin
 
 - none: every open security finding (`open` in findings.json), most urgent first
 - finding IDs (`codeql-382e05d9 image-a8ccf606`): only those
-- a check (`codeql`, `semgrep`, `secrets`, `audit`, `eol`, `libraries`, `image`, `iac`) or a minimum severity
+- a check (`codeql`, `semgrep`, `secrets`, `audit`, `eol`, `image`, `iac`) or a minimum severity
   (`high`): that subset
 - `new`: only the open findings marked `"new": true` (new since their check's previous run)
 - `quality`: the open code quality findings (`quality` in findings.json: SonarQube's, and CodeQL's code-quality
@@ -41,7 +41,7 @@ security`; in an npm project, one with `package-lock.json`, `npx scanboard`, sin
   for on purpose.
 - a check to leave out: `-secrets`, or in words (`skip secrets`, `except audit`, `no gitleaks`): every selected
   finding but that check's. The user may name a check by its tool (gitleaks is `secrets`, Docker Scout `image`,
-  pip-audit, NuGet and composer audit `audit`, endoflife.date `eol`, retire.js `libraries`, Trivy `image` for the
+  pip-audit, NuGet, composer audit and retire.js `audit`, endoflife.date `eol`, Trivy `image` for the
   image and `iac` for the configuration files; `scout` and `trivy`, the checks before 0.10.0, are `image`): map it to
   the check.
 - `plan` (or in words: `just the plan`, `triage only`, `what would you do`): the triage table and nothing else
@@ -106,8 +106,8 @@ and stop.
 - Read `<dataDir>/security/findings.json`. Each `checks[]` entry has the `commit` and `dirty` state the check saw
   when it started (trust these, not the headers of the tools' own reports), and `runningSince` if it's running now.
   Then decide what to re-run:
-  - **audit, eol, libraries, image, secrets, iac, semgrep** take seconds to a few minutes: re-run them if they ran
-    on another commit or with uncommitted changes (`scanboard audit eol libraries image secrets iac semgrep`, with
+  - **audit, eol, image, secrets, iac, semgrep** take seconds to a few minutes: re-run them if they ran
+    on another commit or with uncommitted changes (`scanboard audit eol image secrets iac semgrep`, with
     `--build` if the code or the Dockerfile changed since the image was built).
   - **sonarqube** (quality findings only) takes a minute or two (it starts SonarQube's server, in Docker): re-run it
     as audit and the others, `scanboard sonarqube`, when it ran on another commit.
@@ -151,10 +151,11 @@ For each, read the flagged code and enough context to decide, and the rule docum
   (`packages: libcrypto3, libssl3`). An OS package only Docker Scout lists is often fixed only in a newer release of
   the distribution. The advisory pages on scout.docker.com may need a login; for an OS package, what decides is
   whether the base image's repository already has the fixed version (step 3, by kind).
-- libraries: `package` (the npm name and the version recognised) and `fixedIn` (this advisory's); the `fix` names
-  the version that clears every advisory of that copy. The `location` is the copied file, or the first page that
-  loads it from a CDN, and the `details` say how it was recognised (its content, SHA-1 or file name, or the URL) and,
-  for a CDN URL, every page that loads it. `cve`, `kev` and `epss` as for audit.
+- audit's front-end libraries (a `location` that is a copied script or a page, never a lockfile): `package` (the npm
+  name and the version recognised) and `fixedIn` (this advisory's); the `fix` names the version that clears every
+  advisory of that copy. The `location` is the copied file, or the first page that loads it from a CDN, and the
+  `details` say how it was recognised (its content, SHA-1 or file name, or the URL) and, for a CDN URL, every page
+  that loads it. `cve`, `kev` and `epss` as for the lockfiles' advisories.
 - secrets: rule, location, `rotate` (never the value: rule 1).
 - iac: the `rule` (Trivy's check ID: `DS-0002`, `KSV-0017`, `AWS-0107`), the `url` (the check's page, with the
   compliant setting), the `details` (Trivy's message and the resource, `Deployment/web` or `aws_s3_bucket.assets`).
@@ -200,7 +201,7 @@ would escalate). Otherwise proceed without waiting unless a decision needs their
      on every path you changed and say how in the commit body.
 3. Verify (typecheck, lint, tests) must pass.
 4. Confirm with the check that reported it, then commit:
-   - audit, eol, libraries, image, secrets, iac, semgrep: re-run that check now (`scanboard <check>`); its IDs must
+   - audit, eol, image, secrets, iac, semgrep: re-run that check now (`scanboard <check>`); its IDs must
      be gone and nothing new appear in what you touched. Then commit.
    - codeql: re-run it too (`scanboard codeql`, a minute or more per language) unless several CodeQL fixes are in progress:
      then commit each after verify, and let one scan confirm the batch in step 5.
@@ -250,8 +251,8 @@ By kind:
   site, else the release's files from wordpress.org (`wordpress-<version>.zip`, without its `wp-content`), then
   `wp-includes/version.php` names the new version. Commit it on the branch; with no copy of the site to load it in,
   escalate the check on staging with the commit.
-- **Vendored front-end libraries (libraries).** No package manager owns the copy: replace it by hand. A copied
-  file: download the version the `fix` names (from npm or the library's release, the same build: minified or not, with
+- **Vendored front-end libraries (audit, at a copied script or a page).** No package manager owns the copy: replace
+  it by hand. A copied file: download the version the `fix` names (from npm or the library's release, the same build: minified or not, with
   the same plugins, `jquery.min.js` for `jquery.min.js`), put it in place of the old one, and keep its file name
   unless the name carries the version (`moment-2.18.1.js`): then rename it and every reference to it (search the
   pages and the bundler's config). Where a `libman.json` or `bower.json` lists it, change the version there and

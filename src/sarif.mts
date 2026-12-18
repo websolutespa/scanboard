@@ -65,7 +65,6 @@ const webUrl = (u: string | undefined) => (u && /^https?:\/\//i.test(u) ? u : un
 type Entry = { f: SecurityFinding; reason?: string };
 
 const INFO_URI: Partial<Record<Check, string>> = {
-  libraries: 'https://retirejs.github.io/retire.js/',
   image: 'https://trivy.dev/',
   iac: 'https://trivy.dev/',
   sonarqube: 'https://www.sonarsource.com/products/sonarqube/',

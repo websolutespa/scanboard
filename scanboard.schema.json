@@ -36,14 +36,14 @@
       }
     },
     "checks": {
-      "description": "The checks `scanboard` runs when none is named. `image` runs Docker Scout and Trivy on the built image (`imageScanners` chooses), `iac` Trivy's misconfiguration checks on the repository's Dockerfiles, Kubernetes, Helm, Terraform…, `libraries` the front-end libraries copied into the repository or loaded from a CDN (retire.js's signatures).",
+      "description": "The checks `scanboard` runs when none is named. `image` runs Docker Scout and Trivy on the built image (`imageScanners` chooses), `iac` Trivy's misconfiguration checks on the repository's Dockerfiles, Kubernetes, Helm, Terraform…, `audit` each project's dependencies and the front-end libraries copied into the repository or loaded from a CDN (retire.js's signatures).",
       "type": "array",
       "items": {
-        "enum": ["audit", "eol", "libraries", "image", "secrets", "iac", "semgrep", "codeql", "sonarqube"]
+        "enum": ["audit", "eol", "image", "secrets", "iac", "semgrep", "codeql", "sonarqube"]
       },
       "minItems": 1,
       "uniqueItems": true,
-      "default": ["audit", "eol", "libraries", "image", "secrets", "iac", "semgrep", "codeql", "sonarqube"]
+      "default": ["audit", "eol", "image", "secrets", "iac", "semgrep", "codeql", "sonarqube"]
     },
     "image": {
       "description": "The Docker image the image check and the image secret scan read, and how `scanboard --build` builds it; or a list of images, each with its name (a repository with an image per app). The same CVE in the same package of two images is one finding naming both.",

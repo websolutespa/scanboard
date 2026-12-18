@@ -255,7 +255,7 @@ describe('the arguments', () => {
 
     const check = await scan(repo, ['audit', 'lint']);
     expect(check.code).toBe(2);
-    expect(check.err).toMatch(/Unknown check "lint": use audit, eol, libraries, image, secrets, iac, semgrep, codeql, sonarqube\./);
+    expect(check.err).toMatch(/Unknown check "lint": use audit, eol, image, secrets, iac, semgrep, codeql, sonarqube\./);
     // the checks 0.10.0 merged: said where they went
     const renamed = await scan(repo, ['trivy']);
     expect(renamed.code).toBe(2);
@@ -365,7 +365,7 @@ describe('eol', () => {
     expect(existsSync(security(repo, 'checks', 'eol.running.json'))).toBe(false);
   });
 
-  it('WordPress outside Composer: core behind its line in eol; audit lists core, plugins and themes, checks none: skipped', async () => {
+  it('WordPress outside Composer: core behind its line in eol; audit lists core, plugins and themes, says they are not checked', async () => {
     const wp = (name: string) => readFileSync(join(import.meta.dirname, 'samples', 'wordpress', `${name}.sample`), 'utf8');
     const repo = tempRepo({
       'index.php': '<?php\n',
@@ -380,9 +380,10 @@ describe('eol', () => {
     fakeTools();
     const r = await scan(repo, []);
     expect(r.code).toBe(1);
+    // its PHP files are pages for the front-end libraries' part: clean for those, the rest said not checked
     expect(json(security(repo, 'checks', 'audit.json'))).toMatchObject({
-      status: 'skipped',
-      target: 'WordPress at .: core 6.8.2, 2 plugins, 1 theme',
+      status: 'clean',
+      target: expect.stringMatching(/^WordPress at \.: core 6\.8\.2, 2 plugins, 1 theme, front-end libraries: 0 scripts and 3 pages read/),
       reason:
         "wordpress .: core, plugins and themes not checked for vulnerabilities (no WordPress vulnerability feed yet; eol checks core's release)",
     });
@@ -430,8 +431,8 @@ describe('eol', () => {
   });
 });
 
-describe('libraries', () => {
-  it('a copied jQuery and a CDN one: the signatures downloaded and cached, libraries.json, the findings; exit 1', async () => {
+describe("audit's front-end libraries", () => {
+  it('a copied jQuery and a CDN one: the signatures downloaded and cached, libraries.json, audit findings; exit 1', async () => {
     const repo = tempRepo({
       'wwwroot/lib/jquery/dist/jquery.min.js': '/*! jQuery v3.4.1 | (c) JS Foundation and other contributors */\n',
       'wwwroot/lib/bootstrap/dist/js/bootstrap.min.js': '/*!\n  * Bootstrap v5.3.3 (https://getbootstrap.com/)\n  */\n',
@@ -441,18 +442,19 @@ describe('libraries', () => {
       '.gitignore': '/.scanboard/\n',
     });
     fakeTools();
-    const r = await scan(repo, ['libraries']);
+    const r = await scan(repo, ['audit']);
     expect(r.code).toBe(1);
-    // the signatures; KEV and EPSS for the advisories' CVEs, as for audit's
+    // the signatures; KEV and EPSS for the advisories' CVEs, as for the lockfiles'
     expect(butExploit(env.fetch().urls)).toEqual([
       'https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-v5.json',
     ]);
     expect(env.fetch().urls).toHaveLength(3);
     expect(json(security(repo, 'libraries-signatures.json')).libraries.jquery).toBeDefined();
-    expect(results(r.out)).toEqual([expect.stringMatching(/^✔ libraries: 4 finding\(s\) \(/)]);
-    const result = json(security(repo, 'checks', 'libraries.json'));
+    expect(results(r.out)).toEqual([expect.stringMatching(/^✔ audit: 4 finding\(s\) \(/)]);
+    // no project here: the libraries are the whole audit
+    const result = json(security(repo, 'checks', 'audit.json'));
     expect(result).toMatchObject({
-      check: 'libraries',
+      check: 'audit',
       status: 'findings',
       tool: 'retire.js signatures',
       report: '.scanboard/security/libraries.json',
@@ -485,19 +487,27 @@ describe('libraries', () => {
       }),
     ]);
     const open = json(security(repo, 'findings.json')).open as { check: string; location: string; owasp?: string; rule: string }[];
-    expect(open.map((f) => `${f.location} ${f.rule} ${f.owasp}`).sort()).toEqual([
-      'Views/Shared/_Layout.cshtml:2 GHSA-gxr4-xjj5-5px2 A03:2025',
-      'Views/Shared/_Layout.cshtml:2 GHSA-jpcq-cgw6-v4j6 A03:2025',
-      'wwwroot/lib/jquery/dist/jquery.min.js GHSA-gxr4-xjj5-5px2 A03:2025',
-      'wwwroot/lib/jquery/dist/jquery.min.js GHSA-jpcq-cgw6-v4j6 A03:2025',
+    expect(open.map((f) => `${f.check} ${f.location} ${f.rule} ${f.owasp}`).sort()).toEqual([
+      'audit Views/Shared/_Layout.cshtml:2 GHSA-gxr4-xjj5-5px2 A03:2025',
+      'audit Views/Shared/_Layout.cshtml:2 GHSA-jpcq-cgw6-v4j6 A03:2025',
+      'audit wwwroot/lib/jquery/dist/jquery.min.js GHSA-gxr4-xjj5-5px2 A03:2025',
+      'audit wwwroot/lib/jquery/dist/jquery.min.js GHSA-jpcq-cgw6-v4j6 A03:2025',
     ]);
-    expect(readFileSync(security(repo, 'logs', 'libraries.log'), 'utf8')).toContain(
+    expect(readFileSync(security(repo, 'logs', 'audit.log'), 'utf8')).toContain(
       'wwwroot/lib/jquery/dist/jquery.min.js: jquery 3.4.1 (content), 2 known vulnerabilities\n',
     );
     // the next run within the day: the cache, nothing downloaded
     env.fetch().urls.length = 0;
-    expect((await scan(repo, ['libraries'])).code).toBe(1);
+    expect((await scan(repo, ['audit'])).code).toBe(1);
     expect(butExploit(env.fetch().urls)).toEqual([]);
+  });
+
+  it('no script or page to read: no signatures downloaded, nothing to audit: skipped', async () => {
+    const repo = tempRepo({ 'README.md': '# x\n', 'docs/guide.md': '# guide\n' });
+    fakeTools();
+    expect((await scan(repo, ['audit'])).code).toBe(0);
+    expect(env.fetch().urls).toEqual([]);
+    expect(json(security(repo, 'checks', 'audit.json'))).toMatchObject({ status: 'skipped' });
   });
 
   it("a WordPress site: its core's bundled libraries left out (core's update is eol's), its themes' and plugins' read", async () => {
@@ -509,20 +519,25 @@ describe('libraries', () => {
       '.gitignore': '/.scanboard/\n',
     });
     fakeTools();
-    expect((await scan(repo, ['libraries'])).code).toBe(1);
+    expect((await scan(repo, ['audit'])).code).toBe(1);
     expect(json(security(repo, 'libraries.json')).found).toEqual([
       expect.objectContaining({ file: 'site/wp-content/themes/acme/js/jquery.min.js', library: 'jquery', version: '3.4.1' }),
     ]);
+    // the site's plugins still not checked: said beside the libraries' findings
+    expect(json(security(repo, 'checks', 'audit.json'))).toMatchObject({
+      status: 'findings',
+      reason: expect.stringMatching(/^wordpress site: core, plugins and themes not checked/),
+    });
   });
 
-  it('the signatures unreachable and none cached: an error, exit 2', async () => {
-    const repo = tempRepo({ 'README.md': '# x\n' });
+  it("the signatures unreachable and none cached: that part's problem; with nothing else to audit, an error, exit 2", async () => {
+    const repo = tempRepo({ 'public/app.js': 'console.log(1);\n' });
     fakeTools();
     env.fetch().libraries = 'offline';
-    const r = await scan(repo, ['libraries']);
+    const r = await scan(repo, ['audit']);
     expect(r.code).toBe(2);
     expect(results(r.out)).toEqual([
-      expect.stringMatching(/^✖ libraries: error \(raw\.githubusercontent\.com unreachable \(getaddrinfo ENOTFOUND/),
+      expect.stringMatching(/^✖ audit: error \(front-end libraries: raw\.githubusercontent\.com unreachable \(getaddrinfo ENOTFOUND/),
     ]);
   });
 });
@@ -1355,13 +1370,12 @@ describe('every check at once', () => {
     const r = await scan(repo, []);
     expect(r.code).toBe(1);
     expect(r.out).toMatch(
-      /Security checks: audit, eol, libraries, image, secrets, iac, semgrep, codeql, sonarqube, in parallel · main at [0-9a-f]+ \+ uncommitted changes\n/,
+      /Security checks: audit, eol, image, secrets, iac, semgrep, codeql, sonarqube, in parallel · main at [0-9a-f]+ \+ uncommitted changes\n/,
     );
     expect(results(r.out).map((l) => l.replace(/ \(\d.*$/, ''))).toEqual(
       expect.arrayContaining([
         '✔ audit: clean',
         '✔ eol: 1 finding(s)',
-        '✔ libraries: clean',
         '✔ image: 2 finding(s)',
         '✔ secrets: clean',
         '✔ iac: clean',
@@ -1371,17 +1385,20 @@ describe('every check at once', () => {
       ]),
     );
     expect(r.out).toMatch(
-      /Checks:\n {2}audit {5}clean\n {2}eol {7}1 finding\(s\)\n {2}libraries clean\n {2}image {5}2 finding\(s\)\n {2}secrets {3}clean\n {2}iac {7}clean\n {2}semgrep {3}1 finding\(s\)\n {2}codeql {4}1 finding\(s\)\n {2}sonarqube 1 finding\(s\)\n/,
+      /Checks:\n {2}audit {5}clean\n {2}eol {7}1 finding\(s\)\n {2}image {5}2 finding\(s\)\n {2}secrets {3}clean\n {2}iac {7}clean\n {2}semgrep {3}1 finding\(s\)\n {2}codeql {4}1 finding\(s\)\n {2}sonarqube 1 finding\(s\)\n/,
     );
     expect(r.out).toMatch(/Open findings: 5\n/); // SonarQube's reliability finding is a quality one
     // each security finding with its OWASP Top 10:2025 category: the image's and the runtime's are components
     const open = json(security(repo, 'findings.json')).open as { check: string; owasp?: string }[];
     expect(open.filter((f) => f.check === 'image' || f.check === 'eol').map((f) => f.owasp)).toEqual(['A03:2025', 'A03:2025', 'A03:2025']);
-    for (const c of ['audit', 'eol', 'libraries', 'image', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube']) {
+    for (const c of ['audit', 'eol', 'image', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube']) {
       expect(existsSync(security(repo, 'logs', `${c}.log`))).toBe(true);
       expect(json(security(repo, 'checks', `${c}.json`))).toMatchObject({ check: c, commit: expect.any(String), dirty: true });
     }
-    expect(json(security(repo, 'checks', 'audit.json'))).toMatchObject({ tool: 'pnpm 10.12.1', report: '.scanboard/security/audit.json' });
+    expect(json(security(repo, 'checks', 'audit.json'))).toMatchObject({
+      tool: 'pnpm 10.12.1, retire.js signatures',
+      report: '.scanboard/security/audit.json',
+    });
     const md = readFileSync(security(repo, 'report.md'), 'utf8');
     for (const rule of ['CVE-2026-107891', 'js/reflected-xss']) expect(md).toContain(rule);
   });
