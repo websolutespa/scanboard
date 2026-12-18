@@ -108,11 +108,13 @@ scanboard tool codeql …       # one scanner on its own, with its options (--he
 scanboard tool sonarqube --open   # SonarQube's own UI for this repository (the server left running; --stop stops it)
 scanboard tool codeql --language python   # one CodeQL language: javascript, python, csharp, actions
 scanboard init [--plugin | --skill]
+scanboard init --schedule     # a GitHub Actions workflow: eol and audit every 7 days, what's new told
 scanboard doctor
 scanboard --version           # or -v
 scanboard sbom [--out <folder>]   # a CycloneDX SBOM of each project's production dependencies (see SBOM)
 scanboard sbom --upload           # and each sent to your Dependency-Track (see SBOM)
 scanboard assessment [--open]     # the assessment for stakeholders and its CycloneDX VDR again, and open it (see Assessment)
+scanboard notify [checks…] [--issue]   # what the last run found that's new, told (see Scheduled runs)
 scanboard --tmp …                 # all output in the temporary folder (every command but init): the project untouched
 scanboard --data-dir <folder> …   # all output in that folder instead
 ```
@@ -793,6 +795,39 @@ before any SBOM is made; each upload is then followed until the server has proce
 goes on there). An SBOM the server refuses is said for that project, with why, and the exit code is 2; the SBOM is
 still written. `doctor` asks the server its version, and says whether the key is set and where.
 
+## Scheduled runs
+
+A project nobody works on is never scanned, yet its findings change: runtimes reach their end of life, advisories are
+published against the dependencies it locks. `scanboard init --schedule` writes a GitHub Actions workflow,
+`.github/workflows/scanboard-schedule.yml`, that runs `eol` and `audit` every 7 days and tells what's new since
+the run before. The other checks find nothing new without a code change. It's not a gate: findings never fail it.
+
+- **What's told:** the open findings new since the previous run (suppressions apply), and a check that couldn't run,
+  which is never silence. A first run, or one after the previous results expired, has nothing to compare with and
+  says so. A run with nothing new and every check done tells nothing.
+- **Where:** a GitHub issue, `scanboard: new findings`, opened at the first run with something to tell, then commented
+  while it stays open (a comment notifies whoever watches the issue or the repository). Closing it means "handled": the
+  next new findings open another. The issue and the job summary list each finding's title and location, which anyone who
+  can read the repository could find in it anyway. With the `SCANBOARD_WEBHOOK_URL` secret, a [Teams
+  workflow](https://support.microsoft.com/en-us/workflows/send-messages-in-teams-using-incoming-webhooks) or a Slack
+  incoming webhook also gets the counts, the IDs and the run's link, never a title: the message goes to another service.
+  Any other URL gets the same as JSON.
+- **How often:** `SCANBOARD_EVERY_DAYS`, a repository variable (Settings > Secrets and variables > Actions >
+  Variables), 7 without it. The cron fires daily, at a minute taken from the repository's name, and a first job of a
+  few seconds decides whether the days have passed. Actions > scanboard schedule > Run workflow runs it now.
+- **The previous run:** each check's results are kept as an artifact for 90 days, and a run fetches the newest one.
+  A run that couldn't notify keeps nothing, so the next one tells the same findings again.
+- **The tools:** the workflow sets up those the projects' audits need when it's written: corepack (pnpm, yarn), bun,
+  uv, the .NET SDK (`global.json`'s when there is one), PHP with Composer. Actions are pinned to commit SHAs and
+  scanboard to the version that wrote it. Run `init --schedule` again after deleting it to update it. A project whose
+  audit needs a private registry or feed needs its credentials added to the workflow, as for its own CI.
+
+`scanboard notify` is the part that tells, after the checks: run locally, it prints the Markdown.
+`scanboard notify eol audit` is about those checks only; `--issue` needs `GITHUB_TOKEN` (with `issues: write`) and
+`GITHUB_REPOSITORY`, which Actions sets. Exit code `0` told, or nothing to tell · `2` no results, or a notification
+couldn't be sent. In a public repository, the issue, the job summary and the artifacts are public too, and GitHub turns
+a schedule off after 60 days without activity.
+
 ## The skill: scanboard-fix
 
 A Claude Code skill that works through the report: triage, then one verified commit per root cause (with a test),
@@ -844,6 +879,9 @@ database and matches locally). The KEV and EPSS catalogues are downloaded whole.
 | `sonarqube`                  | nothing: the server and the scanner run locally, with telemetry and the update centre off; with dotnet projects, their build's restore (as for `audit`)                                                                    | Docker Hub for the two images; nuget.org for SonarScanner for .NET; the NuGet feeds             |
 | `assessment`                 | nothing: it reads `findings.json`                                                                                                                                                                                          | nothing                                                                                         |
 | `sbom`                       | nothing: syft runs without network; for dotnet projects, the restore (as for `audit`)                                                                                                                                      | Docker Hub for syft's image; the NuGet feeds                                                    |
+| `init --schedule`            | the scheduled run happens on GitHub's runners, with the repository checked out there, as any CI job; the audits send what they send on this machine                                                                        | GitHub; the registries, as for `audit`                                                          |
+| `notify --issue`             | the new findings (title, location, severity, ID), the failed checks and their reasons, in an issue or a comment                                                                                                            | the repository's own GitHub                                                                     |
+| `notify`, webhook            | counts by severity, the new findings' IDs, the failed checks' names, the repository's name and branch, the run's link                                                                                                      | the host in `SCANBOARD_WEBHOOK_URL` (Teams, Slack, yours)                                       |
 | `sbom --upload`              | each SBOM: the components' names, versions, package URLs and licences, the project's name and the git branch, with the API key; `doctor` asks the server's version                                                         | the Dependency-Track server in `dependencyTrack.url`, your own                                  |
 
 Also: npx downloads scanboard from npm; `--build` pulls the Dockerfile's base images (`docker build --pull`); without

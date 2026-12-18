@@ -545,6 +545,37 @@ notifies by itself; `scanboard sbom` already wrote the SBOMs.
 - Not done: the suppressions as VEX (`PUT /api/v1/vex`); a `--version` other than the branch (a release tag);
   removing a project's old branches from the portfolio.
 
+### 20. Scheduled runs that tell what's new
+
+**Status:** done 2026-12-18 (the sixth of the notes below): `src/schedule.mts` (`scanboard init --schedule`),
+`src/notify.mts` and `src/notify-run.mts` (`scanboard notify`).
+
+**Why.** A dormant project is never scanned, yet its findings change: dates pass, advisories are published.
+
+**What was settled.**
+
+- GitHub Actions only (the user's choice), a workflow `init --schedule` writes; Azure DevOps or GitLab when a client
+  repository there needs it.
+- `eol` and `audit` (the user's choice): what changes with no code change. `image` would need the image built in the
+  job.
+- Every N days, 7 by default (the user's choice): `SCANBOARD_EVERY_DAYS`, a repository variable, so the interval
+  changes without editing the file. Cron can't say "every 10 days": it fires daily and a first job decides from the
+  newest previous-run artifact's date (an hour's slack). The previous run is an artifact kept 90 days and fetched by
+  run ID, not the cache, which drops an entry unused for 7 days. It's kept only once the notification went out, so a
+  failed notification is told again the next day.
+- Where (the user's choice): a GitHub issue always, a webhook when `SCANBOARD_WEBHOOK_URL` is set. One issue, found by
+  a marker in its body, commented while open (a comment notifies its watchers); closed is "handled". The issue and the
+  job summary carry titles and locations (as visible as the repository itself); the webhook, which leaves for another
+  service, counts, IDs and the link only. Teams' workflows (Power Automate: `*.logic.azure.com`,
+  `*.powerplatform.com`) get an Adaptive Card, Slack `{ text }`, any other URL plain JSON.
+- What's told: new open findings and failed checks (a failure is never silence). A first run, or one after the
+  artifact expired, compares nothing and says so: no flood of "new".
+- `notify` is its own command reading `findings.json`, not a flag of the run: testable, and the run's exit code
+  stays what it is (the workflow ignores it: `|| true`).
+- The tools set up from the projects when the file is written; actions pinned to SHAs (a test keeps them equal to
+  scanboard's own workflows'), corepack pinned (Node 25+ no longer bundles it).
+- Not done: other CI platforms; `image` on a schedule; updating an existing workflow in place (`init` only adds).
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |
@@ -625,14 +656,15 @@ today against the cost, and puts first what runs locally and needs no one's deci
 
    _Why here:_ the agency-wide answer for dependencies, once a server is accepted: 1–2 days for the upload.
 
-6. **Scheduled runs that notify of new findings.** An opt-in workflow template, not a gate: on a cron, the checks whose
-   findings change without code changes, `eol` (dates pass) and `audit` (new advisories; not needed with
-   Dependency-Track), plus `image` when CI builds it. CodeQL, Semgrep, secrets and iac don't change on a dormant
-   project. "New" is what scanboard already tracks (new since the check's previous run), so the template keeps the
-   previous run between jobs (a CI cache); `--baseline` is for accepted findings, not this. A small option writing the
-   new findings as Markdown would feed the webhook and the job summary alike. The message holds counts, IDs and a link,
-   never details, and is listed in "What leaves your machine". SARIF upload to GitHub code scanning needs GitHub
-   Advanced Security on private repositories; Dependabot alerts, free there, already cover dependencies on GitHub.
+6. **Scheduled runs that notify of new findings.** Done 2026-12-18: milestone 20. An opt-in workflow template, not a
+   gate: on a cron, the checks whose findings change without code changes, `eol` (dates pass) and `audit` (new
+   advisories; not needed with Dependency-Track), plus `image` when CI builds it. CodeQL, Semgrep, secrets and iac don't
+   change on a dormant project. "New" is what scanboard already tracks (new since the check's previous run), so the
+   template keeps the previous run between jobs (a CI cache); `--baseline` is for accepted findings, not this. A small
+   option writing the new findings as Markdown would feed the webhook and the job summary alike. The message holds
+   counts, IDs and a link, never details, and is listed in "What leaves your machine". SARIF upload to GitHub code
+   scanning needs GitHub Advanced Security on private repositories; Dependabot alerts, free there, already cover
+   dependencies on GitHub.
 
    _Why here:_ slimmer once Dependency-Track watches the dependencies (then eol and image only): a day.
 

@@ -39,6 +39,16 @@
   any SBOM is made; each upload is followed until the server has processed it; a refusal is said for that project,
   with why (exit 2, the SBOM still written). `doctor` asks the server's version and says where the key is set; it
   warns of plain http to any host but localhost. A row in "What leaves your machine".
+- **Scheduled runs that tell what's new: `scanboard init --schedule` and `scanboard notify`.** A GitHub Actions
+  workflow (`.github/workflows/scanboard-schedule.yml`) that runs `eol` and `audit` every 7 days
+  (`SCANBOARD_EVERY_DAYS`, a repository variable), so a project nobody works on still learns of a runtime past its end
+  of life or a new advisory. Not a gate: findings never fail it. `scanboard notify` tells the open findings new since
+  the previous run, and a check that couldn't run: as Markdown on the output and in the job summary; with `--issue`,
+  a GitHub issue opened, then commented while it's open; with `SCANBOARD_WEBHOOK_URL`, a Teams workflow, Slack or any
+  webhook gets the counts, IDs and the run's link, never a title. The previous run is kept as an artifact for 90 days;
+  a run that couldn't notify keeps nothing, so the next tells again. The workflow sets up only the tools the projects'
+  audits need, its actions pinned to commit SHAs and scanboard to the version that wrote it. Rows in "What leaves your
+  machine".
 
 ### Changed
 

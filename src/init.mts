@@ -13,12 +13,15 @@
  *   .vscode/launch.json          Run and Debug entries: created if missing, else printed to paste (it holds comments)
  *   --skill                      copies the scanboard-fix skill to .claude/skills/
  *   --plugin                     declares the scanboard plugin in .claude/settings.json instead (updates with it)
+ *   --schedule                   .github/workflows/scanboard-schedule.yml: eol and audit every few days, what's new
+ *                                told (src/schedule.mts); an existing one is left as it is
  */
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, posix } from 'node:path';
 import { parseArgs } from 'node:util';
 import { codeqlLanguages } from './codeql-languages.mjs';
+import { DEFAULT_EVERY_DAYS, SCHEDULE_FILE, scheduleWorkflow, type ScheduleTool } from './schedule.mjs';
 import {
   CONFIG_FILE,
   DEFAULTS,
@@ -30,22 +33,26 @@ import {
   SCANBOARD_VERSION,
   schemaUrl,
   hasWorkflows,
+  projectDir,
 } from './config.mjs';
 
-const USAGE = `Usage: scanboard init [--skill | --plugin] [--data-dir <folder>]
+const USAGE = `Usage: scanboard init [--skill | --plugin] [--schedule] [--data-dir <folder>]
 
   --skill              copy the scanboard-fix skill (Claude Code) to .claude/skills/scanboard-fix/
   --plugin             declare the scanboard plugin in .claude/settings.json instead: the skill then updates with it
+  --schedule           a GitHub Actions workflow: eol and audit every ${DEFAULT_EVERY_DAYS} days (SCANBOARD_EVERY_DAYS), what's new
+                       opening a GitHub issue and, with the SCANBOARD_WEBHOOK_URL secret, going to Teams or Slack
   --data-dir <folder>  where scanners write (default ${DEFAULTS.dataDir}; git-ignored)
   -h, --help`;
 
-let opts: { skill?: boolean; plugin?: boolean; 'data-dir'?: string; help?: boolean };
+let opts: { skill?: boolean; plugin?: boolean; schedule?: boolean; 'data-dir'?: string; help?: boolean };
 try {
   opts = parseArgs({
     args: process.argv.slice(3),
     options: {
       skill: { type: 'boolean' },
       plugin: { type: 'boolean' },
+      schedule: { type: 'boolean' },
       'data-dir': { type: 'string' },
       help: { type: 'boolean', short: 'h' },
     },
@@ -215,6 +222,41 @@ if (launch === undefined) {
   done.push('.vscode/launch.json: created with the security entries');
 } else if (!Object.values(MANAGERS).some((m) => launch.includes(m.run)) && !launch.includes('@websolutespa/scanboard')) {
   todo.push(`.vscode/launch.json exists (and may hold comments): add these to "configurations" yourself:\n\n${entries}\n`);
+}
+
+// ---------- the scheduled workflow: the tools the projects' audits need, and only those
+if (opts.schedule) {
+  if (read(SCHEDULE_FILE) !== undefined)
+    todo.push(`${SCHEDULE_FILE} exists: left as it is (delete it and run init --schedule again for this version's)`);
+  else {
+    const tools = new Set<ScheduleTool>();
+    let globalJson: string | undefined;
+    for (const p of project.projects) {
+      const dir = projectDir(p);
+      const has = (f: string) => existsSync(join(root, dir, f));
+      if (p.type === 'node') {
+        if (has('pnpm-lock.yaml') || has('yarn.lock')) tools.add('corepack');
+        if (has('bun.lock') || has('bun.lockb')) tools.add('bun');
+      } else if (p.type === 'python') tools.add('uv');
+      else if (p.type === 'php') tools.add('php');
+      else if (p.type === 'dotnet') {
+        tools.add('dotnet');
+        // the SDK dotnet would pick: the nearest global.json up from the project, the root's at most
+        for (let d = dir; !globalJson; d = posix.dirname(d)) {
+          if (existsSync(join(root, d, 'global.json'))) globalJson = posix.join(d, 'global.json');
+          if (d === '.') break;
+        }
+      }
+    }
+    mkdirSync(dirname(join(root, SCHEDULE_FILE)), { recursive: true });
+    writeFileSync(join(root, SCHEDULE_FILE), scheduleWorkflow({ version, tools, globalJson, repository: basename(root) }));
+    done.push(
+      `${SCHEDULE_FILE}: eol and audit every ${DEFAULT_EVERY_DAYS} days on GitHub Actions, what's new opening a GitHub issue (commit and push it to start)`,
+    );
+    todo.push(
+      'Optional, in the repository on GitHub (Settings > Secrets and variables > Actions): the SCANBOARD_WEBHOOK_URL secret, a Teams workflow or Slack webhook; the SCANBOARD_EVERY_DAYS variable, for another interval',
+    );
+  }
 }
 
 // ---------- the skill

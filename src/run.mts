@@ -202,7 +202,7 @@ const USAGE = `Usage: scanboard [audit] [eol] [image] [secrets] [iac] [semgrep] 
   -h, --help
   -v, --version    scanboard's version
 
-Other commands: scanboard init · scanboard doctor · scanboard sbom · scanboard assessment · scanboard tool <gitleaks|semgrep|codeql|sonarqube> [options]`;
+Other commands: scanboard init · scanboard doctor · scanboard sbom · scanboard assessment · scanboard notify · scanboard tool <gitleaks|semgrep|codeql|sonarqube> [options]`;
 
 let parsed: {
   values: {

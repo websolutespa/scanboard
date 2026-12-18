@@ -40,7 +40,7 @@ describe('scanboard init: arguments', () => {
     fakeTools();
     const r = await init(repo, '--help');
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/^Usage: scanboard init \[--skill \| --plugin\] \[--data-dir <folder>\]/);
+    expect(r.out).toMatch(/^Usage: scanboard init \[--skill \| --plugin\] \[--schedule\] \[--data-dir <folder>\]/);
     expect(r.out).toMatch(/default \.scanboard; git-ignored/);
     expect(existsSync(join(repo, 'scanboard.json'))).toBe(false);
   });
@@ -390,6 +390,40 @@ describe('scanboard init: the Claude Code skill', () => {
     writeFileSync(join(repo, target), 'old copy');
     await init(repo, '--skill');
     expect(text(repo, target)).toBe(skill);
+  });
+
+  it('--schedule: the workflow, with the tools of the projects found and only those; an existing one left alone', async () => {
+    const repo = tempRepo({
+      'package.json': '{}',
+      'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+      'api/Shop.slnx': '<Solution />\n',
+      'api/global.json': '{ "sdk": { "version": "10.0.100" } }\n',
+      'api/Shop/Shop.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n',
+    });
+    fakeTools(...docker(false));
+    const r = await init(repo, '--schedule');
+    expect(r.code).toBeUndefined();
+    expect(r.out).toMatch(
+      /✔ \.github\/workflows\/scanboard-schedule\.yml: eol and audit every 7 days on GitHub Actions, what's new opening a GitHub issue/,
+    );
+    expect(r.out).toMatch(/• Optional, in the repository on GitHub .*SCANBOARD_WEBHOOK_URL secret.*SCANBOARD_EVERY_DAYS variable/);
+    const wf = text(repo, '.github/workflows/scanboard-schedule.yml');
+    expect(wf).toMatch(/^# scanboard's scheduled run \(scanboard init --schedule, scanboard /);
+    expect(wf).toContain(`npx --yes @websolutespa/scanboard@${VERSION} eol audit --data-dir "$RUNNER_TEMP/scanboard" || true`);
+    expect(wf).toContain('corepack enable pnpm yarn');
+    expect(wf).toContain('global-json-file: api/global.json');
+    expect(wf).not.toMatch(/setup-uv|setup-bun|setup-php/);
+
+    writeFileSync(join(repo, '.github', 'workflows', 'scanboard-schedule.yml'), 'mine\n');
+    const again = await init(repo, '--schedule');
+    expect(again.out).toMatch(
+      /• \.github\/workflows\/scanboard-schedule\.yml exists: left as it is \(delete it and run init --schedule again/,
+    );
+    expect(text(repo, '.github/workflows/scanboard-schedule.yml')).toBe('mine\n');
+    // without --schedule: no workflow
+    const plain = tempRepo({ 'package.json': '{}' });
+    await init(plain);
+    expect(existsSync(join(plain, '.github', 'workflows'))).toBe(false);
   });
 
   it('--plugin: the plugin declared in a new .claude/settings.json, the install step to do', async () => {

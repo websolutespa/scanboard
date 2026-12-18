@@ -5,10 +5,11 @@
  *   scanboard [checks…] [--build] [--image <name>] [--report-only]   the checks, in parallel, and the report (run.mts):
  *                                                                    audit, eol, image, secrets, iac, semgrep, codeql, sonarqube
  *   scanboard tool <gitleaks|semgrep|codeql|sonarqube> [options]     one scanner on its own, with all its options
- *   scanboard init [--skill]                                         set up the current project
+ *   scanboard init [--skill | --plugin] [--schedule]                 set up the current project
  *   scanboard doctor                                                 check this machine and the project's setup
  *   scanboard sbom [--out <folder>] [--upload]                       a CycloneDX SBOM per project, and to Dependency-Track (sbom-run.mts)
  *   scanboard assessment [--open]                                    the report for stakeholders (assessment-run.mts)
+ *   scanboard notify [checks…] [--issue]                             what's new since the previous run, told (notify-run.mts)
  *   scanboard --version | -v                                         this scanboard's version (anywhere on the line)
  *
  * `--data-dir <folder>`, anywhere on the line of every command but init: the folder for all output in place of dataDir
@@ -74,6 +75,9 @@ if (process.argv.slice(2).some((a) => a === '--version' || a === '-v')) {
 } else if (command === 'sbom') {
   process.chdir(findRoot());
   await import('./sbom-run.mjs');
+} else if (command === 'notify') {
+  process.chdir(findRoot());
+  await import('./notify-run.mjs');
 } else {
   // the checks and the report: run.mts reads its options from process.argv itself
   process.chdir(findRoot());
