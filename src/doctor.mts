@@ -218,6 +218,29 @@ if (project && uses('eol')) {
 } else if (project)
   add('note', 'eol', `not in "checks" in ${CONFIG_FILE}: add "eol" to check runtimes, frameworks and base images for their end of life`);
 
+// libraries: retire.js's signatures, downloaded whole and cached; a config listing "checks" from before it
+if (project && uses('libraries')) {
+  let fetchedAt: number | undefined;
+  try {
+    fetchedAt = (JSON.parse(readFileSync(join(project.dirs.security, 'libraries-signatures.json'), 'utf8')) as { fetchedAt?: number })
+      .fetchedAt;
+  } catch {
+    // not downloaded yet
+  }
+  add(
+    'ok',
+    'libraries',
+    fetchedAt
+      ? `retire.js signatures of ${new Date(fetchedAt).toISOString().slice(0, 10)} (downloaded again after a day)`
+      : 'retire.js signatures: downloaded at the first run (about 650 KB; nothing about the project is sent)',
+  );
+} else if (project)
+  add(
+    'note',
+    'libraries',
+    `not in "checks" in ${CONFIG_FILE}: add "libraries" to check the front-end libraries copied into the repository or loaded from a CDN`,
+  );
+
 // Composer audits the php projects, from composer.lock (it runs on PHP, which it needs too)
 const phpProjects = (project?.projects ?? []).filter((p) => p.type === 'php');
 if (phpProjects.length && uses('audit')) {

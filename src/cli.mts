@@ -3,7 +3,7 @@
  * The `scanboard` command.
  *
  *   scanboard [checks…] [--build] [--image <name>] [--report-only]   the checks, in parallel, and the report (run.mts):
- *                                                                    audit, eol, image, secrets, iac, semgrep, codeql, sonarqube
+ *                                                                    audit, eol, libraries, image, secrets, iac, semgrep, codeql, sonarqube
  *   scanboard tool <gitleaks|semgrep|codeql|sonarqube> [options]     one scanner on its own, with all its options
  *   scanboard init [--skill]                                         set up the current project
  *   scanboard doctor                                                 check this machine and the project's setup

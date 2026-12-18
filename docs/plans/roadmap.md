@@ -423,6 +423,30 @@ for some weeks, the same digest on two registries) easy to skip.
   never commits (moving a scanner is a change to review: its output may differ). A test keeps the README's examples on
   the pinned versions, and the tests that named a pinned version read the constants now.
 
+### 16. Vendored front-end libraries: the libraries check
+
+**Status:** done 2026-12-18 (the second of the notes below): `libraries`, a default check, in `src/libraries.mts`.
+
+**Why.** A jQuery, Bootstrap or Moment copied into `wwwroot/lib`, `public/` or a theme folder, or loaded from a CDN
+by a page, is in no lockfile, so `audit` never saw it, and legacy agency sites are full of them.
+
+**What was settled.**
+
+- A check of its own, not part of `audit`: it reads files, not lockfiles, and runs without a package manager. A
+  default one, as `iac` was (rule 2: a config listing `"checks"` doesn't gain it, `doctor` says so).
+- retire.js's signatures (`jsrepository-v5.json`, the file its CLI uses; Apache-2.0, updated every few days),
+  downloaded whole and cached for a day, as the KEV catalogue is. Its matching ported, not run: content, then a
+  rewrite of the content, then SHA-1, then file name; CDN URLs. Its `func` and `ast` extractors left out (they need
+  to run or parse the code). npm CDN paths (`/npm/name@version/`, `/name@version`) read besides: retire.js's URL
+  signatures have the cdnjs and code.jquery.com forms only.
+- Minified bundles that inline a library: found when the library's version comment or its minified version string
+  survives (the signatures' content regexes); one bundle can give several libraries.
+- One finding per advisory of each copy (the file in its ID); a CDN URL's are per URL without its scheme, the pages
+  that load it listed. The fix names the version that clears every advisory of the copy; the signatures' "below
+  2.999.999" (the next major) and "999.999.999" (no fix) read as such. KEV and EPSS apply, as for `audit`.
+- Not done: LibMan's `libman.json` and Bower's `bower.json` (the files they copy are read, which is what ships); a
+  library on a CDN loaded by a script, not a tag; the libraries retire.js has no signature for.
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |
@@ -450,14 +474,14 @@ today against the cost, and puts first what runs locally and needs no one's deci
 
    _Why here:_ small, and every check depends on its scanner being current: half a day.
 
-2. **Vendored front-end libraries.** A jQuery, Bootstrap or Moment copied into `wwwroot/lib`, `public/` or a theme
-   folder is in no lockfile, so `audit` never sees it, and legacy agency sites are full of them. Detection as
-   [retire.js](https://retirejs.github.io/retire.js/) does it, from its signature file (`jsrepository.json`) downloaded
-   whole and cached, as the KEV catalogue is: a library and version recognised by the file's name, a version comment or
-   its content, in the files git sees (not `node_modules` or build output), each vulnerable range with its advisory and
-   CVEs, so KEV and EPSS apply. Nothing but that download leaves the machine (a row in "What leaves your machine"). To
-   settle: a check of its own (a default one, as `iac` was: rule 2, `doctor` says so) or part of `audit`; how fresh
-   the signatures are kept, and their licence; minified bundles that inline a library.
+2. **Vendored front-end libraries.** Done 2026-12-18: milestone 16. A jQuery, Bootstrap or Moment copied into
+   `wwwroot/lib`, `public/` or a theme folder is in no lockfile, so `audit` never sees it, and legacy agency sites are
+   full of them. Detection as [retire.js](https://retirejs.github.io/retire.js/) does it, from its signature file
+   (`jsrepository.json`) downloaded whole and cached, as the KEV catalogue is: a library and version recognised by the
+   file's name, a version comment or its content, in the files git sees (not `node_modules` or build output), each
+   vulnerable range with its advisory and CVEs, so KEV and EPSS apply. Nothing but that download leaves the machine (a
+   row in "What leaves your machine"). To settle: a check of its own (a default one, as `iac` was: rule 2, `doctor` says
+   so) or part of `audit`; how fresh the signatures are kept, and their licence; minified bundles that inline a library.
 
    _Why here:_ a blind spot in exactly the legacy sites an agency maintains, with known vulnerabilities in deployed
    code: 2–3 days.

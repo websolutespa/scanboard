@@ -199,6 +199,12 @@ const entries = [
   entry('security:codeql', `${runCommand} codeql`, 6, 'CodeQL security-extended and code-quality queries on the sources'),
   entry('security:sonarqube', `${runCommand} sonarqube`, 7, 'SonarQube: code quality and security issues, with a local server in Docker'),
   entry('security:iac', `${runCommand} iac`, 8, 'Trivy: misconfigurations in Dockerfiles, Kubernetes, Helm, Terraform…, in Docker'),
+  entry(
+    'security:libraries',
+    `${runCommand} libraries`,
+    9,
+    "retire.js's signatures: front-end libraries copied into the repository or loaded from a CDN, with known vulnerabilities",
+  ),
 ].join(',\n');
 const launch = read('.vscode/launch.json');
 if (launch === undefined) {

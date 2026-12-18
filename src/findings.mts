@@ -31,6 +31,7 @@ import {
 } from './sonarqube-server.mjs';
 import { trivyMisconfigurations, trivySourcePackage, trivyVulnerabilities, type TrivyReport } from './trivy.mjs';
 import { directDependents, fixedFromRange, installedVersions, type NpmAdvisory, type NpmAuditReport, type PackageLock } from './npm.mjs';
+import { isAtOrAbove, type Found, type Vulnerability } from './libraries.mjs';
 import { cweIds } from './owasp.mjs';
 import { normalizeName, type PipAuditReport } from './python.mjs';
 import { byCodeUnit } from './text.mjs';
@@ -1503,6 +1504,97 @@ export function mergeImageScans(scans: { scanner: ImageScanner; findings: Securi
   });
 }
 
+// ---------- front-end libraries (libraries.mts)
+
+/** An advisory's ID in retire.js's signatures: its GHSA, else its first CVE, else the library and the range's end. */
+const retireRule = (library: string, v: Vulnerability) =>
+  v.identifiers?.githubID ??
+  v.identifiers?.CVE?.[0] ??
+  `retire/${library}/${(['issue', 'bug', 'pr', 'retid'] as const).map((k) => (v.identifiers?.[k] ? `${k}-${v.identifiers[k]}` : '')).find(Boolean) ?? `below-${v.below ?? 'any'}`}`;
+
+/**
+ * The version that fixes it: the range's end, but in the signatures' way of saying "the next major" ("below
+ * 2.999.999", jQuery 1.x and 2.x at their end of life: 3.0.0) or "none yet" (999.999.999).
+ */
+export function retireFixed(below: string | undefined): string | undefined {
+  if (!below) return undefined;
+  const parts = below.split('.');
+  const i = parts.findIndex((p) => /^9{3,}$/.test(p));
+  if (i === -1) return below;
+  if (i === 0 || !/^[0-9]+$/.test(parts[i - 1])) return undefined;
+  return [...parts.slice(0, i - 1), String(Number(parts[i - 1]) + 1), ...parts.slice(i).map(() => '0')].join('.');
+}
+
+const RETIRE_SEVERITY: Record<string, Severity> = { critical: 'critical', high: 'high', medium: 'medium', low: 'low' };
+
+/**
+ * A finding per advisory of each vulnerable library: per copy (the file, so each copy is fixed or suppressed on its
+ * own), or per script URL however many pages load it (the URL, without its scheme: one tag in a layout or the same
+ * one in twenty pages, the same decision). A copy outside the tests and scripts folders is shipped with the site: a
+ * production dependency.
+ */
+export function fromLibraries(found: Found[], areas?: Areas): SecurityFinding[] {
+  const byId = new Map<string, { finding: SecurityFinding; pages: string[] }>();
+  const sorted = [...found].sort((a, b) => byCodeUnit(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0));
+  for (const d of sorted) {
+    // the version that clears every advisory of this copy: the one to move to, whichever advisory is read
+    const ends = d.vulnerabilities.map((v) => retireFixed(v.below));
+    const clearsAll = ends.every(Boolean) ? (ends as string[]).reduce((a, b) => (isAtOrAbove(a, b) ? a : b), '0') : undefined;
+    for (const v of d.vulnerabilities) {
+      const rule = retireRule(d.library, v);
+      const url = d.url?.replace(/^(https?:)?\/\//i, '');
+      const id = idOf('libraries', `${url ? `url\0${url}` : `file\0${d.file}`}\0${d.library}\0${d.version}\0${rule}`);
+      const seen = byId.get(id);
+      if (seen) {
+        if (!seen.pages.includes(d.file)) seen.pages.push(d.file);
+        continue;
+      }
+      const name = d.library;
+      const fixedIn = retireFixed(v.below);
+      const summary = v.identifiers?.summary?.replace(/\s+/g, ' ').trim();
+      const short = summary && summary.length > 140 ? `${summary.slice(0, 137).replace(/\s+\S*$/, '')}…` : summary;
+      const fileArea = areaOfFile(d.file, areas);
+      const ghsa = v.identifiers?.githubID;
+      const to = fixedIn ? `${name} ${clearsAll ?? fixedIn} or later` : undefined;
+      const fix = !to
+        ? `No fixed version of ${name} is known for this one: replace or remove the library, or accept the risk with a reason.`
+        : d.url
+          ? `Point the script tag at ${to} (now ${d.url}), with its integrity hash updated when it has one, then test the pages that load it.`
+          : `Replace ${d.file} with ${to} (the same build: minified or not, the same plugins), from the library's release or npm, then test the pages that load it.`;
+      byId.set(id, {
+        pages: [d.file],
+        finding: {
+          id,
+          check: 'libraries',
+          severity: RETIRE_SEVERITY[v.severity ?? ''] ?? 'medium',
+          area: fileArea === 'tests' || fileArea === 'scripts' ? fileArea : 'prod-dependency',
+          rule,
+          title: `${name} ${d.version}: ${short ?? rule}`,
+          location: d.line ? `${d.file}:${d.line}` : d.file,
+          file: d.file,
+          ...(d.line ? { line: d.line } : {}),
+          package: { name: d.npmname ?? name, version: d.version, ecosystem: 'npm', ...(fixedIn ? { fixedIn } : {}) },
+          fix,
+          fixable: !!fixedIn,
+          url: ghsa ? `https://github.com/advisories/${ghsa}` : v.info?.find((u) => /^https?:\/\//.test(u)),
+          ...withCwe(v.cwe),
+          ...withCve(v.identifiers?.CVE ?? []),
+          details: [
+            summary && summary !== short ? summary : '',
+            d.url ? `loaded from ${d.url}` : `recognised by its ${d.how}`,
+            `vulnerable ${v.atOrAbove && !/^0(\.0)*$/.test(v.atOrAbove) ? `from ${v.atOrAbove} ` : ''}${fixedIn ? `below ${fixedIn}` : 'in every version so far'}`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        },
+      });
+    }
+  }
+  return [...byId.values()].map(({ finding, pages }) =>
+    pages.length > 1 ? { ...finding, details: `${finding.details} · loaded by ${pages.length} pages: ${pages.join(', ')}` } : finding,
+  );
+}
+
 // ---------- suppressions
 
 export interface SuppressionCheck {
@@ -1693,6 +1785,7 @@ export function byPriority(a: SecurityFinding, b: SecurityFinding): number {
 export const CHECK_LABEL: Record<Check, string> = {
   audit: 'dependency audit',
   eol: 'end of life',
+  libraries: 'front-end libraries',
   image: 'container image',
   secrets: 'gitleaks',
   iac: 'IaC',

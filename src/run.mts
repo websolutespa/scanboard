@@ -1,7 +1,7 @@
 /**
  * Every security check in one run, and one report of what they found.
  *
- *   scanboard                       # the configured checks (default all eight: audit, eol, image, secrets, iac, semgrep, codeql, sonarqube)
+ *   scanboard                       # the configured checks (default all nine: audit, eol, libraries, image, secrets, iac, semgrep, codeql, sonarqube)
  *   scanboard audit image           # some of them (the others keep their last result in the report)
  *   scanboard --build               # rebuild the Docker images first (the image check and the image secret scan read them)
  *   scanboard --report-only         # no scan: rebuild the report from the last results (after editing suppressions)
@@ -13,6 +13,8 @@
  *
  *   audit    pnpm, npm, yarn, bun, pip-audit, dotnet, composer: known vulnerabilities in the dependencies (production and dev, told apart)
  *   eol      endoflife.date (eol.mts): runtimes, frameworks and base images past their end of life
+ *   libraries  retire.js's signatures (libraries.mts): front-end libraries no lockfile lists, copied into the
+ *            repository or loaded from a CDN by a page, with their known vulnerabilities
  *   image    Docker Scout (when installed) and Trivy (trivy.mts) on the image, at the same time: CVEs in its OS
  *            packages and the npm, PyPI or NuGet packages it ships, as one list (mergeImageScans)
  *   secrets  gitleaks (gitleaks.mts): git history, working tree and image, including own .env values
@@ -88,6 +90,7 @@ import {
   type ProjectSpec,
 } from './config.mjs';
 import { collectPins, evaluatePins, loadCatalogue } from './eol.mjs';
+import { loadSignatures, MAX_BYTES, scanFiles } from './libraries.mjs';
 import {
   applyEscalations,
   applySuppressions,
@@ -114,6 +117,7 @@ import {
   fromComposerAudit,
   fromDotnetAudit,
   fromEol,
+  fromLibraries,
   fromNpmAudit,
   fromPipAudit,
   fromSemgrep,
@@ -168,10 +172,10 @@ import type { SonarqubeResults } from './sonarqube-server.mjs';
 import { toSarif } from './sarif.mjs';
 import { byCodeUnit } from './text.mjs';
 
-const USAGE = `Usage: scanboard [audit] [eol] [image] [secrets] [iac] [semgrep] [codeql] [sonarqube] [--build] [--image <name>]... [--report-only] [--open]
+const USAGE = `Usage: scanboard [audit] [eol] [libraries] [image] [secrets] [iac] [semgrep] [codeql] [sonarqube] [--build] [--image <name>]... [--report-only] [--open]
                  [--fail-on <severity|exploited>] [--baseline] [--save-baseline] [--data-dir <folder> | --tmp]
 
-  audit | eol | image | secrets | iac | semgrep | codeql | sonarqube
+  audit | eol | libraries | image | secrets | iac | semgrep | codeql | sonarqube
                    the checks to run (default: "checks" in scanboard.json, or all of them)
   --build          rebuild the Docker images first (docker build --pull, with "image" from scanboard.json)
   --image <name>   an image for the image check and the image secret scan, in place of the configured ones (repeatable;
@@ -1376,9 +1380,72 @@ const runEol: Runner = async () => {
   });
 };
 
+/**
+ * The front-end libraries no lockfile lists (libraries.mts): the JavaScript files git sees (copies in wwwroot/lib,
+ * public/, a theme) and the CDN scripts its pages load, against retire.js's signatures (downloaded, cached a day).
+ * Read here, in the process: no tool to install, nothing sent but the signatures' download.
+ */
+const runLibraries: Runner = async (logFile) => {
+  const target = 'front-end libraries';
+  const loaded = await loadSignatures(join(out, 'libraries-signatures.json'));
+  if (typeof loaded === 'string') return { status: 'error', reason: loaded, target, findings: [] };
+  const data = project.dataInProject?.replace(/\/$/, '');
+  const files = repositoryFiles(root)
+    .map((f) => f.replace(/\\/g, '/'))
+    .filter((f) => !(data && (f === data || f.startsWith(`${data}/`))) && !/(^|\/)node_modules\//.test(f));
+  const scan = await scanFiles(
+    files,
+    (f) => {
+      try {
+        const path = join(root, f);
+        const size = statSync(path).size;
+        return size > MAX_BYTES ? { size } : { text: readFileSync(path, 'utf8') };
+      } catch {
+        return undefined; // listed by git, gone since (deleted, not committed)
+      }
+    },
+    loaded.signatures,
+  );
+  const reportFile = join(out, 'libraries.json');
+  const of = new Date(loaded.signatures.fetchedAt).toISOString().slice(0, 10);
+  writeFileSync(
+    reportFile,
+    JSON.stringify(
+      {
+        signatures: of,
+        scripts: scan.scripts,
+        pages: scan.pages,
+        tooLarge: scan.tooLarge,
+        found: scan.found.map(({ vulnerabilities, ...d }) => ({ ...d, vulnerabilities: vulnerabilities.length })),
+      },
+      null,
+      2,
+    ),
+  );
+  logFile.write(
+    scan.found
+      .map(
+        (d) =>
+          `${d.file}${d.line ? `:${d.line}` : ''}: ${d.library} ${d.version} (${d.how}), ${d.vulnerabilities.length} known vulnerabilities\n`,
+      )
+      .join(''),
+  );
+  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const libraries = new Set(scan.found.map((d) => `${d.library} ${d.version}`)).size;
+  const read = `${plural(scan.scripts, 'script')} and ${plural(scan.pages, 'page')} read, ${plural(libraries, 'library', 'libraries')} recognised`;
+  const large = scan.tooLarge.length ? `, ${plural(scan.tooLarge.length, 'file')} over 16 MB left out` : '';
+  return withFindings({
+    target: `${target}: ${read}${large}, retire.js signatures of ${of}${loaded.note ? ` (${loaded.note})` : ''}`,
+    tool: 'retire.js signatures',
+    report: rel(reportFile),
+    findings: fromLibraries(scan.found, areas),
+  });
+};
+
 const RUNNERS: Record<Check, Runner> = {
   audit: runAudit,
   eol: runEol,
+  libraries: runLibraries,
   image: runImage,
   iac: runIac,
   secrets: runSecrets,

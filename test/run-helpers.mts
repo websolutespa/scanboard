@@ -1,6 +1,6 @@
 /**
  * What test/run.test.ts and test/run-audit.test.ts share: `scanboard` (src/run.mts) started through the harness with
- * nothing real behind it (fetch stubbed: the endoflife.date catalogue, KEV, EPSS and OSV answered from test/samples), the
+ * nothing real behind it (fetch stubbed: the endoflife.date catalogue, retire.js's signatures, KEV, EPSS and OSV answered from test/samples), the
  * recorded tool output, and the data folder's files.
  */
 import { readdirSync, readFileSync } from 'node:fs';
@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { EPSS_URL, KEV_URLS } from '../src/exploit.mjs';
+import { SIGNATURES_URL } from '../src/libraries.mjs';
 import { runScript, tempDir, type Call } from './harness.mjs';
 
 export const sample = (f: string) => readFileSync(join(import.meta.dirname, 'samples', f), 'utf8');
@@ -70,6 +71,8 @@ export interface FetchStub {
   urls: string[];
   /** endoflife.date: the catalogue (default), an HTTP status, or no network */
   eol: 'ok' | 'offline' | number;
+  /** retire.js's signatures (test/samples/retire-signatures.json): the same three ways */
+  libraries: 'ok' | 'offline' | number;
   /** CISA's KEV catalogue and FIRST's EPSS scores (test/samples/kev.json, epss.csv): the same three ways */
   exploit: 'ok' | 'offline' | number;
   /** CVEs the KEV catalogue lists besides the sample's */
@@ -79,9 +82,9 @@ export interface FetchStub {
 /** The URLs but the exploit catalogues' (KEV, EPSS), which most runs with a CVE ask for. */
 export const butExploit = (urls: string[]) => urls.filter((u) => !KEV_URLS.includes(u) && u !== EPSS_URL);
 
-/** fetch, answered here: endoflife.date's catalogue, KEV and EPSS, OSV's records from the samples (404 for the others). */
+/** fetch, answered here: endoflife.date's catalogue, retire.js's signatures, KEV and EPSS, OSV's records from the samples (404 for the others). */
 export function stubFetch(): FetchStub {
-  const stub: FetchStub = { urls: [], eol: 'ok', exploit: 'ok', kev: [] };
+  const stub: FetchStub = { urls: [], eol: 'ok', libraries: 'ok', exploit: 'ok', kev: [] };
   vi.stubGlobal('fetch', async (input: string | URL) => {
     const url = String(input);
     stub.urls.push(url);
@@ -89,6 +92,11 @@ export function stubFetch(): FetchStub {
       if (stub.eol === 'offline') throw new Error('getaddrinfo ENOTFOUND endoflife.date');
       if (typeof stub.eol === 'number') return new Response('', { status: stub.eol });
       return new Response(JSON.stringify(rawCatalogue()), { status: 200 });
+    }
+    if (url === SIGNATURES_URL) {
+      if (stub.libraries === 'offline') throw new Error('getaddrinfo ENOTFOUND raw.githubusercontent.com');
+      if (typeof stub.libraries === 'number') return new Response('', { status: stub.libraries });
+      return new Response(sample('retire-signatures.json'), { status: 200 });
     }
     if (KEV_URLS.includes(url) || url === EPSS_URL) {
       if (stub.exploit === 'offline') throw new Error(`getaddrinfo ENOTFOUND ${new URL(url).host}`);

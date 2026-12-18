@@ -84,7 +84,7 @@ export function cweIds(raw: (string | undefined)[] | string | undefined): string
 }
 
 /** Checks whose findings are components: a vulnerable or outdated dependency, image package or runtime. */
-const SUPPLY_CHAIN = new Set(['audit', 'eol', 'image']);
+const SUPPLY_CHAIN = new Set(['audit', 'eol', 'libraries', 'image']);
 
 /**
  * A finding's OWASP Top 10:2025 category: A03 for a component, A07 for a leaked secret (CWE-798, hard-coded

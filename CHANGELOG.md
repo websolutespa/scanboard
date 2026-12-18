@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- **`libraries`: front-end libraries no lockfile lists.** A new default check for the jQuery copied into
+  `wwwroot/lib`, the Bootstrap in a theme folder, the AngularJS a page loads from a CDN: the files git sees
+  (`node_modules` excepted) against retire.js's signatures, downloaded from its repository and cached for a day. Each
+  JavaScript file is recognised by its content, its SHA-1 or its name, each page's `<script src>` by the CDN URL. One
+  finding per advisory of each copy, or of each CDN URL however many pages load it, with the version that clears them
+  all; CVEs get KEV and EPSS. Every library recognised is in `libraries.json`. A `scanboard.json` that lists
+  `"checks"` doesn't gain it: add `"libraries"` (`doctor` says so); `init` adds its launch entry.
+
 ### Changed
 
 - The scanners' images: Trivy 0.77.0 (was 0.76.2) for `image` and `iac`, the same findings on this repository;

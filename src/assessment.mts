@@ -286,6 +286,8 @@ const METHOD: Record<Check, string> = {
   audit:
     "Known vulnerabilities in each project's dependencies, from its package manager's audit (npm, pnpm, yarn, bun, pip-audit with OSV, dotnet list package, composer audit), production and development dependencies told apart.",
   eol: 'Runtimes, frameworks and base images past or near their end of life (endoflife.date), as the projects and the Dockerfile pin them.',
+  libraries:
+    "Front-end libraries no lockfile lists (a jQuery copied into the site, a library a page loads from a CDN), recognised by retire.js's signatures, with their known vulnerabilities.",
   image:
     "Docker Scout and Trivy: known vulnerabilities in the operating system and application packages of the container image as built, the two scanners' findings as one list.",
   iac: 'Trivy: misconfigurations in the infrastructure as code (Dockerfiles, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM templates, Ansible), with the checks built into Trivy.',

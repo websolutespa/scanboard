@@ -58,7 +58,7 @@ export function schemaAdvice(current: unknown, expected: string): string | undef
   return undefined;
 }
 
-export const ALL_CHECKS = ['audit', 'eol', 'image', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube'] as const;
+export const ALL_CHECKS = ['audit', 'eol', 'libraries', 'image', 'secrets', 'iac', 'semgrep', 'codeql', 'sonarqube'] as const;
 export const DEFAULT_CHECKS = [...ALL_CHECKS];
 /** The checks 0.10.0 merged into one: a config naming them says so, rather than "unknown". */
 export const RENAMED_CHECKS: Record<string, (typeof ALL_CHECKS)[number]> = { scout: 'image', trivy: 'image' };

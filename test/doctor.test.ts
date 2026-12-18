@@ -75,6 +75,9 @@ describe('scanboard doctor', () => {
     expect(line(r.out, 'codeql ')).toMatch(/2\.23\.0 \(/);
     expect(line(r.out, 'codeql licence')).toMatch(/OSI-approved/);
     expect(line(r.out, 'eol')).toMatch(/downloaded at the first run/);
+    expect(line(r.out, 'libraries')).toMatch(
+      /retire\.js signatures: downloaded at the first run \(about 650 KB; nothing about the project is sent\)/,
+    );
     // Trivy's image not there yet (every other image inspect fails here)
     expect(line(r.out, 'iac')).toMatch(
       /✔ iac +Trivy \d+\.\d+\.\d+, its image pinned by digest \(pulled at the first run, about 260 MB\); its built-in checks, run without network$/,
@@ -151,6 +154,7 @@ describe('scanboard doctor', () => {
     expect(r.out).toMatch(/CodeQL has no PHP analysis/);
     expect(line(r.out, 'eol')).toMatch(/ℹ eol +not in "checks"/);
     expect(line(r.out, 'iac')).toMatch(/ℹ iac +not in "checks" in scanboard\.json: add "iac"/);
+    expect(line(r.out, 'libraries')).toMatch(/ℹ libraries +not in "checks" in scanboard\.json: add "libraries"/);
     expect(line(r.out, 'docker ')).toMatch(/not needed by the configured checks/);
     expect(line(r.out, 'image')).toMatch(/not used: no Dockerfile/);
     expect(r.code).toBe(1);
@@ -332,6 +336,15 @@ describe('scanboard doctor', () => {
     writeFileSync(join(repo, 'scanboard.json'), config({}));
     fakeTools(...allTools());
     expect(line((await doctor(repo)).out, 'eol')).toMatch(/endoflife\.date catalogue of 2026-12-01/);
+  });
+
+  it('libraries: the signatures already downloaded', async () => {
+    const repo = tempRepo({ '.gitignore': '/.scanboard/\n' });
+    mkdirSync(join(repo, '.scanboard', 'security'), { recursive: true });
+    writeFileSync(join(repo, '.scanboard', 'security', 'libraries-signatures.json'), JSON.stringify({ fetchedAt: Date.UTC(2026, 11, 17) }));
+    writeFileSync(join(repo, 'scanboard.json'), config({}));
+    fakeTools(...allTools());
+    expect(line((await doctor(repo)).out, 'libraries')).toMatch(/retire\.js signatures of 2026-12-17 \(downloaded again after a day\)/);
   });
 
   it('sonarqube: only when in "checks"; Docker memory, the images, the server state', async () => {
