@@ -1944,15 +1944,20 @@ export function byPriority(a: SecurityFinding, b: SecurityFinding): number {
 
 // ---------- Markdown report
 
-export const CHECK_LABEL: Record<Check, string> = {
-  audit: 'dependency audit',
-  eol: 'end of life',
-  image: 'container image',
-  secrets: 'gitleaks',
-  iac: 'IaC',
-  semgrep: 'Semgrep',
-  codeql: 'CodeQL',
-  sonarqube: 'SonarQube',
+type CheckNames = {
+  label: string;
+  tool: string;
+};
+
+export const CHECK_NAMES: Record<Check, CheckNames> = {
+  audit: { label: 'dependency audit', tool: 'dependency audit' },
+  eol: { label: 'end of life', tool: 'end of life' },
+  image: { label: 'container image', tool: 'container image' },
+  secrets: { label: 'secrets scan', tool: 'gitleaks' },
+  iac: { label: 'IaC', tool: 'Trivy' },
+  semgrep: { label: 'code pattern analysis', tool: 'Semgrep' },
+  codeql: { label: 'semantic data-flow analysis', tool: 'CodeQL' },
+  sonarqube: { label: 'code security & quality', tool: 'SonarQube' },
 };
 const SEVERITY_ICON: Record<Severity, string> = { critical: '🟥', high: '🟧', medium: '🟨', low: '🟦', note: '⬜' };
 
@@ -2007,12 +2012,12 @@ function findingsMd(
   const marks = (f: SecurityFinding) => `${fresh.has(f.id) ? ' 🆕' : ''}${f.kev ? ' 🔥' : ''}${escalated.has(f.id) ? ' 👤' : ''}`;
   for (const f of list)
     md.push(
-      `| [${f.id}](#${f.id})${marks(f)} | ${SEVERITY_ICON[f.severity]} ${f.severity}${f.score !== undefined ? ` ${f.score.toFixed(1)}` : ''} | ${CHECK_LABEL[f.check]} | ${f.area} | ${mdEscape(f.title)} | ${whereMd(f, ctx)} |`,
+      `| [${f.id}](#${f.id})${marks(f)} | ${SEVERITY_ICON[f.severity]} ${f.severity}${f.score !== undefined ? ` ${f.score.toFixed(1)}` : ''} | ${CHECK_NAMES[f.check].label} | ${f.area} | ${mdEscape(f.title)} | ${whereMd(f, ctx)} |`,
     );
   md.push('', `${h} Details`);
   for (const f of list) {
     md.push('', `${h}# ${f.id}${marks(f)}`, '');
-    md.push(`- **${mdEscape(f.title)}** (${code(f.rule)}, ${CHECK_LABEL[f.check]})`);
+    md.push(`- **${mdEscape(f.title)}** (${code(f.rule)}, ${CHECK_NAMES[f.check].label})`);
     md.push(`- **Where:** ${whereMd(f, ctx)} · area ${f.area}`);
     if (f.package)
       md.push(
@@ -2048,7 +2053,7 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
   const running = CHECKS.filter((c) => ctx.running?.[c] !== undefined);
   if (running.length)
     md.push(
-      `- **⏳ Running:** ${running.map((c) => CHECK_LABEL[c]).join(', ')}. This report is rewritten as each one finishes; until then their rows show the previous result.`,
+      `- **⏳ Running:** ${running.map((c) => CHECK_NAMES[c].label).join(', ')}. This report is rewritten as each one finishes; until then their rows show the previous result.`,
     );
   if (ctx.commit)
     md.push(`- **Working tree:** ${ctx.branch ? `${code(ctx.branch)} at ` : ''}${ctx.commit}${ctx.dirty ? ' + uncommitted changes' : ''}`);
@@ -2065,7 +2070,7 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
     const open = s.open.filter((f) => f.check === c).length;
     const stale = r?.commit && ctx.commit && (r.commit !== ctx.commit || r.dirty !== ctx.dirty) ? ' ⚠️' : '';
     md.push(
-      `| ${CHECK_LABEL[c]} | ${r ? mdEscape(r.target) : '—'} | ${checkStatus(r, open)} | ${r ? date(r.ranAt) : '—'}${ctx.running?.[c] !== undefined ? `<br>⏳ running since ${new Date(ctx.running[c]).toLocaleTimeString('en-GB', { hour12: false })}` : ''} | ${r?.commit ? `${r.commit}${r.dirty ? '+' : ''}${stale}` : '—'} | ${r ? fmtMs(r.ms) : '—'} | ${r?.report ? `[${mdEscape(r.report.split('/').pop()!)}](${encodeURI(`${ctx.rootFromReport}/${r.report}`)})` : '—'} |`,
+      `| ${CHECK_NAMES[c].label} | ${r ? mdEscape(r.target) : '—'} | ${checkStatus(r, open)} | ${r ? date(r.ranAt) : '—'}${ctx.running?.[c] !== undefined ? `<br>⏳ running since ${new Date(ctx.running[c]).toLocaleTimeString('en-GB', { hour12: false })}` : ''} | ${r?.commit ? `${r.commit}${r.dirty ? '+' : ''}${stale}` : '—'} | ${r ? fmtMs(r.ms) : '—'} | ${r?.report ? `[${mdEscape(r.report.split('/').pop()!)}](${encodeURI(`${ctx.rootFromReport}/${r.report}`)})` : '—'} |`,
     );
   }
   md.push('', 'A ⚠️ next to the commit: that check ran on another state of the code than the current one. Re-run it before relying on it.');
@@ -2107,7 +2112,7 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
     md.push('', '## Code quality', '', QUALITY_NOTE);
     for (const c of measured) {
       const q = results[c]!.quality!;
-      md.push('', `### Measures (${CHECK_LABEL[c]})`, '', '| Measure | Value |', '|---|---|');
+      md.push('', `### Measures (${CHECK_NAMES[c].label})`, '', '| Measure | Value |', '|---|---|');
       for (const r of measureRows(q.measures, q.coverageReports)) md.push(`| ${r.label} | ${mdEscape(r.value)} |`);
       md.push('', MEASURES_NOTE);
       const files = (title: string, column: string, list: SonarFileMeasure[]) => {
@@ -2139,7 +2144,7 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
     md.push('| ID | Severity | Check | Issue | Where | Previous run |', '|---|---|---|---|---|---|');
     for (const { finding: f, since } of fixed)
       md.push(
-        `| ${f.id} | ${SEVERITY_ICON[f.severity]} ${f.severity} | ${CHECK_LABEL[f.check]} | ${mdEscape(f.title)} | ${code(f.location)} | ${date(since.ranAt)}${since.commit ? ` (${since.commit}${since.dirty ? '+' : ''})` : ''} |`,
+        `| ${f.id} | ${SEVERITY_ICON[f.severity]} ${f.severity} | ${CHECK_NAMES[f.check].label} | ${mdEscape(f.title)} | ${code(f.location)} | ${date(since.ranAt)}${since.commit ? ` (${since.commit}${since.dirty ? '+' : ''})` : ''} |`,
       );
   }
 

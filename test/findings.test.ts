@@ -10,6 +10,7 @@ import {
   applySuppressions,
   areaOfFile,
   byPriority,
+  CHECK_NAMES,
   codeqlHelp,
   mergeAudit,
   fromAudit,
@@ -1042,7 +1043,7 @@ describe('priority and report', () => {
       { open: [], suppressed: [], unused: [], expired: [], invalid: [] },
       { generatedAt: 0, rootFromReport: '../..', checks: ['codeql'] },
     );
-    expect(only).toContain('| CodeQL |');
+    expect(only).toContain(`| ${CHECK_NAMES.codeql.label} |`);
     expect(only).not.toContain('container image');
   });
 
@@ -1056,9 +1057,9 @@ describe('priority and report', () => {
       { open: [], suppressed: [], unused: [], expired: [], invalid: [] },
       { generatedAt: 0, commit: 'aaa', dirty: false, rootFromReport: '../..', running: { codeql: since, semgrep: since } },
     );
-    expect(md).toContain('**⏳ Running:** Semgrep, CodeQL.');
-    expect(md).toMatch(/\| CodeQL \|.*<br>⏳ running since 13:05:00 \|/);
-    expect(md).toMatch(/\| Semgrep \| — \| — not run yet \| —<br>⏳ running since 13:05:00 \|/);
+    expect(md).toContain(`**⏳ Running:** ${CHECK_NAMES.semgrep.label}, ${CHECK_NAMES.codeql.label}.`);
+    expect(md).toMatch(new RegExp(`\\| ${CHECK_NAMES.codeql.label} \\|.*<br>⏳ running since 13:05:00 \\|`));
+    expect(md).toMatch(new RegExp(`\\| ${CHECK_NAMES.semgrep.label} \\| — \\| — not run yet \\| —<br>⏳ running since 13:05:00 \\|`));
     expect(
       renderReport(
         results,
@@ -1156,7 +1157,7 @@ describe('code quality', () => {
     expect(security).toContain('## Open findings (1)');
     expect(security).toContain('🟥 0 critical · 🟧 0 high · 🟨 0 medium · 🟦 1 low · ⬜ 0 note');
     expect(security).not.toMatch(/\| \[sonarqube-/);
-    expect(rest).toContain('### Measures (SonarQube)');
+    expect(rest).toContain(`### Measures (${CHECK_NAMES.sonarqube.label})`);
     expect(rest).toContain('| Reliability rating | D |');
     expect(rest).toContain('| Coverage | 62.5%, 2,500 of 4,000 lines (from coverage/lcov.info) |');
     expect(rest).toContain('| [src/run.mts](../../src/run.mts) | 120 |');

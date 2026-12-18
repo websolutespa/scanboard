@@ -12,7 +12,7 @@
  *   findings have none: SARIF allows that, but GitHub code scanning shows only results with a location.
  */
 import {
-  CHECK_LABEL,
+  CHECK_NAMES,
   CHECKS,
   isLicence,
   isQuality,
@@ -97,13 +97,13 @@ export function toSarif(s: SuppressionCheck, version: string, tools: Partial<Rec
     const licences = all.filter((e) => e.f.check === c && isLicence(e.f));
     if (licences.length)
       runs.push(run(licences, { name: 'scanboard licences', version, informationUri: 'https://github.com/websolutespa/scanboard' }));
-    const label = CHECK_LABEL[c];
+    const toolName = CHECK_NAMES[c].tool;
     const tool = tools[c];
     if (mine.length)
       runs.push(
         run(mine, {
-          name: label,
-          version: tool?.startsWith(`${label} `) ? tool.slice(label.length + 1) : undefined,
+          name: toolName,
+          version: tool?.startsWith(`${toolName} `) ? tool.slice(toolName.length + 1) : undefined,
           informationUri: INFO_URI[c] ?? 'https://github.com/websolutespa/scanboard',
         }),
       );
@@ -155,7 +155,7 @@ function run(all: Entry[], driver: { name: string; version?: string; information
     suppressions: reason !== undefined ? [{ kind: 'external', status: 'accepted', justification: reason }] : undefined,
     properties: {
       id: f.id,
-      check: CHECK_LABEL[f.check],
+      check: CHECK_NAMES[f.check].label,
       severity: f.severity,
       area: f.area,
       location: f.location,

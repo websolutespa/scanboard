@@ -18,7 +18,7 @@
 import { createHash } from 'node:crypto';
 import {
   byPriority,
-  CHECK_LABEL,
+  CHECK_NAMES,
   isSecurity,
   MEASURES_NOTE,
   measureRows,
@@ -376,7 +376,7 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
     table: {
       head: ['Check', 'Tool', 'What it examined', 'Result'],
       rows: data.checks.map((c) => [
-        CHECK_LABEL[c.check],
+        CHECK_NAMES[c.check].label,
         c.tool ?? '',
         c.target ?? '',
         c.status === 'findings' ? `${plural(c.findings ?? 0, 'finding')}` : STATUS_LABEL[c.status],
@@ -387,7 +387,7 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
   b.push({
     ul: [
       ...posture.incomplete.map((c): Inline => [
-        { strong: `${CHECK_LABEL[c.check]}: ${STATUS_LABEL[c.status]}` },
+        { strong: `${CHECK_NAMES[c.check].label}: ${STATUS_LABEL[c.status]}` },
         c.reason ? ` (${c.reason})` : '',
         '. Its kind of weakness is not covered by this report.',
       ]),
@@ -552,7 +552,7 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
       ? {
           table: {
             head: ['ID', 'Title', 'Risk', 'Check', 'Last found'],
-            rows: fixed.map((f) => [code(f.id), f.title, risk(f.severity), CHECK_LABEL[f.check], dateOf(f.since.ranAt)]),
+            rows: fixed.map((f) => [code(f.id), f.title, risk(f.severity), CHECK_NAMES[f.check].label, dateOf(f.since.ranAt)]),
           },
         }
       : { p: 'None.' },
@@ -571,7 +571,7 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
     if (measured?.quality) {
       b.push({
         table: {
-          head: ['Measure', `Value (${CHECK_LABEL[measured.check]})`],
+          head: ['Measure', `Value (${CHECK_NAMES[measured.check].label})`],
           rows: measureRows(measured.quality.measures, measured.quality.coverageReports).map((r) => [r.label, r.value]),
         },
       });
@@ -613,7 +613,7 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
   // ---- Appendices
   section('A.', 'Appendix: methodology');
   for (const c of data.checks) {
-    b.push({ h: 4, text: CHECK_LABEL[c.check] });
+    b.push({ h: 4, text: CHECK_NAMES[c.check].label });
     b.push({ p: METHOD[c.check] });
     b.push({
       facts: [
@@ -694,7 +694,9 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
       [code(`${ctx.outDir}/findings.json`), ': every finding, for scripts'],
       [code(`${ctx.outDir}/findings.sarif`), ': the same in SARIF 2.1.0, for code-scanning tools'],
       [code(`${ctx.outDir}/report.html`), ' and ', code(`${ctx.outDir}/report.md`), ': the working report, for developers'],
-      ...data.checks.filter((c) => c.report).map((c): Inline => [code(c.report!), `: the tool's own report (${CHECK_LABEL[c.check]})`]),
+      ...data.checks
+        .filter((c) => c.report)
+        .map((c): Inline => [code(c.report!), `: the tool's own report (${CHECK_NAMES[c.check].label})`]),
     ],
   });
 
@@ -749,7 +751,7 @@ function issueBlocks(x: Issue): Block[] {
       : []),
     ['OWASP Top 10', categoryInline(x.category)],
     ...(x.cwe.length ? ([['Weakness', cweLinks(x.cwe)]] as [string, Inline][]) : []),
-    ['Found by', [CHECK_LABEL[x.check], x.rule ? [', rule ', x.url ? link(code(x.rule), webUrl(x.url)) : code(x.rule)] : '']],
+    ['Found by', [CHECK_NAMES[x.check].label, x.rule ? [', rule ', x.url ? link(code(x.rule), webUrl(x.url)) : code(x.rule)] : '']],
     [
       'Where',
       x.kind === 'component'

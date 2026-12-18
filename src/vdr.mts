@@ -12,7 +12,7 @@
  * components: they're in findings.sarif. Pure: tested in test/vdr.test.ts.
  */
 import type { CheckEntry, Entry, FindingsFile } from './assessment.mjs';
-import { CHECK_LABEL, escalationText, isSecurity, type Severity, type Suppression } from './findings.mjs';
+import { CHECK_NAMES, escalationText, isSecurity, type Severity, type Suppression } from './findings.mjs';
 import { owaspOf } from './owasp.mjs';
 import { purlOf, SPEC_VERSION } from './sbom.mjs';
 
@@ -113,9 +113,9 @@ export function vdrOf(data: FindingsFile, ctx: VdrContext): Vdr {
     return {
       'bom-ref': f.id,
       id: f.rule,
-      source: sourceOf(f.rule) ?? (url ? { name: CHECK_LABEL[f.check], url } : undefined),
+      source: sourceOf(f.rule) ?? (url ? { name: CHECK_NAMES[f.check].label, url } : undefined),
       ...(others.length ? { references: others.map((id) => ({ id, source: sourceOf(id)! })) } : {}),
-      ratings: [{ source: { name: tools.get(f.check) ?? CHECK_LABEL[f.check] }, score: f.score, severity: SEVERITY[f.severity] }],
+      ratings: [{ source: { name: tools.get(f.check) ?? CHECK_NAMES[f.check].label }, score: f.score, severity: SEVERITY[f.severity] }],
       ...(f.cwe?.length ? { cwes: f.cwe.map((c) => Number(c.slice(4))) } : {}),
       description: f.title,
       ...(f.details ? { detail: f.details } : {}),

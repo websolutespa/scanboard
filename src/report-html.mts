@@ -19,7 +19,7 @@ import { epssText, kevText } from './exploit.mjs';
 import { ICON_DATA_URL } from './icon.mjs';
 import {
   changesLine,
-  CHECK_LABEL,
+  CHECK_NAMES,
   CHECKS,
   fixedSince,
   fmtMs,
@@ -125,7 +125,7 @@ function checksTable(results: Partial<Record<(typeof CHECKS)[number], CheckResul
     const stale = !!(r?.commit && ctx.commit && (r.commit !== ctx.commit || r.dirty !== ctx.dirty));
     const since = ctx.running?.[c];
     return html`<tr>
-      <th scope="row">${CHECK_LABEL[c]}</th>
+      <th scope="row">${CHECK_NAMES[c].label}</th>
       <td>${r ? r.target : html`<span class="muted">—</span>`}</td>
       <td>${checkResult(r, open)}</td>
       <td>
@@ -196,7 +196,7 @@ function finding(f: SecurityFinding, ctx: HtmlReportContext, isNew: boolean, sup
       <span class="title"
         >${f.title}${isNew ? html` <span class="new" title="New since its check's previous run">new</span>` : ''}${f.kev ? html` <span class="exploited" title="In CISA's catalogue of Known Exploited Vulnerabilities">exploited</span>` : ''}${f.rotate ? html` <span class="rotate">rotate</span>` : ''}${escalation ? html` <span class="escalated" title="Waiting for a person: see Escalated">escalated</span>` : ''}</span
       >
-      <span class="meta"><code>${f.id}</code> · ${CHECK_LABEL[f.check]} · ${f.area} · <span class="loc">${f.location}</span></span>
+      <span class="meta"><code>${f.id}</code> · ${CHECK_NAMES[f.check].label} · ${f.area} · <span class="loc">${f.location}</span></span>
     </summary>
     <div class="body">
       <dl>
@@ -317,7 +317,7 @@ function ruleGroup(cards: Card[], status: 'open' | 'suppressed', fresh: Set<stri
         <span class="times">×${fs.length}</span
         >${news ? html` <span class="new" title="New since their check's previous run">${news} new</span>` : ''}${fs.some((f) => f.kev) ? html` <span class="exploited" title="In CISA's catalogue of Known Exploited Vulnerabilities">exploited</span>` : ''}${fs.some((f) => f.rotate) ? html` <span class="rotate">rotate</span>` : ''}</span
       >
-      <span class="meta">${CHECK_LABEL[first.check]} · <code>${first.rule}</code> · ${groupCount(fs)}</span>
+      <span class="meta">${CHECK_NAMES[first.check].label} · <code>${first.rule}</code> · ${groupCount(fs)}</span>
     </summary>
     <div class="members">
       <div class="actions group-actions">
@@ -396,7 +396,7 @@ function board(
       ${chips(
         'check',
         'Check',
-        checksPresent.map((v) => ({ value: v, text: CHECK_LABEL[v] })),
+        checksPresent.map((v) => ({ value: v, text: CHECK_NAMES[v].label })),
       )}
       ${chips(
         'area',
@@ -467,7 +467,7 @@ function qualitySection(results: Partial<Record<(typeof CHECKS)[number], CheckRe
     <p class="muted">${QUALITY_NOTE}</p>
     ${measured.map((c) => {
       const q = results[c]!.quality!;
-      return html`<h3>Measures <span class="muted">${CHECK_LABEL[c]}</span></h3>
+      return html`<h3>Measures <span class="muted">${CHECK_NAMES[c].label}</span></h3>
         <div class="table-wrap">
           <table class="measures">
             <tbody>
@@ -554,7 +554,7 @@ export function renderHtmlReport(
         · <a href="findings.json">findings.json</a> · <a href="report.md">report.md</a>
       </p>
     </header>
-    ${running.length ? html`<p class="banner running-banner" role="status">Running: ${running.map((c) => CHECK_LABEL[c]).join(', ')}. This page reloads until they finish; until then their rows show the previous result.</p>` : ''}
+    ${running.length ? html`<p class="banner running-banner" role="status">Running: ${running.map((c) => CHECK_NAMES[c].label).join(', ')}. This page reloads until they finish; until then their rows show the previous result.</p>` : ''}
     ${rotate ? html`<p class="banner rotate-banner"><strong>${rotate} secret(s) to rotate:</strong> the key's owner must revoke and replace it; deleting the copy is not enough.</p>` : ''}
     ${waiting.length ? html`<p class="banner escalated-banner"><strong>${waiting.length} escalated:</strong> waiting for a person (<a href="#escalated">see who and what</a>).</p>` : ''}
     ${exploited ? html`<p class="banner exploited-banner"><strong>${exploited} known to be exploited:</strong> ${KEV_NOTE}.</p>` : ''}
@@ -629,7 +629,7 @@ export function renderHtmlReport(
                       html`<tr>
                         <td class="id"><code>${f.id}</code></td>
                         <td><span class="sev sev-${f.severity}">${SEVERITY_LABEL[f.severity]}</span></td>
-                        <td>${CHECK_LABEL[f.check]}</td>
+                        <td>${CHECK_NAMES[f.check].label}</td>
                         <td>${f.title}</td>
                         <td><code>${f.location}</code></td>
                         <td>${date(since.ranAt)}${since.commit ? html` <code>${since.commit}${since.dirty ? '+' : ''}</code>` : ''}</td>

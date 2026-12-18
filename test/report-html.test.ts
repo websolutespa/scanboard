@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { CheckResult, SecurityFinding, SuppressionCheck } from '../src/findings.mjs';
+import { CHECK_NAMES, type CheckResult, type SecurityFinding, type SuppressionCheck } from '../src/findings.mjs';
 import { ICON_SVG } from '../src/icon.mjs';
 import { editorHref, renderHtmlReport } from '../src/report-html.mjs';
 
@@ -120,7 +120,7 @@ describe('report.html', () => {
       { ...ctx, running: { semgrep: new Date(2026, 10, 29, 13, 5, 0).getTime() } },
     );
     expect(page).toContain('<html lang="en" data-running="true">'); // reloads while running
-    expect(page).toContain('Running: Semgrep.');
+    expect(page).toContain(`Running: ${CHECK_NAMES.semgrep.label}.`);
     expect(page).toContain('running since 13:05:00');
     expect(page).toContain('>stale</span>');
     expect(page).toContain('1 secret(s) to rotate');
@@ -253,7 +253,7 @@ describe('report.html: findings grouped by rule', () => {
     ]);
     const group = markup.slice(markup.indexOf('<details class="group"'), markup.indexOf('id="codeql-00000001"'));
     expect(group).toMatch(/<span class="times">×3<\/span\s*>/);
-    expect(group).toContain('CodeQL · <code>js/xss</code> · 3 findings in 2 files');
+    expect(group).toContain(`${CHECK_NAMES.codeql.label} · <code>js/xss</code> · 3 findings in 2 files`);
     expect(group).toContain('data-copy="codeql-00000001\ncodeql-00000003\ncodeql-00000004">Copy the 3 IDs');
     expect(group).toContain('Copy 3 suppression entries');
     // printed, a member with the group's title is one line under it: marked so; a lone card or another title isn't

@@ -15,6 +15,7 @@ import {
   type Entry,
   type FindingsFile,
 } from '../src/assessment.mjs';
+import { CHECK_NAMES } from '../src/findings.mjs';
 
 const f = (o: Partial<Entry> & Pick<Entry, 'id'>): Entry => ({
   check: 'codeql',
@@ -205,8 +206,8 @@ describe('the document', () => {
   });
 
   it("a check that didn't complete is a limitation; scope and methodology name each check's tool", () => {
-    expect(page).toContain('<strong>Semgrep: failed</strong> (Docker is not running)');
-    expect(page).toContain('<td>CodeQL</td><td>CodeQL 2.27.6</td>');
+    expect(page).toContain(`<strong>${CHECK_NAMES.semgrep.label}: failed</strong> (Docker is not running)`);
+    expect(page).toContain(`<td>${CHECK_NAMES.codeql.label}</td><td>CodeQL 2.27.6</td>`);
     expect(page).toContain('commit <code>0123456789ab</code>'.replace('commit ', '')); // the short commit
   });
 

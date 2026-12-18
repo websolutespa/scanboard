@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { GitleaksResults, ScoutSarif, SemgrepResults } from '../src/findings.mjs';
+import { CHECK_NAMES, type GitleaksResults, type ScoutSarif, type SemgrepResults } from '../src/findings.mjs';
 import type { SonarqubeResults } from '../src/sonarqube-server.mjs';
 import { calls, fakeTools, tempDir, tempRepo, tool, type Call, type Handler, type Reply } from './harness.mjs';
 import { argAfter, butExploit, cachedCatalogue, config, isolate, json, results, sample, scan, security } from './run-helpers.mjs';
@@ -995,7 +995,7 @@ describe('sonarqube', () => {
       quality: { measures: { ratings: { reliability: 'D' } } },
     });
     const md = readFileSync(security(repo, 'report.md'), 'utf8');
-    expect(md).toMatch(/\| SonarQube \| 8201 lines of code \(ts, web\) \|/);
+    expect(md).toMatch(new RegExp(`\\| ${CHECK_NAMES.sonarqube.label} \\| 8201 lines of code \\(ts, web\\) \\|`));
     expect(md).toContain('## Open findings (0)');
     expect(md).toMatch(
       /## Code quality[\s\S]*\| Reliability rating \| D \|[\s\S]*\| \[src\/app\.ts\]\(\.\.\/\.\.\/src\/app\.ts\) \| 42 \|/,
@@ -1007,7 +1007,7 @@ describe('sonarqube', () => {
     const sarif = json(security(repo, 'findings.sarif'));
     expect(sarif.runs.map((x: { tool: { driver: { name: string; version?: string } } }) => x.tool.driver)).toMatchObject([
       { name: 'scanboard' },
-      { name: 'SonarQube', version: '26.12.0.136340' },
+      { name: CHECK_NAMES.sonarqube.tool, version: '26.12.0.136340' },
     ]);
     expect(sarif.runs[0].results).toEqual([]);
     expect(r.out).toMatch(/^Open findings: 0$/m);
