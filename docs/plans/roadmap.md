@@ -605,6 +605,43 @@ source's format), `src/licence-sources.mts` (the lockfiles, the installed packag
 - Not done: counting licence findings for the exit code on request; an allow-list; the NuGet registry for packages
   not restored; WordPress plugins' and themes' `License` headers; licences in the SBOM from these sources.
 
+### 22. Opengrep compared: Semgrep stays
+
+**Status:** settled 2026-12-18 (the eighth of the notes below); nothing in scanboard changed but a line in the README.
+Opengrep 2.1.0 against Semgrep 1.188.0, the same rulesets, on this repository, the `mixed` and `iac` fixtures, a
+Compose file with and without `version:`, a workflow with what `p/github-actions` looks for, and a WordPress 6.8 site.
+
+**Why.** Opengrep is the open-source fork of Semgrep's engine, made when Semgrep moved features behind a sign-in. If
+it did as well, the `semgrep` check would depend on one company less.
+
+**What was settled.**
+
+- Rules: Opengrep still downloads `p/default` and the others from Semgrep's registry, under the same Semgrep Rules
+  License (internal use, not offered as a service; it names no engine), so `semgrep.configs` and the "What leaves your
+  machine" row would stay. Its own rule set, opengrep-rules, is semgrep-rules as of December 2024, unchanged since
+  January 2025, under LGPL 2.1 with the Commons Clause: nothing to move to.
+- What decides: the rules the registry serves only to a signed-in Semgrep, which its open engine runs. With
+  `SEMGREP_APP_TOKEN` Semgrep found 508 places on the WordPress site against 370 without (112 of them
+  `taint-unsafe-echo-tag`), and `missing-healthcheck` and `node-brotli-usage` on Dockerfiles. Opengrep can't sign
+  in, and found 393. The rules that need the Pro engine (3 per run here) run in neither.
+- Output: the same JSON (`check_id`, `start`, `end`, `extra`, `errors`, `paths`), a valid SARIF of its own, the same
+  rule IDs. A finding's key is scanboard's hash of the rule, the file and the matched code, not the engine's
+  fingerprint (which differs), so every `semgrep-…` ID would stay. One flag to drop: Opengrep has no `--metrics`.
+- Distribution: no image; cosign-signed binaries for Linux, macOS and Windows x86. The Linux one runs in the pinned
+  Semgrep image as it is. The Windows one runs without Docker (a 200 MB zip with its DLLs): the same 4 findings on
+  `mixed` in 2 s, its paths absolute, to make relative.
+- Not signed in, the same rules: the same findings on the fixtures, the Compose file and the workflow (5 there, both);
+  on WordPress, 28 places only Opengrep found (24 PHP taint matches, `echoed-request` and `tainted-sql-string`: the
+  ones looked at were escaped first) and 5 only Semgrep did. Opengrep is 2 to 6 times faster (WordPress in 119 s,
+  Semgrep 277 s, 455 s signed in).
+- Semgrep reads no `.mts` or `.cts` file: it lists them as scanned and matches nothing in them (this repository: 0
+  findings, Opengrep 18). CodeQL reads them. The README says so.
+- Compose: neither. Every `p/docker-compose` rule, in Semgrep's registry and in opengrep-rules, starts from
+  `version: ...`: the same file gets 5 findings with the key and none without it, from both engines. The Compose rules
+  of scanboard's own are still needed: the ninth note.
+- To look at again if the registry rules stop working with another engine, Semgrep stops serving them without a
+  sign-in, or Opengrep ships an image to pin.
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |
@@ -679,7 +716,7 @@ today against the cost, and puts first what runs locally and needs no one's deci
    from an environment variable. Later, the suppressions as VEX, so accepted risks show as such there. The component
    list leaves the machine for a server of your own: a row in "What leaves your machine" (rule 3). It covers
    dependencies only (not eol, the image's packages without an image SBOM, or the code checks), and the server needs a
-   few GB of RAM; it fits the remote-service note (9). A local `scanboard portfolio <folders…>` page from several
+   few GB of RAM; it fits the remote-service note (10). A local `scanboard portfolio <folders…>` page from several
    `findings.json` is cheap (the renderers exist) but only as fresh as each repository's last scan. To settle: where the
    client repositories live (GitHub, Azure DevOps, GitLab), and whether a self-hosted server is acceptable.
 
@@ -708,8 +745,9 @@ today against the cost, and puts first what runs locally and needs no one's deci
 
    _Why here:_ cheap over the SBOM, but only some clients need a policy: 1–2 days.
 
-8. **Opengrep in place of Semgrep.** Opengrep is the open-source fork of Semgrep's engine. To compare on this
-   repository and the samples before deciding:
+8. **Opengrep in place of Semgrep.** Settled 2026-12-18: Semgrep stays, milestone 22; the Compose rules are the next
+   note. Opengrep is the open-source fork of Semgrep's engine. To compare on this repository and the samples before
+   deciding:
    - where its rules come from: the `semgrep` check downloads the registry rulesets (`p/default`, `p/security-audit`…)
      at each run, under the Semgrep Rules License; whether Opengrep can use them, has its own rule set, or would need
      rules vendored with scanboard. This decides the "What leaves your machine" row and the `semgrep.configs` setting.
@@ -725,18 +763,30 @@ today against the cost, and puts first what runs locally and needs no one's deci
 
    _Why here:_ Semgrep works today, so no pressure; the spike also settles the Compose rules: a day.
 
+9. **Compose files without `version:`.** Neither Semgrep's registry nor Opengrep's rules check them (milestone 22),
+   and Trivy has no Compose checks (milestone 12): a Compose file written to the current specification gets no finding
+   from any check. Rules of scanboard's own, written from the Compose specification rather than copied from the
+   registry's (whose licence forbids passing them on): a privileged service, the Docker socket mounted, the host's
+   network, PID or IPC namespace, seccomp, AppArmor or SELinux turned off, capabilities added, no `no-new-privileges`.
+   To settle: Semgrep rules shipped with scanboard and passed with the registry's, in `semgrep` (rule IDs under a
+   `scanboard.compose` prefix, kept by tests as finding IDs are), or Rego checks for Trivy, in `iac` (milestone 12's
+   "not done"); the Compose file names to read (`compose.yaml`, `docker-compose.*.yml`, `include:`d files); and
+   whether a registry rule that matches a file with `version:` too reports the same line twice.
+
+   _Why here:_ local and small, and current Compose files are unchecked today: a day.
+
 ### Later: a design discussion first
 
-9. **A compose for a full stack: scanboard as a remote service.** scanboard in an image with CodeQL and Docker Scout
-   installed, next to the scanners' and SonarQube's images, deployable as a service that scans repositories on request.
-   It reopens the out-of-scope row about a Docker image of scanboard, and moves away from "a developer tool, run on
-   demand" (Rules). To settle first: the CodeQL licence on a shared server (non-OSI code needs GitHub Code Security,
-   licensed per user); Scout's sign-in (a Docker account on the server); how the service runs the scanners' containers
-   without handing them the Docker socket; where results and suppressions live when the repository isn't local.
+10. **A compose for a full stack: scanboard as a remote service.** scanboard in an image with CodeQL and Docker Scout
+    installed, next to the scanners' and SonarQube's images, deployable as a service that scans repositories on request.
+    It reopens the out-of-scope row about a Docker image of scanboard, and moves away from "a developer tool, run on
+    demand" (Rules). To settle first: the CodeQL licence on a shared server (non-OSI code needs GitHub Code Security,
+    licensed per user); Scout's sign-in (a Docker account on the server); how the service runs the scanners' containers
+    without handing them the Docker socket; where results and suppressions live when the repository isn't local.
 
-   _Why here:_ large, changes what scanboard is: a design discussion first.
+    _Why here:_ large, changes what scanboard is: a design discussion first.
 
-10. **An AI check, with a skill manager (skillkit, openskills or the like) and a local Ollama, running Cloudflare's
+11. **An AI check, with a skill manager (skillkit, openskills or the like) and a local Ollama, running Cloudflare's
     skills.** It revisits the out-of-scope LLM audit: a local model answers "sends the source to a model provider" and
     "costs tokens per run". What remains is the findings changing from run to run, which breaks stable IDs,
     suppressions and "fixed" (rule 1, and "no LLM inside a check" in Rules). Options to weigh: its findings kept apart

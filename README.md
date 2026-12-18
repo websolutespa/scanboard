@@ -601,6 +601,7 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   the registry at each run. The sources are mounted read-only and usage metrics are off; `semgrep scan` uploads nothing. An
   optional `SEMGREP_APP_TOKEN` (environment, `.env.local` or `.env`) signs in, which also runs the rules your account
   can use; it reaches the container by name only. Rules that need the paid Pro engine are listed as "not run".
+  Semgrep doesn't read `.mts` and `.cts` files (it lists them as scanned): CodeQL does.
   With workflows in `.github/workflows`, `p/github-actions` runs too: untrusted input in a `run:` step, a
   `pull_request_target` that checks out the pull request, actions on a mutable tag.
 - **codeql:** the `security-extended` suite (what GitHub's code scanning runs) for each language the projects call
