@@ -12,7 +12,7 @@
  * components: they're in findings.sarif. Pure: tested in test/vdr.test.ts.
  */
 import type { CheckEntry, Entry, FindingsFile } from './assessment.mjs';
-import { CHECK_LABEL, escalationText, isQuality, type Severity, type Suppression } from './findings.mjs';
+import { CHECK_LABEL, escalationText, isSecurity, type Severity, type Suppression } from './findings.mjs';
 import { owaspOf } from './owasp.mjs';
 import { purlOf, SPEC_VERSION } from './sbom.mjs';
 
@@ -96,7 +96,7 @@ export function vdrOf(data: FindingsFile, ctx: VdrContext): Vdr {
   const entries: { f: Entry; suppression?: Suppression }[] = [
     ...data.open.map((f) => ({ f })),
     ...(data.suppressed ?? []).map(({ suppression, ...f }) => ({ f, suppression })),
-  ].filter(({ f }) => f.package && !isQuality(f));
+  ].filter(({ f }) => f.package && isSecurity(f));
   const components = new Map<string, VdrComponent>();
   const vulnerabilities = entries.map(({ f, suppression }): VdrVulnerability => {
     const p = f.package!;

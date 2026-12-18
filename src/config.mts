@@ -129,6 +129,8 @@ export interface ScanboardConfig {
   };
   /** where `scanboard sbom --upload` sends the SBOMs (dependency-track.mts); not set: nowhere */
   dependencyTrack?: { url: string; tags: string[]; parent?: string };
+  /** the licence policy audit applies to the production dependencies (licences.mts); none: licences aren't read */
+  licences?: { deny: string[]; packages: Record<string, string> };
   /** findings accepted on purpose, as written: applySuppressions (findings.mts) reports an invalid entry, doesn't stop */
   suppressions: Suppression[];
   /** findings waiting for a person (rotate a key, accept a risk), as written: applyEscalations reports an invalid entry */
@@ -179,6 +181,7 @@ export function parseConfig(raw: unknown): ScanboardConfig {
       'codeql',
       'sonarqube',
       'dependencyTrack',
+      'licences',
       'suppressions',
       'escalations',
     ],
@@ -370,6 +373,28 @@ export function parseConfig(raw: unknown): ScanboardConfig {
           problems.push('"sonarqube.coverage" must be a list of paths in the project, e.g. ["coverage/lcov.info"]');
         else c.sonarqube.coverage = cov.map((p) => p.trim().replace(/\\/g, '/'));
       }
+    }
+  }
+  if (raw.licences !== undefined) {
+    const l = raw.licences;
+    if (!isObject(l)) problems.push('"licences" must be an object: { "deny": ["GPL-*", "AGPL-*"] }');
+    else {
+      known(l, ['deny', 'packages'], 'licences.');
+      const deny = l.deny;
+      const packages = l.packages ?? {};
+      const pattern = /^[A-Za-z0-9.+:*-]+$/;
+      if (!isStrings(deny) || !deny.length || deny.some((d) => !pattern.test(d.trim())))
+        problems.push('"licences.deny" must list SPDX licence identifiers, * for any run of characters, e.g. ["GPL-*", "AGPL-*"]');
+      const reasons = isObject(packages) ? Object.entries(packages) : [];
+      if (!isObject(packages) || reasons.some(([name, why]) => !name.trim() || typeof why !== 'string' || why.trim().length < 10))
+        problems.push(
+          '"licences.packages" must map package names (or patterns, * for any run) to why each is accepted: { "some-lib": "dual-licensed: we bought the commercial licence" }',
+        );
+      else if (isStrings(deny) && deny.length)
+        c.licences = {
+          deny: deny.map((d) => d.trim()),
+          packages: Object.fromEntries(reasons.map(([n, w]) => [n.trim(), String(w).trim()])),
+        };
     }
   }
   if (raw.dependencyTrack !== undefined) {

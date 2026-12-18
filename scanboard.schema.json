@@ -246,13 +246,47 @@
         "tags": {
           "description": "Tags for each project, besides \"scanboard\": the client, the team.",
           "type": "array",
-          "items": { "type": "string", "pattern": "^[^,]+$" },
+          "items": {
+            "type": "string",
+            "pattern": "^[^,]+$"
+          },
           "default": []
         },
         "parent": {
           "description": "An existing Dependency-Track project to create the projects under (the client's).",
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "licences": {
+      "type": "object",
+      "description": "The licence policy audit applies to each project's production dependencies: a licence denied here, or one that can't be determined, is a licence finding (in the report's Licences section, never counted for the exit code). The licence comes from the lockfile, else the installed package, else its registry (npm, PyPI). Without it, licences aren't read.",
+      "required": ["deny"],
+      "additionalProperties": false,
+      "properties": {
+        "deny": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9.+:*-]+$"
+          },
+          "description": "SPDX licence identifiers that mustn't ship, case-insensitive, * for any run of characters: \"GPL-*\" denies GPL-2.0-only and GPL-3.0-or-later, not LGPL-2.1-only; \"*GPL*\" all of them. An expression passes when it lets you choose a licence not denied (MIT OR GPL-3.0-only).",
+          "examples": [["GPL-*", "AGPL-*"]]
+        },
+        "packages": {
+          "type": "object",
+          "description": "Packages accepted whatever their licence (a name, or a pattern with *), each with why: no finding for them.",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 10
+          },
+          "examples": [
+            {
+              "some-lib": "dual-licensed: we bought the commercial licence (2026-12)"
+            }
+          ]
         }
       }
     },

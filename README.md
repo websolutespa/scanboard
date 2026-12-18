@@ -340,6 +340,7 @@ marked † follow the projects: below, those of a node project at the root.
 | `sonarqube.exclusions` | `[]`                                                                       | globs of tracked files SonarQube doesn't judge (vendored or generated code); git-ignored files and `node_modules` always are                          |
 | `sonarqube.keepServer` | `false`                                                                    | leave SonarQube's server running after a scan (faster next scans, about 2 GiB held)                                                                   |
 | `sonarqube.coverage` † | `coverage/lcov.info`                                                       | Coverage reports the tests wrote (LCOV or Cobertura XML), imported as SonarQube's coverage of any language; `[]` imports none                         |
+| `licences`             | —                                                                          | the licence policy `audit` applies to the production dependencies: `{ "deny", "packages" }` (see audit)                                               |
 | `dependencyTrack`      | —                                                                          | where `sbom --upload` sends the SBOMs: `{ "url", "tags", "parent" }` (see SBOM); the API key never here                                               |
 
 For other projects, under each project's folder: **node** the same lists; **python** the whole folder as `app`
@@ -487,6 +488,30 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
     `<dataDir>/security/libraries-signatures.json`, only when there's a script or a page to read; offline, an older
     copy is used and the target says so, none at all is this part's problem (the projects' audits still count). Every
     library recognised, vulnerable or not, is in `libraries.json`.
+
+  - **licences**, with a policy in `scanboard.json`, for a client project that mustn't ship a copyleft dependency:
+
+    ```json
+    "licences": { "deny": ["GPL-*", "AGPL-*"], "packages": { "@acme/*": "our own packages, proprietary" } }
+    ```
+
+    Each project's production dependencies (the ones its lockfile resolves, dev dependencies left out; .NET's but
+    the test projects') get their licence from the lockfile (`package-lock.json`, `composer.lock`), else the
+    installed package (`node_modules`, a `.venv`'s metadata, the NuGet packages folder after the restore), else
+    their registry: the npm registry the project's `.npmrc` names, PyPI. A registry's answer is cached for good in
+    `<dataDir>/security/licences-cache.json` (a published version's licence doesn't change). The licence is read as
+    an SPDX expression: `MIT OR GPL-3.0-only` passes (MIT can be chosen), `MIT AND GPL-3.0-only` doesn't, an
+    exception (`WITH Classpath-exception-2.0`) is its licence's. `deny` takes SPDX identifiers, case-insensitive,
+    `*` for any run of characters: `GPL-*` denies GPL-2.0-only and GPL-3.0-or-later, not LGPL-2.1-only; `*GPL*`
+    all of them, and an unversioned `GPL` (PyPI's classifier). A denied licence is a `licence/denied` finding
+    (high); a licence that isn't an expression (`Apache 2.0` and a few others are read as theirs), a licence file,
+    or none at all is `licence/unknown` (low), never allowed. One finding per package, its versions together.
+    `packages` accepts packages whatever their licence (a name, or a pattern), each with why: no finding.
+
+    They're licence findings, kept apart as quality ones are: the report's and the assessment's Licences section,
+    `licences` in findings.json, a SARIF run of their own; never counted for the exit code, the baseline or the
+    security tiles. A registry unreachable leaves its packages unjudged, in the reason. Without `"licences"`, no
+    licence is read. WordPress plugins and themes aren't judged.
 
   - **OSV** ([osv.dev](https://osv.dev)) fills what pip-audit, NuGet and Composer leave out: the severity and score of
     a Python advisory (GitHub's rating when the advisory has a GHSA, else its CVSS 3.x score) or of a Composer one
@@ -868,6 +893,7 @@ database and matches locally). The KEV and EPSS catalogues are downloaded whole.
 | `audit`, `image`             | advisory IDs only (the GHSA of a finding whose tool names no CVE: npm, yarn 4, bun, some image packages), to find its CVE (cached 7 days)                                                                                  | [OSV](https://osv.dev)                                                                          |
 | `audit`, `image`             | nothing about the project: the KEV and EPSS catalogues are downloaded whole, once a day, when a finding has a CVE                                                                                                          | cisa.gov (or raw.githubusercontent.com, CISA's copy); epss.empiricalsecurity.com (FIRST's EPSS) |
 | `audit`, wordpress           | nothing: core, plugins and themes are read locally, and not checked yet                                                                                                                                                    |
+| `audit`, licences            | with a `"licences"` policy, the name and version of each production dependency whose licence the lockfile and the installed packages don't give (once: answers are cached)                                                 | the npm registry the project's `.npmrc` names; PyPI                                             |
 | `audit`, front-end libraries | nothing about the project: the whole signature file is downloaded                                                                                                                                                          |
 | `eol`                        | nothing about the project: the whole catalogue is downloaded                                                                                                                                                               | endoflife.date                                                                                  |
 | `image`, Docker Scout        | the image's package identifiers (PURLs) and layer digests, not the image; Docker [doesn't keep them](https://docs.docker.com/scout/deep-dive/data-handling/) after a local analysis; not with `"imageScanners": ["trivy"]` | Docker Scout                                                                                    |

@@ -20,6 +20,7 @@ import {
   type LockedPackage,
 } from './composer.mjs';
 import type { DotnetVulnerability } from './dotnet.mjs';
+import { judge, matchesAny, type LicencePolicy, type PackageLicence } from './licences.mjs';
 import { parseRange, satisfies, versionParts, type EolHit, type EolRelease } from './eol.mjs';
 import { exploitText, withCve, type Epss, type Kev } from './exploit.mjs';
 import {
@@ -47,6 +48,15 @@ export type Check = (typeof CHECKS)[number];
  * quality" section, findings.json a `quality` list, the SARIF file a run per check.
  */
 export const isQuality = (f: { quality?: boolean }) => f.quality === true;
+
+/**
+ * A licence finding (`licence`: a production dependency whose licence the policy in "licences" denies, or whose
+ * licence is unknown; part of audit) is kept apart as a quality one is: out of the exit code, the baseline, the
+ * security tiles, OWASP and the VDR; the reports give it a "Licences" section, findings.json a `licences` list.
+ */
+export const isLicence = (f: { licence?: boolean }) => f.licence === true;
+/** A security finding: neither a quality one nor a licence one. */
+export const isSecurity = (f: { quality?: boolean; licence?: boolean }) => !isQuality(f) && !isLicence(f);
 
 /** The checks that measure code quality besides finding issues: their measures head the Code quality section. */
 export const QUALITY_CHECKS: readonly Check[] = ['sonarqube'];
@@ -101,6 +111,8 @@ export interface SecurityFinding {
   epss?: Epss;
   /** about code quality (maintainability, reliability), not security: on the quality side, never counted for the exit code */
   quality?: boolean;
+  /** about a dependency's licence, against the policy in "licences" (isLicence): never counted for the exit code */
+  licence?: boolean;
 }
 
 /** One check's outcome, stored per check so a later run of another check doesn't erase it. */
@@ -1166,6 +1178,8 @@ export interface AuditPart {
   unchecked?: string;
   /** a node project's install posture (posture.mts): read from its files, so there even when its audit failed */
   posture?: SecurityFinding[];
+  /** its production dependencies' licences against the policy (fromLicences), when there is one */
+  licences?: { findings: SecurityFinding[]; problem?: string };
 }
 
 /**
@@ -1184,9 +1198,14 @@ export function mergeAudit(parts: AuditPart[]): Pick<CheckResult, 'status' | 're
     };
   const ok = parts.filter((p) => !p.problem && !p.unchecked);
   const problems = parts.filter((p) => p.problem).map((p) => p.problem!);
-  const reasons = [...problems, ...parts.filter((p) => p.unchecked && !p.problem).map((p) => p.unchecked!)];
+  const reasons = [
+    ...problems,
+    ...parts.filter((p) => p.unchecked && !p.problem).map((p) => p.unchecked!),
+    ...parts.filter((p) => p.licences?.problem).map((p) => p.licences!.problem!),
+  ];
   const target = parts.map((p) => p.target).join(', ');
-  const posture = parts.flatMap((p) => p.posture ?? []);
+  // read from the project's own files (and registries): there whatever its audit did
+  const posture = parts.flatMap((p) => [...(p.posture ?? []), ...(p.licences?.findings ?? [])]);
   if (!ok.length) return { status: problems.length ? 'error' : 'skipped', reason: reasons.join('; '), target, findings: posture };
   const byId = new Map<string, SecurityFinding>();
   for (const f of [...ok.flatMap((p) => p.findings), ...posture]) {
@@ -1207,6 +1226,52 @@ export function mergeAudit(parts: AuditPart[]): Pick<CheckResult, 'status' | 're
     report: ok.find((p) => p.report)?.report,
     findings,
   };
+}
+
+// ---------- the licences of a project's production dependencies (licences.mts), part of audit
+
+/**
+ * A finding per production dependency whose licence the policy denies (high) or that has no licence to judge (low),
+ * those in "licences.packages" left out. One per package, whatever its versions: the ID is the ecosystem and the name,
+ * so it stays while the package does. `label` names the project ("node web").
+ */
+export function fromLicences(packages: PackageLicence[], policy: LicencePolicy, label: string): SecurityFinding[] {
+  const byName = new Map<string, PackageLicence[]>();
+  for (const p of packages) {
+    if (matchesAny(p.name, Object.keys(policy.packages), p.ecosystem !== 'npm' && p.ecosystem !== 'composer')) continue;
+    const key = `${p.ecosystem}\0${p.ecosystem === 'nuget' ? p.name.toLowerCase() : p.name}`;
+    byName.set(key, [...(byName.get(key) ?? []), p]);
+  }
+  const findings: SecurityFinding[] = [];
+  for (const [key, all] of byName) {
+    const judged = all.map((p) => ({ p, v: judge(p.licence, policy.deny) }));
+    const denied = judged.filter((x) => x.v.verdict === 'denied');
+    const unknown = judged.filter((x) => x.v.verdict === 'unknown');
+    const worst = denied.length ? denied : unknown;
+    if (!worst.length) continue;
+    const { p } = worst[0];
+    const versions = [...new Set(worst.map((x) => x.p.version))].join(', ');
+    const ids = [...new Set(denied.flatMap((x) => (x.v.verdict === 'denied' ? x.v.denied : [])))];
+    const why = (x: (typeof judged)[number]) => (x.v.verdict === 'unknown' ? (x.p.missing ?? x.v.why) : '');
+    findings.push({
+      id: idOf('audit', `licence\0${key}`),
+      check: 'audit',
+      severity: denied.length ? 'high' : 'low',
+      area: 'prod-dependency',
+      rule: denied.length ? 'licence/denied' : 'licence/unknown',
+      title: denied.length
+        ? `${p.name} ${versions}: ${p.licence}, denied by the licence policy (${ids.join(', ')})`
+        : `${p.name} ${versions}: licence unknown (${why(worst[0])})`,
+      location: `${p.name}@${versions}`,
+      package: { name: p.name, version: versions, ecosystem: p.ecosystem },
+      fix: denied.length
+        ? `A production dependency under ${ids.join(' and ')}, which "licences.deny" in scanboard.json denies: replace ${p.name}, get it under another licence (some are dual-licensed commercially), or accept it in "licences.packages" with why.`
+        : `Find ${p.name}'s licence (its repository, the files it ships): acceptable, add it to "licences.packages" with the licence and why; not, replace it.`,
+      details: [p.source ? `read from ${p.source}` : undefined, label].filter(Boolean).join(' · '),
+      licence: true,
+    });
+  }
+  return findings;
 }
 
 // ---------- the install posture of a node project (posture.mts), part of audit
@@ -1769,11 +1834,12 @@ export const escalationText = (e: Escalation) =>
 /** One side of the board: the security findings, or the quality ones (isQuality). */
 export type Side = Pick<SuppressionCheck, 'open' | 'suppressed'>;
 
-export function sides(s: SuppressionCheck): { security: Side; quality: Side } {
-  return {
-    security: { open: s.open.filter((f) => !isQuality(f)), suppressed: s.suppressed.filter((x) => !isQuality(x.finding)) },
-    quality: { open: s.open.filter(isQuality), suppressed: s.suppressed.filter((x) => isQuality(x.finding)) },
-  };
+export function sides(s: SuppressionCheck): { security: Side; quality: Side; licences: Side } {
+  const side = (keep: (f: SecurityFinding) => boolean): Side => ({
+    open: s.open.filter(keep),
+    suppressed: s.suppressed.filter((x) => keep(x.finding)),
+  });
+  return { security: side(isSecurity), quality: side(isQuality), licences: side(isLicence) };
 }
 
 // ---------- code quality measures
@@ -1835,6 +1901,8 @@ export const KEV_NOTE = "in CISA's catalogue of Known Exploited Vulnerabilities:
 export const QUALITY_NOTE =
   "Maintainability and reliability, from SonarQube and CodeQL's code-quality queries: these findings never decide the exit code (--fail-on and --baseline leave them out). SonarQube's security issues are with the security findings.";
 export const MEASURES_NOTE = 'Ratings go from A (best) to E; technical debt is in 8-hour days.';
+export const LICENCES_NOTE =
+  'Production dependencies whose licence the policy in "licences" (scanboard.json) denies, or whose licence is unknown, found by audit: these findings never decide the exit code (--fail-on and --baseline leave them out).';
 
 // ---------- new and fixed since each check's previous run (compared in changes.mts)
 
@@ -1948,7 +2016,7 @@ function findingsMd(
     md.push(`- **Where:** ${whereMd(f, ctx)} · area ${f.area}`);
     if (f.package)
       md.push(
-        `- **Package:** ${f.package.ecosystem} ${code(`${f.package.name}@${f.package.version}`)}${f.package.fixedIn ? `, fixed in ${code(f.package.fixedIn)}` : ', no fix yet'}`,
+        `- **Package:** ${f.package.ecosystem} ${code(`${f.package.name}@${f.package.version}`)}${f.licence ? '' : f.package.fixedIn ? `, fixed in ${code(f.package.fixedIn)}` : ', no fix yet'}`,
       );
     const exploit = exploitText(f);
     if (exploit) md.push(`- **Exploitation:** ${mdEscape(exploit)}`);
@@ -2003,7 +2071,7 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
   md.push('', 'A ⚠️ next to the commit: that check ran on another state of the code than the current one. Re-run it before relying on it.');
 
   const fresh = newIds(results);
-  const { security, quality } = sides(s);
+  const { security, quality, licences } = sides(s);
   const escalated = s.escalations?.byId ?? new Map<string, Escalation>();
   const freshOpen = security.open.filter((f) => fresh.has(f.id)).length;
   md.push('', `## Open findings (${security.open.length}${freshOpen ? `, ${freshOpen} new` : ''})`, '');
@@ -2055,6 +2123,14 @@ export function renderReport(results: Partial<Record<Check, CheckResult>>, s: Su
     if (freshQuality && !freshOpen) md.push("🆕 marks a finding new since its check's previous run.", '');
     if (!quality.open.length) md.push('None.');
     else md.push(severityLine(quality.open), '', ...findingsMd(quality.open, fresh, ctx, '####', escalated));
+  }
+
+  // licences: once the policy found something (open or suppressed)
+  if (licences.open.length || licences.suppressed.length) {
+    const freshLicences = licences.open.filter((f) => fresh.has(f.id)).length;
+    md.push('', `## Licences (${licences.open.length}${freshLicences ? `, ${freshLicences} new` : ''})`, '', LICENCES_NOTE, '');
+    if (!licences.open.length) md.push('None open.');
+    else md.push(severityLine(licences.open), '', ...findingsMd(licences.open, fresh, ctx, '###', escalated));
   }
 
   const fixed = fixedSince(results);

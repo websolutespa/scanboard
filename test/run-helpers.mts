@@ -77,6 +77,8 @@ export interface FetchStub {
   exploit: 'ok' | 'offline' | number;
   /** CVEs the KEV catalogue lists besides the sample's */
   kev: string[];
+  /** the package registries a licence policy asks (npm, PyPI): an answer, or undefined for no network */
+  registry?: (url: string) => Response | undefined;
 }
 
 /** The URLs but the exploit catalogues' (KEV, EPSS), which most runs with a CVE ask for. */
@@ -110,6 +112,8 @@ export function stubFetch(): FetchStub {
       const id = decodeURIComponent(url.slice('https://api.osv.dev/v1/vulns/'.length));
       return osvSamples[id] ? new Response(osvSamples[id], { status: 200 }) : new Response('{}', { status: 404 });
     }
+    const answer = stub.registry?.(url);
+    if (answer) return answer;
     throw new Error(`no network in tests: ${url}`);
   });
   return stub;

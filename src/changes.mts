@@ -14,7 +14,7 @@
  */
 import { isAdvisory } from './exploit.mjs';
 import {
-  isQuality,
+  isSecurity,
   SEVERITIES,
   type Changes,
   type Check,
@@ -34,6 +34,7 @@ const brief = (f: SecurityFinding): FindingBrief => ({
   location: f.location,
   ...(f.cwe ? { cwe: f.cwe } : {}),
   ...(f.quality ? { quality: true } : {}),
+  ...(f.licence ? { licence: true } : {}),
 });
 
 /** A check that ran to the end: clean or with findings (a partial result included: it carries a reason). */
@@ -91,8 +92,8 @@ export function saveBaseline(
   const saved: Check[] = [];
   for (const r of Object.values(results)) {
     if (!succeeded(r)) continue;
-    // a quality check's: its security findings only
-    const ids = r.findings.filter((f) => !isQuality(f)).map((f) => f.id);
+    // security findings only: not a quality check's others, not audit's licences
+    const ids = r.findings.filter(isSecurity).map((f) => f.id);
     checks[r.check] = { ranAt: r.ranAt, ids: r.reason ? [...new Set([...(checks[r.check]?.ids ?? []), ...ids])] : ids };
     saved.push(r.check);
   }
@@ -112,7 +113,7 @@ export interface ExitRule {
 
 /** A security finding the baseline doesn't have: what the exit code can count at all. */
 const eligible = (f: SecurityFinding, rule: ExitRule) =>
-  !isQuality(f) && (!rule.baseline || !rule.baseline.checks[f.check]?.ids.includes(f.id));
+  isSecurity(f) && (!rule.baseline || !rule.baseline.checks[f.check]?.ids.includes(f.id));
 
 const bySeverity = (f: SecurityFinding, rule: ExitRule) =>
   !!rule.failOn && SEVERITIES.indexOf(f.severity) <= SEVERITIES.indexOf(rule.failOn);

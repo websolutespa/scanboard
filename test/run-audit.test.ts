@@ -928,3 +928,76 @@ describe('exploitation: KEV and EPSS', () => {
     expect(env.fetch().urls).toEqual(['https://api.osv.dev/v1/vulns/GHSA-67mh-4wv8-2f99']);
   });
 });
+
+describe('licences', () => {
+  const lockedRepo = (policy?: object) =>
+    tempRepo({
+      'package.json': sample('devdep/package.json.sample'),
+      'pnpm-lock.yaml': sample('devdep/pnpm-lock.yaml.sample'),
+      'scanboard.json': config({ checks: ['audit'], ...(policy ? { licences: policy } : {}) }),
+    });
+  const clean = { status: 0, stdout: JSON.stringify({ advisories: {} }) };
+  /** npm's registry: qs under BSD-3-Clause, everything else MIT */
+  const registry = (url: string) => {
+    const m = /^https:\/\/registry\.npmjs\.org\/([^/]+)\/([^/]+)$/.exec(url);
+    if (!m) return undefined;
+    return Response.json({ name: decodeURIComponent(m[1]), license: m[1] === 'qs' ? 'BSD-3-Clause' : 'MIT' });
+  };
+
+  it('a policy: each production dependency judged, a denied one a licence finding, kept apart and out of the exit code', async () => {
+    const repo = lockedRepo({ deny: ['BSD-*'] });
+    env.fetch().registry = registry;
+    fakeTools(...pnpm(clean, clean));
+    const r = await scan(repo, ['audit']);
+    expect(r.code).toBe(0);
+    // production only: express's, not debug 4.3.4 (a dev dependency)
+    const asked = env.fetch().urls.filter((u) => u.startsWith('https://registry.npmjs.org/'));
+    expect(asked).toContain('https://registry.npmjs.org/qs/6.7.0');
+    expect(asked).not.toContain('https://registry.npmjs.org/debug/4.3.4');
+    const data = json(security(repo, 'findings.json'));
+    expect(data.open).toEqual([]);
+    expect(data.licences).toEqual([
+      expect.objectContaining({
+        check: 'audit',
+        severity: 'high',
+        rule: 'licence/denied',
+        title: 'qs 6.7.0: BSD-3-Clause, denied by the licence policy (BSD-3-Clause)',
+        details: 'read from the npm registry · node .',
+        licence: true,
+      }),
+    ]);
+    expect(audit(repo)).toMatchObject({ status: 'findings' });
+    expect(readFileSync(security(repo, 'report.md'), 'utf8')).toMatch(/\n## Licences \(1\)\n\nProduction dependencies whose licence/);
+    expect(readFileSync(security(repo, 'report.html'), 'utf8')).toContain('<h2>Licences</h2>');
+    expect(r.out).toMatch(/\nLicence findings: 1 \(in the report's Licences section; not counted for the exit code\)/);
+    // the answers are kept: the next run asks nothing
+    env.fetch().urls.length = 0;
+    await scan(repo, ['audit']);
+    expect(env.fetch().urls.filter((u) => u.startsWith('https://registry.npmjs.org/'))).toEqual([]);
+  });
+
+  it('accepted in "licences.packages": no finding; the registry unreachable: in the reason, never allowed', async () => {
+    const accepted = lockedRepo({ deny: ['BSD-*'], packages: { qs: 'reviewed: BSD-3-Clause is fine for this client' } });
+    env.fetch().registry = registry;
+    fakeTools(...pnpm(clean, clean));
+    await scan(accepted, ['audit']);
+    expect(json(security(accepted, 'findings.json')).licences).toEqual([]);
+
+    const offline = lockedRepo({ deny: ['BSD-*'] });
+    env.fetch().registry = undefined;
+    const r = await scan(offline, ['audit']);
+    expect(r.code).toBe(0);
+    expect(audit(offline).reason).toMatch(
+      /^node \.: registry\.npmjs\.org unreachable \(no network in tests: .*\): the licences of \d+ package\(s\) not checked$/,
+    );
+    expect(json(security(offline, 'findings.json')).licences).toEqual([]);
+  });
+
+  it('no policy: no licence read, no registry asked', async () => {
+    const repo = lockedRepo();
+    fakeTools(...pnpm(clean, clean));
+    await scan(repo, ['audit']);
+    expect(env.fetch().urls.filter((u) => u.startsWith('https://registry.npmjs.org/'))).toEqual([]);
+    expect(json(security(repo, 'findings.json')).licences).toEqual([]);
+  });
+});

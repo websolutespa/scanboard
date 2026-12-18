@@ -43,6 +43,23 @@ describe('scanboard.json', () => {
 
   it('imageScanners: one of them, in the standard order; anything else is a problem', () => {
     expect(parseConfig({ imageScanners: ['trivy'] }).imageScanners).toEqual(['trivy']);
+    // the licence policy: SPDX patterns denied, packages accepted with why
+    expect(
+      parseConfig({ licences: { deny: [' GPL-* ', 'AGPL-*'], packages: { '@acme/*': 'our own packages, proprietary' } } }).licences,
+    ).toEqual({
+      deny: ['GPL-*', 'AGPL-*'],
+      packages: { '@acme/*': 'our own packages, proprietary' },
+    });
+    expect(parseConfig({ licences: { deny: ['GPL-*'] } }).licences).toEqual({ deny: ['GPL-*'], packages: {} });
+    expect(parseConfig({}).licences).toBeUndefined();
+    for (const [licences, problem] of [
+      [['GPL-*'], /"licences" must be an object/],
+      [{ deny: [] }, /"licences.deny" must list SPDX licence identifiers/],
+      [{ deny: ['GPL 3'] }, /"licences.deny" must list SPDX licence identifiers/],
+      [{ deny: ['GPL-*'], packages: { x: 'ok' } }, /"licences.packages" must map package names .* to why each is accepted/],
+      [{ deny: ['GPL-*'], allow: ['MIT'] }, /unknown setting "licences.allow"/],
+    ] as const)
+      expect(() => parseConfig({ licences })).toThrow(problem);
     // Dependency-Track: the API server's URL (no trailing slash kept), tags, a parent; the key never here
     expect(
       parseConfig({ dependencyTrack: { url: 'https://dtrack.example.test/', tags: [' client-acme '], parent: 'Acme' } }).dependencyTrack,
@@ -184,7 +201,7 @@ describe('scanboard.json', () => {
     };
     expect(schema.title).toBe('scanboard.json');
     expect(Object.keys(schema.properties).sort()).toEqual(
-      ['$schema', ...Object.keys(DEFAULTS), 'envFiles', 'projects', 'dependencyTrack'].sort(),
+      ['$schema', ...Object.keys(DEFAULTS), 'envFiles', 'projects', 'dependencyTrack', 'licences'].sort(),
     );
     expect(schema.properties.suppressions.items?.required).toEqual(['id', 'reason']);
     expect(schema.properties.escalations.items?.required).toEqual(['id', 'action', 'since']);

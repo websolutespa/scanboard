@@ -402,6 +402,15 @@ const tokenSource = semgrepToken(root)?.source;
 add('ok', 'semgrep token', tokenSource ? `set (in ${tokenSource})` : 'not set: optional, Semgrep runs without signing in');
 
 // Dependency-Track, when configured: the server answers (its version needs no key), the key is there (never its value)
+const policy = project?.config.licences;
+if (policy) {
+  const accepted = Object.keys(policy.packages).length;
+  add(
+    uses('audit') ? 'ok' : 'warn',
+    'licences',
+    `deny ${policy.deny.join(', ')}${accepted ? `, ${accepted} package(s) accepted` : ''}: ${uses('audit') ? "audit reads each production dependency's licence (the lockfile's, the installed package's, else npm's or PyPI's)" : 'audit is not in "checks", so no licence is read'}`,
+  );
+}
 const dt = project?.config.dependencyTrack;
 if (dt) {
   const server = await serverVersion(dt.url);

@@ -49,6 +49,15 @@
   a run that couldn't notify keeps nothing, so the next tells again. The workflow sets up only the tools the projects'
   audits need, its actions pinned to commit SHAs and scanboard to the version that wrote it. Rows in "What leaves your
   machine".
+- **A licence policy, in `audit`.** `"licences": { "deny": ["GPL-*", "AGPL-*"], "packages": { … } }` in
+  `scanboard.json`, for a client project that mustn't ship a copyleft dependency: each project's production
+  dependencies get their licence from the lockfile (`package-lock.json`, `composer.lock`), else the installed
+  package (`node_modules`, a `.venv`, the NuGet packages folder), else the npm registry or PyPI, cached for good.
+  SPDX expressions are read as they are (`MIT OR GPL-3.0-only` passes); a denied licence is a `licence/denied`
+  finding (high), one that can't be read is `licence/unknown` (low), never allowed; `packages` accepts named
+  packages with why. Licence findings are kept apart as quality ones are: a Licences section in the report and the
+  assessment, `licences` in findings.json, a SARIF run of their own, never in the exit code or the baseline.
+  `doctor` shows the policy. A row in "What leaves your machine".
 
 ### Changed
 

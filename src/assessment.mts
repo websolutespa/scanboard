@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import {
   byPriority,
   CHECK_LABEL,
-  isQuality,
+  isSecurity,
   MEASURES_NOTE,
   measureRows,
   mdEscape,
@@ -67,6 +67,8 @@ export interface FindingsFile {
   checks: CheckEntry[];
   open: Entry[];
   quality?: Entry[];
+  /** licence findings (audit, against "licences"): kept apart, as quality ones are */
+  licences?: Entry[];
   suppressed?: (Entry & { suppression: Suppression })[];
   fixed?: (FindingBrief & { since: { ranAt: string; commit?: string } })[];
 }
@@ -317,10 +319,10 @@ export interface Assessment {
 }
 
 export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Assessment {
-  const open = data.open.filter((f) => !isQuality(f));
+  const open = data.open.filter(isSecurity);
   const quality = data.quality ?? [];
-  const suppressed = (data.suppressed ?? []).filter((f) => !isQuality(f));
-  const fixed = (data.fixed ?? []).filter((f) => !isQuality(f));
+  const suppressed = (data.suppressed ?? []).filter(isSecurity);
+  const fixed = (data.fixed ?? []).filter(isSecurity);
   const ran = data.checks.filter((c) => c.status === 'clean' || c.status === 'findings');
   const issues = issuesOf(open);
   const posture = postureOf(open, data.checks);
@@ -584,6 +586,27 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
             .map(([s, k]) => `${k} ${RISK_LABEL[s].toLowerCase()}`)
             .join(', ')}. The project's report.html lists them.`
         : 'No open quality findings.',
+    });
+  }
+
+  // ---- Licences, when the policy found something
+  const licences = data.licences ?? [];
+  if (licences.length) {
+    section(`${n}.`, 'Licences');
+    n++;
+    b.push({
+      p: 'Production dependencies whose licence the project’s licence policy denies, or whose licence could not be determined: a compliance matter, not a security risk, and not counted above.',
+      muted: true,
+    });
+    b.push({
+      table: {
+        head: ['Package', 'Version', 'Licence'],
+        rows: licences.map((f) => [
+          f.package?.name ?? f.location,
+          f.package?.version ?? '',
+          f.rule === 'licence/denied' ? `${f.title.slice(f.title.indexOf(': ') + 2)}` : 'unknown',
+        ]),
+      },
     });
   }
 

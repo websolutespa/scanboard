@@ -39,6 +39,8 @@ security`; in an npm project, one with `package-lock.json`, `npx scanboard`, sin
   rules); `sonarqube` or `codeql quality` narrows them to one check. Alone or with a severity
   or `new`. Never selected otherwise: they don't decide the exit code, and fixing them is refactoring the user asks
   for on purpose.
+- `licences`: the open licence findings (`licences` in findings.json: production dependencies whose licence the
+  policy in `"licences"` denies, or is unknown; part of audit). Never selected otherwise, as quality ones.
 - a check to leave out: `-secrets`, or in words (`skip secrets`, `except audit`, `no gitleaks`): every selected
   finding but that check's. The user may name a check by its tool (gitleaks is `secrets`, Docker Scout `image`,
   pip-audit, NuGet, composer audit and retire.js `audit`, endoflife.date `eol`, Trivy `image` for the
@@ -288,6 +290,10 @@ picked up by the next build`).
   copy by path. Never edit git history; a committed secret is an escalation (rotate).
 - **Code quality (sonarqube, CodeQL's code-quality rules),** only when asked for: read
   [references/quality.md](references/quality.md) first (the rules that need care, `NOSONAR`, the measures to report).
+- **Licences (audit's `licence/denied` and `licence/unknown`),** only when asked for: never accept one yourself. A
+  denied licence is the client's decision: replace the package when an alternative is a small change, else escalate (a
+  commercial licence, an exception). An unknown one: find the licence in the package's repository or files and say
+  where; adding it to `"licences.packages"` with that reason is the user's call, so propose the entry, don't write it.
 - **A scope change** (rule 3): commit with `Scope: <ids>` instead of `Fixes:`, and re-run the check to confirm: the
   re-run is the test.
 

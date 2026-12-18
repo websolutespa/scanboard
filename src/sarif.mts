@@ -11,7 +11,17 @@
  * - A finding with a file has its location (relative to the repository root, `%SRCROOT%`). Dependency and image
  *   findings have none: SARIF allows that, but GitHub code scanning shows only results with a location.
  */
-import { CHECK_LABEL, CHECKS, isQuality, type Check, type SecurityFinding, type Severity, type SuppressionCheck } from './findings.mjs';
+import {
+  CHECK_LABEL,
+  CHECKS,
+  isLicence,
+  isQuality,
+  isSecurity,
+  type Check,
+  type SecurityFinding,
+  type Severity,
+  type SuppressionCheck,
+} from './findings.mjs';
 import { owaspOf } from './owasp.mjs';
 
 const LEVEL: Record<Severity, 'error' | 'warning' | 'note'> = {
@@ -78,12 +88,15 @@ export function toSarif(s: SuppressionCheck, version: string, tools: Partial<Rec
   const all: Entry[] = [...s.open.map((f) => ({ f })), ...s.suppressed.map((x) => ({ f: x.finding, reason: x.suppression.reason }))];
   const runs = [
     run(
-      all.filter((e) => !isQuality(e.f)),
+      all.filter((e) => isSecurity(e.f)),
       { name: 'scanboard', version, informationUri: 'https://github.com/websolutespa/scanboard' },
     ),
   ];
   for (const c of CHECKS) {
     const mine = all.filter((e) => e.f.check === c && isQuality(e.f));
+    const licences = all.filter((e) => e.f.check === c && isLicence(e.f));
+    if (licences.length)
+      runs.push(run(licences, { name: 'scanboard licences', version, informationUri: 'https://github.com/websolutespa/scanboard' }));
     const label = CHECK_LABEL[c];
     const tool = tools[c];
     if (mine.length)
@@ -116,9 +129,11 @@ function run(all: Entry[], driver: { name: string; version?: string; information
       shortDescription: { text: f.title },
       helpUri: webUrl(f.url),
       // GitHub's convention for weaknesses: external/cwe/cwe-079
-      properties: isQuality(f)
-        ? { 'problem.severity': PROBLEM[f.severity], tags: ['quality', f.check, ...cweTags(f)] }
-        : { 'security-severity': (f.score ?? SCORE[f.severity]).toFixed(1), tags: ['security', f.check, ...cweTags(f), ...owaspTags(f)] },
+      properties: isLicence(f)
+        ? { 'problem.severity': PROBLEM[f.severity], tags: ['licence', f.check] }
+        : isQuality(f)
+          ? { 'problem.severity': PROBLEM[f.severity], tags: ['quality', f.check, ...cweTags(f)] }
+          : { 'security-severity': (f.score ?? SCORE[f.severity]).toFixed(1), tags: ['security', f.check, ...cweTags(f), ...owaspTags(f)] },
     });
   }
   const results = all.map(({ f, reason }): SarifResult => ({

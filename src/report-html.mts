@@ -30,6 +30,8 @@ import {
   measureRows,
   newIds,
   QUALITY_NOTE,
+  LICENCES_NOTE,
+  isLicence,
   SEVERITIES,
   sides,
   type CheckResult,
@@ -208,7 +210,7 @@ function finding(f: SecurityFinding, ctx: HtmlReportContext, isNew: boolean, sup
                 <dd>
                   ${pkg.ecosystem}
                   <code>${pkg.name}@${pkg.version}</code
-                  >${pkg.fixedIn ? html`, fixed in <code>${pkg.fixedIn}</code>` : ', no fix yet'}${pkg.via?.length ? html`<div class="muted">via ${pkg.via.join(' › ')}</div>` : ''}
+                  >${f.licence ? '' : pkg.fixedIn ? html`, fixed in <code>${pkg.fixedIn}</code>` : ', no fix yet'}${pkg.via?.length ? html`<div class="muted">via ${pkg.via.join(' › ')}</div>` : ''}
                 </dd>`
             : ''
         }
@@ -344,7 +346,7 @@ function chips(name: string, label: string, values: { value: string; text: strin
  * The script finds each by its `board` class, and keeps its filters in the URL under its name (security's unprefixed).
  */
 function board(
-  name: 'security' | 'quality',
+  name: 'security' | 'quality' | 'licences',
   side: Side,
   results: Partial<Record<(typeof CHECKS)[number], CheckResult>>,
   ctx: HtmlReportContext,
@@ -356,7 +358,11 @@ function board(
   const areasPresent = [...new Set(all.map((f) => f.area))];
   // the "since the previous run" filter, once a check of this side has something to compare with
   const compared = Object.values(results).some(
-    (r) => r.changes && (name === 'security' || r.findings.some(isQuality) || isQualityCheck(r.check)),
+    (r) =>
+      r.changes &&
+      (name === 'security' ||
+        (name === 'quality' && (r.findings.some(isQuality) || isQualityCheck(r.check))) ||
+        (name === 'licences' && r.findings.some(isLicence))),
   );
   const open = grouped(
     side.open.map((f) => ({ f, card: (title?: string) => finding(f, ctx, fresh.has(f.id), undefined, title) })),
@@ -504,18 +510,29 @@ function qualitySection(results: Partial<Record<(typeof CHECKS)[number], CheckRe
   </section>`;
 }
 
+/** The licence findings' board, once the policy found something. */
+function licencesSection(results: Partial<Record<(typeof CHECKS)[number], CheckResult>>, side: Side, ctx: HtmlReportContext): Raw | '' {
+  if (!side.open.length && !side.suppressed.length) return '';
+  return html`<section>
+    <h2>Licences</h2>
+    <p class="muted">${LICENCES_NOTE}</p>
+    ${board('licences', side, results, ctx)}
+  </section>`;
+}
+
 export function renderHtmlReport(
   results: Partial<Record<(typeof CHECKS)[number], CheckResult>>,
   s: SuppressionCheck,
   ctx: HtmlReportContext,
 ): string {
-  const { security, quality } = sides(s);
+  const { security, quality, licences } = sides(s);
   ctx = { ...ctx, escalated: s.escalations?.byId ?? new Map() };
   const waiting = [...s.open, ...s.suppressed.map((x) => x.finding)].filter((f) => ctx.escalated!.has(f.id));
   const running = CHECKS.filter((c) => ctx.running?.[c] !== undefined);
   const rotate = security.open.filter((f) => f.rotate).length;
   const exploited = security.open.filter((f) => f.kev).length;
   const qualityHtml = qualitySection(results, quality, ctx);
+  const licencesHtml = licencesSection(results, licences, ctx);
   const fixed = fixedSince(results);
   const problems = [
     ...s.unused.map((x) => html`<li><code>${x.id}</code>: matches no current finding (fixed, or the code changed): remove it</li>`),
@@ -549,10 +566,10 @@ export function renderHtmlReport(
       ${checksTable(results, s, ctx)}
     </section>
     <section>
-      <h2>${qualityHtml ? 'Security findings' : 'Findings'}</h2>
+      <h2>${qualityHtml || licencesHtml ? 'Security findings' : 'Findings'}</h2>
       ${board('security', security, results, ctx)}
     </section>
-    ${qualityHtml}
+    ${qualityHtml} ${licencesHtml}
     ${
       waiting.length
         ? html`<section id="escalated">

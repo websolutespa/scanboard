@@ -319,6 +319,21 @@ describe('SARIF: quality findings in a run of their own', () => {
     ]);
   });
 
+  it('licence findings: out of the security run, in a run of their own tagged licence; out of the baseline and the exit code', () => {
+    const copyleft = finding('audit-9', {
+      check: 'audit',
+      rule: 'licence/denied',
+      severity: 'high',
+      area: 'prod-dependency',
+      licence: true,
+    });
+    const log = toSarif({ ...s, open: [...s.open, copyleft] }, '0.9.0');
+    expect(log.runs.map((r) => r.tool.driver.name)).toEqual(['scanboard', 'scanboard licences', 'SonarQube']);
+    expect(log.runs[0].results.map((r) => r.ruleId)).not.toContain('licence/denied');
+    expect(log.runs[1].tool.driver.rules[0].properties).toEqual({ 'problem.severity': 'error', tags: ['licence', 'audit'] });
+    expect(countedForExit([copyleft], { failOn: 'note' })).toEqual([]);
+  });
+
   it("CodeQL's quality findings: a run of CodeQL's own, before SonarQube's (the checks' order)", () => {
     const log = toSarif({ ...s, open: [...s.open, unused] }, '0.9.0', { codeql: 'CodeQL 2.23.0', sonarqube: 'SonarQube 26.12.0.136340' });
     expect(log.runs.map((r) => [r.tool.driver.name, r.tool.driver.version])).toEqual([

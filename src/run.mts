@@ -94,11 +94,23 @@ import {
 import { collectPins, evaluatePins, loadCatalogue } from './eol.mjs';
 import { loadSignatures, MAX_BYTES, PAGE_FILE, scanFiles, SCRIPT_FILE } from './libraries.mjs';
 import { nodePosture, type Pm } from './posture.mjs';
+import {
+  dotnetProduction,
+  fromInstalled,
+  fromRegistries,
+  nodeProduction,
+  npmRegistries,
+  phpProduction,
+  pythonProduction,
+} from './licence-sources.mjs';
+import type { PackageLicence } from './licences.mjs';
 import { siteSummary, wordpressSite } from './wordpress.mjs';
 import {
   applyEscalations,
   applySuppressions,
+  isLicence,
   isQuality,
+  isSecurity,
   KEV_NOTE,
   isQualityCheck,
   sides,
@@ -106,6 +118,7 @@ import {
   CHECKS,
   fromAudit,
   fromBulkAudit,
+  fromLicences,
   bulkKey,
   mergeAudit,
   type PythonSource,
@@ -504,9 +517,15 @@ const runAudit: Runner = async (logFile) => {
   const many = project.projects.length > 1;
   const parts = await Promise.all([
     ...project.projects.map((p): Promise<AuditPart> => {
-      if (p.type === 'node') return auditNode(p, logFile, many).then((part) => withPosture(p, part, logFile));
+      if (p.type === 'node')
+        return auditNode(p, logFile, many)
+          .then((part) => withPosture(p, part, logFile))
+          .then((part) =>
+            withLicences(part, p, () => nodeProduction(join(root, projectDir(p)), () => nodeManifests(join(root, projectDir(p)))), logFile),
+          );
       if (p.type === 'python') return auditPython(p, logFile);
-      if (p.type === 'php') return auditPhp(p, logFile);
+      if (p.type === 'php')
+        return auditPhp(p, logFile).then((part) => withLicences(part, p, () => phpProduction(join(root, projectDir(p))), logFile));
       if (p.type === 'wordpress') return Promise.resolve(auditWordpress(p, logFile));
       return auditDotnet(p, logFile);
     }),
@@ -514,6 +533,38 @@ const runAudit: Runner = async (logFile) => {
   ]);
   return mergeAudit(parts.filter((p) => p !== undefined));
 };
+
+/**
+ * The project's production dependencies' licences against the policy in "licences" (licences.mts), when there is one:
+ * the lockfile's, else the installed packages', else the registries' (licence-sources.mts). Attached to the part, so
+ * they're there whatever its audit did; a problem (no lockfile, a registry unreachable) goes in audit's reason.
+ */
+async function withLicences(
+  part: AuditPart,
+  p: ProjectSpec,
+  production: () => PackageLicence[] | { packages: PackageLicence[] } | string,
+  logFile: WriteStream,
+): Promise<AuditPart> {
+  const policy = project.config.licences;
+  if (!policy) return part;
+  const dir = projectDir(p);
+  const label = `${p.type} ${dir}`;
+  const listed = production();
+  if (typeof listed === 'string') return { ...part, licences: { findings: [], problem: `${label}: licences not checked: ${listed}` } };
+  const packages = Array.isArray(listed) ? listed : listed.packages;
+  const cwd = join(root, dir);
+  fromInstalled(packages, cwd, root);
+  const asked = await fromRegistries(packages, { cacheFile: join(out, 'licences-cache.json'), npmRegistry: npmRegistries(cwd, root) });
+  const judged = packages.filter((x) => !asked.unreachable.includes(x));
+  const bySource = new Map<string, number>();
+  for (const x of judged) bySource.set(x.source ?? 'nowhere', (bySource.get(x.source ?? 'nowhere') ?? 0) + 1);
+  logFile.write(
+    `licences of ${label}: ${packages.length} production package(s), the licence read from ${[...bySource].map(([s, n]) => `${s} ${n}`).join(', ') || 'none'}${asked.problem ? `; ${asked.problem}` : ''}\n`,
+  );
+  const findings = fromLicences(judged, policy, label);
+  for (const f of findings) logFile.write(`  ${f.title}\n`);
+  return { ...part, licences: { findings, ...(asked.problem ? { problem: `${label}: ${asked.problem}` } : {}) } };
+}
 
 /** The lockfiles of a node project, in the order auditNode picks one, with their package manager. */
 const NODE_LOCKS: [string, Pm][] = [
@@ -603,7 +654,27 @@ async function auditDotnet(p: ProjectSpec, logFile: WriteStream): Promise<AuditP
   );
   const findings = fromDotnetAudit(vulns, isTest, rel, osv, label);
   const sdk = await run('dotnet', ['--version']);
-  return { project: label, target, tool: sdk.status === 0 ? `.NET SDK ${sdk.out}` : undefined, report: rel(reportFile), findings };
+  const part: AuditPart = {
+    project: label,
+    target,
+    tool: sdk.status === 0 ? `.NET SDK ${sdk.out}` : undefined,
+    report: rel(reportFile),
+    findings,
+  };
+  if (!project.config.licences) return part;
+  const every = await run('dotnet', ['list', path, 'package', '--include-transitive', '--format', 'json'], { logFile });
+  return withLicences(
+    part,
+    p,
+    () => {
+      try {
+        return dotnetProduction(JSON.parse(every.out) as DotnetListReport, isTest);
+      } catch {
+        return `dotnet list package gave no report (exit ${every.status})`;
+      }
+    },
+    logFile,
+  );
 }
 
 /**
@@ -774,23 +845,25 @@ async function auditPython(p: ProjectSpec, logFile: WriteStream): Promise<AuditP
     [all, prod] = [withGroups, own];
   } else return failed(dir, 'nothing to audit: no uv.lock, Pipfile.lock, requirements file or pyproject.toml');
 
+  const pins = prod;
+  const done = (part: AuditPart) => withLicences(part, p, () => pythonProduction(pins), logFile);
   const slug = slugOf(dir);
   const listFile = join(out, `python-${slug}.requirements.txt`);
   const reportFile = join(out, `python-${slug}.pip-audit.json`);
   writeFileSync(listFile, toRequirements(all));
-  if (!all.length) return { project: label, target, findings: [] };
+  if (!all.length) return done({ project: label, target, findings: [] });
   const r = await run(
     'pip-audit',
     ['-r', listFile, '--no-deps', '--disable-pip', '--format', 'json', '--output', reportFile, '--progress-spinner', 'off'],
     { logFile, cwd },
   );
   // exits 1 when it finds something: the JSON tells
-  if (r.status === null) return failed(target, 'pip-audit not found (e.g. pipx install pip-audit, or uv tool install pip-audit)');
+  if (r.status === null) return done(failed(target, 'pip-audit not found (e.g. pipx install pip-audit, or uv tool install pip-audit)'));
   let report: PipAuditReport;
   try {
     report = JSON.parse(readFileSync(reportFile, 'utf8')) as PipAuditReport;
   } catch {
-    return failed(target, `pip-audit gave no report (exit ${r.status}): ${tail(r.err || r.out)}`);
+    return done(failed(target, `pip-audit gave no report (exit ${r.status}): ${tail(r.err || r.out)}`));
   }
   const ids = report.dependencies.flatMap((d) =>
     (d.vulns ?? []).flatMap((v) => [v.id, ...(v.aliases ?? []).filter((a) => a.startsWith('GHSA-'))]),
@@ -798,7 +871,7 @@ async function auditPython(p: ProjectSpec, logFile: WriteStream): Promise<AuditP
   const osv = await lookupOsv(ids, join(out, 'osv-cache.json'));
   const findings = fromPipAudit(report, new Set(prod.map((x) => normalizeName(x.name))), osv, source, label);
   const tools = await Promise.all([run('pip-audit', ['--version'], { cwd }), source === 'Pipfile.lock' ? undefined : uv(['--version'])]);
-  return {
+  return done({
     project: label,
     target,
     tool: tools
@@ -807,7 +880,7 @@ async function auditPython(p: ProjectSpec, logFile: WriteStream): Promise<AuditP
       .join(' + '),
     report: rel(reportFile),
     findings,
-  };
+  });
 }
 
 /**
@@ -1619,7 +1692,7 @@ interface Report {
 
 /** A security finding with its OWASP Top 10:2025 category (owasp.mts), when one applies; a quality finding as it is. */
 const withOwasp = <T extends Pick<SecurityFinding, 'check' | 'cwe' | 'quality'>>(f: T): T & { owasp?: string } => {
-  const owasp = isQuality(f) ? undefined : owaspOf(f);
+  const owasp = isSecurity(f) ? owaspOf(f) : undefined;
   return owasp ? { ...f, owasp } : f;
 };
 
@@ -1660,7 +1733,7 @@ function writeReport(): Report {
   const jsonPath = join(out, 'findings.json');
   const sarifPath = join(out, 'findings.sarif');
   const fresh = newIds(results);
-  const { security, quality } = sides(s);
+  const { security, quality, licences } = sides(s);
   const ctx = { generatedAt, commit, dirty, branch, rootFromReport: '../..', running: startedAt, checks: shown };
   writeFileSync(reportPath, renderReport(results, s, ctx));
   writeFileSync(htmlPath, renderHtmlReport(results, s, { ...ctx, root }));
@@ -1682,6 +1755,8 @@ function writeReport(): Report {
         open: security.open.map((f) => withEscalation(withOwasp(fresh.has(f.id) ? { ...f, new: true } : f))),
         // code quality (isQuality): never counted for the exit code; a quality check's measures are in its checks[] entry
         quality: quality.open.map((f) => withEscalation(fresh.has(f.id) ? { ...f, new: true } : f)),
+        // licences against the policy in "licences" (audit): never counted for the exit code either
+        licences: licences.open.map((f) => withEscalation(fresh.has(f.id) ? { ...f, new: true } : f)),
         suppressed: s.suppressed.map(({ finding, suppression }) => ({ ...withEscalation(withOwasp(finding)), suppression })),
         fixed: Object.values(results).flatMap((r) =>
           (r.changes?.fixed ?? []).map((f) => ({
@@ -1866,24 +1941,28 @@ for (const c of report.shown) {
   console.log(`  ${c.padEnd(nameWidth)} ${state}${r?.reason ? `: ${r.reason}` : ''}${now}`);
 }
 const { s } = report;
-const { security, quality } = sides(s);
+const { security, quality, licences } = sides(s);
 const fresh = newIds(report.results);
 /** "3 · new: 1 · fixed: 2 · suppressed: 1" for one side of the board */
-const counts = (side: typeof security, ofQuality: boolean) => {
+const counts = (side: typeof security, ofSide: (f: { quality?: boolean; licence?: boolean }) => boolean) => {
   const fixed = Object.values(report.results)
     .flatMap((r) => r.changes?.fixed ?? [])
-    .filter((f) => isQuality(f) === ofQuality).length;
+    .filter(ofSide).length;
   const freshOpen = side.open.filter((f) => fresh.has(f.id)).length;
   return `${side.open.length}${freshOpen ? ` · new: ${freshOpen}` : ''}${fixed ? ` · fixed: ${fixed}` : ''}${side.suppressed.length ? ` · suppressed: ${side.suppressed.length}` : ''}`;
 };
-console.log(`\nOpen findings: ${counts(security, false)}`);
+console.log(`\nOpen findings: ${counts(security, isSecurity)}`);
 for (const f of security.open.slice(0, 15))
   console.log(
     `  ${f.id}  ${f.severity.padEnd(8)} ${f.area.padEnd(15)} ${f.title} · ${f.location}${f.kev ? '  (exploited)' : ''}${fresh.has(f.id) ? '  (new)' : ''}${s.escalations?.byId.has(f.id) ? '  (escalated)' : ''}`,
   );
 if (security.open.length > 15) console.log(`  … and ${security.open.length - 15} more in the report`);
 if (quality.open.length || quality.suppressed.length || report.shown.some((c) => isQualityCheck(c) && report.results[c]))
-  console.log(`\nCode quality findings: ${counts(quality, true)} (in the report's Code quality section; not counted for the exit code)`);
+  console.log(
+    `\nCode quality findings: ${counts(quality, isQuality)} (in the report's Code quality section; not counted for the exit code)`,
+  );
+if (licences.open.length || licences.suppressed.length || project.config.licences)
+  console.log(`\nLicence findings: ${counts(licences, isLicence)} (in the report's Licences section; not counted for the exit code)`);
 const exploited = security.open.filter((f) => f.kev).length;
 if (exploited) console.log(`\n🔥 ${exploited} known to be exploited (${KEV_NOTE}).`);
 if (security.open.some((f) => f.rotate))

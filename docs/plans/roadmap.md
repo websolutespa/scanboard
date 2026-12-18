@@ -576,6 +576,35 @@ notifies by itself; `scanboard sbom` already wrote the SBOMs.
   scanboard's own workflows'), corepack pinned (Node 25+ no longer bundles it).
 - Not done: other CI platforms; `image` on a schedule; updating an existing workflow in place (`init` only adds).
 
+### 21. A licence policy, in audit
+
+**Status:** done 2026-12-18 (the seventh of the notes below): `src/licences.mts` (the policy, SPDX expressions, each
+source's format), `src/licence-sources.mts` (the lockfiles, the installed packages, the registries), `fromLicences`.
+
+**Why.** A proprietary client project mustn't ship a copyleft dependency, and nothing said which it had.
+
+**What was settled.**
+
+- Part of `audit` (the user's choice), as the install posture is: attached to each project's part, so it's there
+  whatever the vulnerability audit did. Kept apart as quality findings are (`licence: true`, `isSecurity` for what's
+  security): a Licences section in the report and the assessment, `licences` in findings.json, a SARIF run of its own;
+  out of the exit code, the baseline, the security tiles, OWASP, KEV and the VDR.
+- The policy in each repository's `scanboard.json` (the user's choice): `deny`, SPDX identifier patterns, and
+  `packages` accepted by name or pattern with why (the user's choice: deny plus exceptions). No policy, nothing read.
+- The licence from the lockfile, else the installed package, else the registry (the user's choice): package-lock.json
+  and composer.lock record it; node_modules (hoisted or pnpm's store, same version), a `.venv`'s dist-info, NuGet's
+  packages folder after the restore; the npm registry the `.npmrc` names (by scope), PyPI. Answers cached for good (a
+  published version's licence doesn't change); an unreachable registry leaves its packages unjudged, in the reason.
+- Production dependencies only, from the same lockfile readers as the SBOM (node-lock.mts; uv's production export,
+  Pipfile.lock's default section, non-dev requirements; composer.lock's `packages`; .NET's non-test projects).
+- SPDX expressions parsed (`AND`, `OR`, `WITH`, parentheses, any case): denied only when every choice includes a
+  denied licence. Not an expression, a licence file or none: unknown, never allowed; a few spellings (`Apache 2.0`,
+  `MIT License`) and PyPI's licence classifiers mapped to their identifiers.
+- One finding per package (the ID is the ecosystem and the name), its versions together: high when denied, low when
+  unknown.
+- Not done: counting licence findings for the exit code on request; an allow-list; the NuGet registry for packages
+  not restored; WordPress plugins' and themes' `License` headers; licences in the SBOM from these sources.
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |
@@ -670,12 +699,12 @@ today against the cost, and puts first what runs locally and needs no one's deci
 
 ### Then
 
-7. **Licences.** A deny-list policy over the SBOM `scanboard sbom` already writes: `"licences": { "deny": ["GPL-*",
-"AGPL-*"] }`, for a proprietary client project that mustn't ship a copyleft dependency. Production dependencies
-   only, SPDX expressions read as they are (`MIT OR GPL-3.0` passes), and a package whose lockfile records no licence
-   reported as unknown, never as allowed. Not a security finding: kept apart as quality findings are, out of the exit
-   code unless asked. To settle: where each client's policy comes from; the lockfiles that record no licences (pnpm's),
-   which need the installed packages' `package.json`.
+7. **Licences.** Done 2026-12-18: milestone 21. A deny-list policy over the SBOM `scanboard sbom` already writes:
+   `"licences": { "deny": ["GPL-*", "AGPL-*"] }`, for a proprietary client project that mustn't ship a copyleft
+   dependency. Production dependencies only, SPDX expressions read as they are (`MIT OR GPL-3.0` passes), and a package
+   whose lockfile records no licence reported as unknown, never as allowed. Not a security finding: kept apart as
+   quality findings are, out of the exit code unless asked. To settle: where each client's policy comes from; the
+   lockfiles that record no licences (pnpm's), which need the installed packages' `package.json`.
 
    _Why here:_ cheap over the SBOM, but only some clients need a policy: 1–2 days.
 
