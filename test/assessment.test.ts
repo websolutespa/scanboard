@@ -11,6 +11,7 @@ import {
   recommendations,
   renderAssessmentHtml,
   renderAssessmentMarkdown,
+  sonarRatingsNote,
   type AssessmentContext,
   type CheckEntry,
   type Entry,
@@ -176,6 +177,48 @@ describe('the vulnerabilities', () => {
     expect(postureOf(dev, []).risk).toBe('low');
     expect(postureOf([f({ id: 'x', area: 'tests', severity: 'note' })], []).risk).toBe('note');
     expect(postureOf([], []).risk).toBeUndefined();
+  });
+});
+
+describe("SonarQube's ratings beside the overall risk", () => {
+  const sonar = (id: string, severity: Entry['severity']) => f({ id, check: 'sonarqube', severity });
+  const why =
+    /^The ratings are SonarQube's, from its own analysis of the code: .* \(section 2\): the highest risk of every check's open findings in what runs in production\.$/;
+
+  it('the accepted findings give the security rating: said, with how many', () => {
+    const note = sonarRatingsNote(
+      'D',
+      [sonar('s-1', 'low')],
+      [sonar('s-2', 'high'), sonar('s-3', 'high'), sonar('s-4', 'medium'), f({ id: 'c-1' })],
+    );
+    expect(note).toMatch(
+      /in what runs in production\. Here the security rating D comes from 2 findings of high security impact accepted in scanboard\.json, which SonarQube still counts as open\.$/,
+    );
+  });
+
+  it('otherwise the reason only: the open findings give it too, or the accepted ones another letter, or none accepted', () => {
+    expect(sonarRatingsNote('D', [sonar('s-1', 'high')], [sonar('s-2', 'high')])).toMatch(why);
+    expect(sonarRatingsNote('C', [], [sonar('s-2', 'high')])).toMatch(why);
+    expect(sonarRatingsNote('D', [], [f({ id: 'c-1', severity: 'high' })])).toMatch(why);
+    expect(sonarRatingsNote('A', [], [])).toMatch(why);
+  });
+
+  it('in the code quality section, under the measures, when SonarQube measured them', () => {
+    const measured = {
+      check: 'sonarqube',
+      status: 'findings',
+      quality: { measures: { ratings: { security: 'D' } } },
+    } as unknown as CheckEntry;
+    const data = {
+      generatedAt: '2026-12-10T10:06:00Z',
+      checks: [...checks.filter((c) => c.check !== 'sonarqube'), measured],
+      open: [],
+      suppressed: [{ ...sonar('s-2', 'high'), suppression: { id: 's-2', reason: 'accepted' } }],
+    } as unknown as FindingsFile;
+    const md = renderAssessmentMarkdown(buildAssessment(data, ctx));
+    expect(md).toMatch(
+      /Ratings go from A \(best\) to E[^\n]*_\n\n_The ratings are SonarQube's[^\n]*the security rating D comes from 1 finding of high security impact/,
+    );
   });
 });
 

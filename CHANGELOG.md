@@ -20,6 +20,11 @@
 - `report.html` has a theme switch beside the mark: Auto (the system's, as before), Light or Dark. CSS applies it,
   so it works without script; the page's own script remembers the choice (the browser's storage) for its reloads and
   the next reports, applied before the page draws. Printed, the report is light whatever the choice.
+- The assessment's code quality section says why SonarQube's ratings can differ from the overall risk: they come from
+  its own analysis of the code, without dependencies, images, secrets or the findings accepted in `scanboard.json`.
+  When those accepted findings are what gives the security rating (SonarQube still counts them as open), it says how
+  many: "Here the security rating D comes from 3 findings of high security impact accepted in scanboard.json". The
+  section no longer opens by calling itself "not security risks" above a security rating.
 
 ### Fixed
 

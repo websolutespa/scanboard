@@ -594,7 +594,7 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
     section(`${n}.`, 'Code quality');
     n++;
     b.push({
-      p: 'Maintainability and reliability: not security risks, and not counted above, but they make the code harder to change safely.',
+      p: "The code's maintainability and reliability, and the ratings its analysis gives: not counted in the overall risk above, but weak code is harder to change safely.",
       muted: true,
     });
     if (measured?.quality) {
@@ -605,6 +605,8 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
         },
       });
       b.push({ p: MEASURES_NOTE, muted: true });
+      const rating = measured.quality.measures.ratings?.security;
+      if (measured.check === 'sonarqube' && rating) b.push({ p: sonarRatingsNote(rating, open, suppressed), muted: true });
     }
     b.push({
       p: quality.length
@@ -739,6 +741,27 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
     },
   );
   return { title: `Vulnerability assessment: ${ctx.project}`, blocks: [...cover(ctx, where), ...b] };
+}
+
+/** SonarQube's security rating (MQR mode): the letter its worst open security issue gives; A when there is none. */
+const SONAR_SECURITY_RATING: Record<Severity, string> = { critical: 'E', high: 'D', medium: 'C', low: 'B', note: 'A' };
+
+const worstOf = (list: Entry[]) => SEVERITIES.find((s) => list.some((f) => f.severity === s));
+
+/**
+ * Why SonarQube's ratings may disagree with the overall risk, and, when the findings accepted in scanboard.json are
+ * what gives the security rating (SonarQube still counts them: it doesn't read scanboard.json), how many.
+ */
+export function sonarRatingsNote(rating: string, open: Entry[], suppressed: Entry[]): string {
+  const note =
+    "The ratings are SonarQube's, from its own analysis of the code: they don't weigh dependencies, images or secrets, nor the findings accepted in scanboard.json, so they can differ from the overall risk (section 2): the highest risk of every check's open findings in what runs in production.";
+  const accepted = suppressed.filter((f) => f.check === 'sonarqube');
+  const top = worstOf(accepted);
+  if (!top || SONAR_SECURITY_RATING[top] !== rating) return note;
+  const openTop = worstOf(open.filter((f) => f.check === 'sonarqube'));
+  if (openTop && SEVERITIES.indexOf(openTop) <= SEVERITIES.indexOf(top)) return note; // the open ones give it as well
+  const n = accepted.filter((f) => f.severity === top).length;
+  return `${note} Here the security rating ${rating} comes from ${plural(n, 'finding')} of ${top} security impact accepted in scanboard.json, which SonarQube still counts as open.`;
 }
 
 function cover(ctx: AssessmentContext, where: string): Block[] {
