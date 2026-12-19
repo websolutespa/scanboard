@@ -27,6 +27,8 @@
 - The Markdown of `scanboard notify` (the job summary, the GitHub issue) left a title's or a location's backslashes,
   stars and tags as Markdown: a backslash before a pipe broke the table, `*x*` turned italic. They are now text. In
   `assessment.md`, code outside a table showed a backslash before each pipe (`a\|b`).
+- The libraries scan (`audit`) read a file's size, then the file: a file replaced in between could get past the size
+  limit. Both now come from one open file.
 
 ## 0.11.0
 

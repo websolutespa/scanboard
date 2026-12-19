@@ -61,9 +61,12 @@ import {
   type StdioPipe,
 } from 'node:child_process';
 import {
+  closeSync,
   existsSync,
   createWriteStream,
+  fstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -1670,12 +1673,16 @@ async function auditLibraries(logFile: WriteStream): Promise<AuditPart | undefin
   const scan = await scanFiles(
     files,
     (f) => {
+      // one open file for the size and the text: a file swapped in between can't slip past the limit
+      let fd: number | undefined;
       try {
-        const path = join(root, f);
-        const size = statSync(path).size;
-        return size > MAX_BYTES ? { size } : { text: readFileSync(path, 'utf8') };
+        fd = openSync(join(root, f), 'r');
+        const { size } = fstatSync(fd);
+        return size > MAX_BYTES ? { size } : { text: readFileSync(fd, 'utf8') };
       } catch {
         return undefined; // listed by git, gone since (deleted, not committed)
+      } finally {
+        if (fd !== undefined) closeSync(fd);
       }
     },
     loaded.signatures,
