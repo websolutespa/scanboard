@@ -22,5 +22,7 @@ COPY package.json scanboard.schema.json README.md LICENSE ./
 COPY plugins/scanboard/skills plugins/scanboard/skills
 COPY --from=build /app/dist dist
 USER node
+# the CLI answers: node starts and the compiled code loads (a container runs one scan, so this only reports while it does)
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 CMD ["node", "dist/cli.mjs", "--version"]
 ENTRYPOINT ["node", "dist/cli.mjs"]
 CMD ["--help"]
