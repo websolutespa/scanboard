@@ -271,7 +271,9 @@ By kind:
   says `base <image> today`), the `fix` already says which case it is: start with the `image/base-refresh` note
   when there is one, since one rebuild (`scanboard image --build`, no change to the Dockerfile) clears every finding
   its details list; then the ones "still in today's base" (upgrade in the Dockerfile, or a tag with the fix), and the
-  ones "not from" the base (the Dockerfile's own install step). A base pinned by digest: move the digest. Otherwise,
+  ones "not from" the base (the Dockerfile's own install step). Language packages the base ships (the npm of a
+  Node.js image, `package.paths` under `usr/local/lib/node_modules/npm/`) are sorted too: "still ships" one means
+  today's base has it too; when the app doesn't run npm at run time, leaving npm out of the final stage clears them. A base pinned by digest: move the digest. Otherwise,
   find the base image in the Dockerfile (`FROM`), and check whether its repository has the fixed version, asking for
   one of the binary packages its `details` list (`packages:`), or the package itself when there is no such list:
 

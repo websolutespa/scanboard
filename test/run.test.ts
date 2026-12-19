@@ -679,7 +679,10 @@ describe('image', () => {
     expect(json(security(repo, 'findings.json')).open.every((f: { check: string }) => f.check === 'image')).toBe(true);
   });
 
-  /** today's alpine:3.16 as Trivy lists it: busybox fixed, musl not yet, no libcrypto1.1 (the sample's image's) */
+  /**
+   * today's base as Trivy scans it: busybox fixed, musl still affected, no libcrypto1.1 (the sample's image's); npm's
+   * brace-expansion fixed, its tar still affected, node-gyp's and rimraf's copies gone
+   */
   const BASE_TRIVY = JSON.stringify({
     SchemaVersion: 2,
     Trivy: { Version: '0.77.0' },
@@ -691,7 +694,33 @@ describe('image', () => {
         Type: 'alpine',
         Packages: [
           { Name: 'busybox', Version: '1.35.0-r18', SrcName: 'busybox', SrcVersion: '1.35.0-r18' },
-          { Name: 'musl', Version: '1.2.3-r1', SrcName: 'musl', SrcVersion: '1.2.3-r1' },
+          { ID: 'musl@1.2.3-r1', Name: 'musl', Version: '1.2.3-r1', SrcName: 'musl', SrcVersion: '1.2.3-r1' },
+        ],
+        Vulnerabilities: [
+          { VulnerabilityID: 'CVE-2025-26519', PkgID: 'musl@1.2.3-r1', PkgName: 'musl', InstalledVersion: '1.2.3-r1', Severity: 'HIGH' },
+        ],
+      },
+      {
+        Target: 'Node.js',
+        Class: 'lang-pkgs',
+        Type: 'node-pkg',
+        Packages: [
+          { Name: 'npm', Version: '10.9.4', FilePath: 'usr/local/lib/node_modules/npm/package.json' },
+          {
+            Name: 'brace-expansion',
+            Version: '2.1.5',
+            FilePath: 'usr/local/lib/node_modules/npm/node_modules/brace-expansion/package.json',
+          },
+          { Name: 'tar', Version: '7.5.22', FilePath: 'usr/local/lib/node_modules/npm/node_modules/tar/package.json' },
+        ],
+        Vulnerabilities: [
+          {
+            VulnerabilityID: 'CVE-2026-59873',
+            PkgName: 'tar',
+            PkgPath: 'usr/local/lib/node_modules/npm/node_modules/tar/package.json',
+            InstalledVersion: '7.5.22',
+            Severity: 'HIGH',
+          },
         ],
       },
     ],
@@ -742,8 +771,22 @@ describe('image', () => {
     expect(of('busybox').fix).toMatch(
       /^Cleared by rebuilding on today's alpine:3\.16, which has busybox 1\.35\.0-r18 \(image-[0-9a-f]{8}\)/,
     );
-    expect(of('musl').fix).toMatch(/^Today's alpine:3\.16 still has musl 1\.2\.3-r1, short of 1\.2\.3-r4: upgrade it in Dockerfile/);
+    expect(of('musl').fix).toMatch(
+      /^Today's alpine:3\.16 still has musl 1\.2\.3-r1, still affected \(fixed in 1\.2\.3-r4\): upgrade it in Dockerfile/,
+    );
     expect(of('libcrypto1.1').fix).toMatch(/^Not from alpine:3\.16: a step of Dockerfile installs it\./);
+    // npm's packages by where they are: every brace-expansion copy fixed or gone, tar still affected; the app's keep theirs
+    const brace = (version: string) => findings.find((f) => f.package?.name === 'brace-expansion' && f.package.version === version)!;
+    expect(brace('2.0.1').fix).toMatch(/^Cleared by rebuilding on today's alpine:3\.16, which has brace-expansion 2\.1\.5 /);
+    // node-gyp's and rimraf's copies: inside npm's tree, gone from today's
+    expect(brace('1.1.11').fix).toMatch(
+      /^Cleared by rebuilding on today's alpine:3\.16, which no longer ships that copy of brace-expansion /,
+    );
+    expect(brace('1.1.11').package?.paths).toHaveLength(2);
+    expect(of('tar').fix).toMatch(
+      /^Today's alpine:3\.16 still ships tar 7\.5\.22 \(usr\/local\/lib\/node_modules\/npm\/node_modules\/tar\/package\.json\), still affected/,
+    );
+    expect(of('express').fix).toMatch(/^Upgrade express to /);
     const note = findings.find((f) => f.rule === 'image/base-refresh')!;
     expect(note).toMatchObject({ severity: 'note', location: 'Dockerfile:1', line: 1 });
     expect(note.title).toMatch(/^alpine:3\.16 has moved on: rebuilding clears \d+ of \d+ vulnerabilities in web:1$/);

@@ -74,6 +74,8 @@ export interface TrivyPackage {
   /** Debian's and RPM's revision, apart from the version (Alpine's is in SrcVersion: 3.3.3-r0) */
   SrcRelease?: string;
   Identifier?: { PURL?: string };
+  /** a language package's file in the image (usr/local/lib/node_modules/npm/node_modules/glob/package.json) */
+  FilePath?: string;
 }
 export interface TrivyResult {
   Target: string;

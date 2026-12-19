@@ -91,8 +91,12 @@ export interface SecurityFinding {
   location: string;
   file?: string;
   line?: number;
-  /** `purl`: the package URL the tool gave (an image's packages: their distribution and architecture with it) */
-  package?: { name: string; version: string; ecosystem: string; fixedIn?: string; via?: string[]; purl?: string };
+  /**
+   * `purl`: the package URL the tool gave (an image's packages: their distribution and architecture with it).
+   * `paths`: where in the image a language package was found, every copy (its package.json, METADATA…, without a
+   * leading /): what tells the copy a base image ships (`usr/local/lib/node_modules/npm/…`) from the app's.
+   */
+  package?: { name: string; version: string; ecosystem: string; fixedIn?: string; via?: string[]; purl?: string; paths?: string[] };
   /** what to do about it, in one or two sentences */
   fix: string;
   /** a fix exists that doesn't need a code change of ours (a version bump, a base image refresh) */
@@ -1377,6 +1381,15 @@ export function imageKey(vulnerability: string, purl: string): string {
   return `${vulnerability}\0${base}`;
 }
 
+/** A language package's files in an image, as one sorted list without leading slashes; none for an OS package. */
+const imagePaths = (ecosystem: string, ...lists: (Iterable<string> | undefined)[]): string[] | undefined => {
+  if (OS_ECOSYSTEMS.has(ecosystem)) return undefined;
+  const all = [...new Set(lists.flatMap((l) => [...(l ?? [])]).map((p) => p.replace(/^\/+/, '')))].sort(byCodeUnit);
+  return all.length ? all : undefined;
+};
+const withPaths = (f: SecurityFinding, paths: string[] | undefined): SecurityFinding =>
+  paths && f.package ? { ...f, package: { ...f.package, paths } } : f;
+
 /**
  * Scout's or Trivy's findings of several images as one list: the same CVE in the same package (one ID) is one finding,
  * its location naming every image that ships it (`web:1, worker:1: npm/x@1.0.0`), as an advisory in two projects is.
@@ -1389,6 +1402,7 @@ export function mergeImageFindings(perImage: { image: string; findings: Security
       const seen = byId.get(f.id);
       if (seen) {
         if (!seen.images.includes(image)) seen.images.push(image);
+        seen.f = withPaths(seen.f, imagePaths(seen.f.package?.ecosystem ?? '', seen.f.package?.paths, f.package?.paths));
       } else byId.set(f.id, { f, images: [image], rest });
     }
   return [...byId.values()].map(({ f, images, rest }) => (images.length > 1 ? { ...f, location: `${images.join(', ')}: ${rest}` } : f));
@@ -1463,7 +1477,7 @@ export function fromScout(sarif: ScoutSarif, image: string): SecurityFinding[] {
     ]
       .filter(Boolean)
       .join(' · ');
-    return f;
+    return withPaths(f, imagePaths(f.package?.ecosystem ?? '', paths));
   });
 }
 
@@ -1592,7 +1606,7 @@ export function fromTrivy(report: TrivyReport, image: string): SecurityFinding[]
     ]
       .filter(Boolean)
       .join(' · ');
-    return f;
+    return withPaths(f, imagePaths(f.package?.ecosystem ?? '', paths));
   });
 }
 
@@ -1652,11 +1666,12 @@ export function mergeImageScans(scans: { scanner: ImageScanner; findings: Securi
                 ),
             );
     const fixedIn = fixedBy?.package?.fixedIn;
+    const paths = imagePaths(trivy.package?.ecosystem ?? '', trivy.package?.paths, scout.package?.paths);
     return {
       ...trivy,
       severity: rated.severity,
       score: rated.score ?? (rated === trivy ? scout : trivy).score,
-      ...(trivy.package ? { package: { ...trivy.package, fixedIn } } : {}),
+      ...(trivy.package ? { package: { ...trivy.package, fixedIn, ...(paths ? { paths } : {}) } } : {}),
       fixable: !!fixedIn,
       fix: (fixedBy ?? trivy).fix,
       url: trivy.url ?? scout.url,

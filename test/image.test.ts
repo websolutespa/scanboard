@@ -7,7 +7,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { fromScout, fromTrivy, imageKey, mergeImageScans, type ScoutSarif, type SecurityFinding } from '../src/findings.mjs';
+import {
+  fromScout,
+  fromTrivy,
+  imageKey,
+  mergeImageFindings,
+  mergeImageScans,
+  type ScoutSarif,
+  type SecurityFinding,
+} from '../src/findings.mjs';
 import { trivySourcePackage, trivyVulnerabilities, type TrivyReport } from '../src/trivy.mjs';
 
 const sample = (name: string) => JSON.parse(readFileSync(join(import.meta.dirname, 'samples', name), 'utf8')) as unknown;
@@ -161,5 +169,39 @@ describe('mergeImageScans', () => {
       ])[0].severity;
     expect(merged({ ...s, severity: 'critical' }, { ...t, severity: 'high' })).toBe('critical');
     expect(merged({ ...s, severity: 'low' }, { ...t, severity: 'high' })).toBe('high');
+  });
+});
+
+describe("a language package's files", () => {
+  it('every copy, from each scanner, without the leading slash; none for an OS package', () => {
+    const glob = named(both, 'CVE-2025-64756', 'glob');
+    expect(glob.package?.paths).toEqual(['usr/local/lib/node_modules/npm/node_modules/glob/package.json']);
+    expect(named(scout, 'CVE-2025-64756', 'glob').package?.paths).toEqual(glob.package?.paths);
+    expect(named(trivy, 'CVE-2025-64756', 'glob').package?.paths).toEqual(glob.package?.paths);
+    expect(both.filter((f) => ['apk', 'deb', 'rpm'].includes(f.package?.ecosystem ?? '')).every((f) => !f.package?.paths)).toBe(true);
+  });
+
+  it('merged: the union of both scanners', () => {
+    const at = (f: SecurityFinding, ...paths: string[]): SecurityFinding => ({ ...f, package: { ...f.package!, paths } });
+    const glob = named(trivy, 'CVE-2025-64756', 'glob');
+    const [merged] = mergeImageScans([
+      { scanner: 'scout', findings: [at(glob, 'app/node_modules/glob/package.json')] },
+      { scanner: 'trivy', findings: [glob] },
+    ]);
+    expect(merged.package?.paths).toEqual([
+      'app/node_modules/glob/package.json',
+      'usr/local/lib/node_modules/npm/node_modules/glob/package.json',
+    ]);
+    // and across images: each image's copies
+    const web = { ...glob, location: glob.location.replace('shop:1', 'web:1') };
+    const [two] = mergeImageFindings([
+      { image: 'shop:1', findings: [glob] },
+      { image: 'web:1', findings: [at(web, 'srv/node_modules/glob/package.json')] },
+    ]);
+    expect(two.location).toMatch(/^shop:1, web:1: /);
+    expect(two.package?.paths).toEqual([
+      'srv/node_modules/glob/package.json',
+      'usr/local/lib/node_modules/npm/node_modules/glob/package.json',
+    ]);
   });
 });

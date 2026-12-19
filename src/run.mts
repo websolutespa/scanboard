@@ -163,7 +163,7 @@ import { addExploitData, loadFeeds, type ExploitFeeds } from './exploit.mjs';
 import { lookupOsv } from './osv.mjs';
 import { bunAdvisories, bunLockGraph, checkBunReport, parseBunLock, type BunLock } from './bun.mjs';
 import { yarnBerryAdvisories, yarnBerryGraph, yarnClassicReport, yarnNpm6Report } from './yarn.mjs';
-import { basePackages, compareWithBase, finalBase, type BaseComparison } from './base-image.mjs';
+import { baseFiles, basePackages, baseVulnerabilities, compareWithBase, finalBase, releaseOf, type BaseComparison } from './base-image.mjs';
 import {
   checkTrivyReport,
   composeLine,
@@ -1119,7 +1119,15 @@ async function auditNpm(p: ProjectSpec, lockFile: string, logFile: WriteStream, 
 }
 
 /** One scanner's findings on the images (merged across them), its report, its version; a string: why it failed. */
-type ImageScan = { scanner: ImageScanner; findings: SecurityFinding[]; report: string; tool: string; parts?: string[] };
+type ImageScan = {
+  scanner: ImageScanner;
+  findings: SecurityFinding[];
+  report: string;
+  tool: string;
+  parts?: string[];
+  /** Trivy's: each image's OS, in words (trivyOs) */
+  osOf?: Map<string, string | undefined>;
+};
 type ReadyImage = { name: string; target: string };
 
 /** Docker Scout on each image, one after the other, into scout.sarif (with several images, a run per image). */
@@ -1164,11 +1172,13 @@ async function trivyScan(ready: ReadyImage[], logFile: WriteStream): Promise<Ima
   const reports: TrivyReport[] = [];
   const parts: string[] = [];
   const perImage: { image: string; findings: SecurityFinding[] }[] = [];
+  const osOf = new Map<string, string | undefined>();
   for (const { name, target: built } of ready) {
     const report = await trivyImageReport(name, logFile);
     if (typeof report === 'string') return failed(report, name);
     reports.push(report);
     const os = trivyOs(report);
+    osOf.set(name, os);
     parts.push(os ? `${built} (${os})` : built);
     perImage.push({ image: name, findings: fromTrivy(report, name) });
   }
@@ -1180,6 +1190,7 @@ async function trivyScan(ready: ReadyImage[], logFile: WriteStream): Promise<Ima
     report: rel(reportPath),
     tool: `Trivy ${reports[0].Trivy?.Version ?? TRIVY_VERSION}`,
     parts,
+    osOf,
   };
 }
 
@@ -1248,10 +1259,14 @@ async function trivyImageReport(name: string, logFile: WriteStream, extra: strin
  * `scanboard --build` pulls anyway) and listed by Trivy, after the image scan, so its database is there. What couldn't
  * be compared, image by image, in words: the target says it, the findings stay as they are.
  */
-async function baseComparisons(ready: ReadyImage[], logFile: WriteStream): Promise<{ comparisons: BaseComparison[]; notes: string[] }> {
+async function baseComparisons(
+  ready: ReadyImage[],
+  osOf: Map<string, string | undefined>,
+  logFile: WriteStream,
+): Promise<{ comparisons: BaseComparison[]; notes: string[] }> {
   const comparisons: BaseComparison[] = [];
   const notes: string[] = [];
-  const listed = new Map<string, { packages: Map<string, string>; os?: string } | string>();
+  const listed = new Map<string, Pick<BaseComparison, 'packages' | 'files' | 'vulnerable' | 'os'> | string>();
   for (const { name } of ready) {
     const spec = project.images.find((i) => i.name === name);
     if (!spec) continue; // an image named with --image only: no Dockerfile known
@@ -1275,12 +1290,18 @@ async function baseComparisons(ready: ReadyImage[], logFile: WriteStream): Promi
       const pulled = await run('docker', ['pull', ...(platform ? ['--platform', platform] : []), base.pull], { logFile, keepOut: false });
       const report =
         pulled.status !== 0 ? `docker pull failed: ${tail(pulled.err)}` : await trivyImageReport(base.pull, logFile, ['--skip-db-update']);
-      listed.set(key, typeof report === 'string' ? report : { packages: basePackages(report), os: trivyOs(report) });
+      listed.set(
+        key,
+        typeof report === 'string'
+          ? report
+          : { packages: basePackages(report), files: baseFiles(report), vulnerable: baseVulnerabilities(report), os: trivyOs(report) },
+      );
     }
     const today = listed.get(key)!;
     if (typeof today === 'string') notes.push(`${name}'s base ${base.pull} not compared: ${today}`);
     else {
-      comparisons.push({ image: name, dockerfile, base, ...today });
+      const release = releaseOf(today.os);
+      comparisons.push({ image: name, dockerfile, base, ...today, sameRelease: !!release && release === releaseOf(osOf.get(name)) });
       notes.push(`base ${base.pull} today${today.os ? `: ${today.os}` : ''}`);
     }
   }
@@ -1313,14 +1334,15 @@ const runImage: Runner = async (logFile) => {
     ...problems,
   ];
   // today's base, by the same Trivy: what a rebuild would clear
-  const based = trivy ? await baseComparisons(state.ready, logFile) : { comparisons: [], notes: [] };
+  const based = trivy ? await baseComparisons(state.ready, trivy.osOf ?? new Map(), logFile) : { comparisons: [], notes: [] };
   return withFindings({
     ...(missing.length ? { reason: `${missing.join('; ')}: ${ok.map((x) => SCANNER_NAME[x.scanner]).join(' and ')}'s findings only` } : {}),
     target: [target, ...based.notes].join('; '),
     tool: ok.map((x) => x.tool).join(', '),
     // Trivy's report when it ran (no login to read its links), else Scout's; the other is next to it
     report: (trivy ?? ok[0]).report,
-    findings: compareWithBase(mergeImageScans(ok), based.comparisons),
+    // what Trivy found in the image: its report on today's base says whether a rebuild clears it
+    findings: compareWithBase(mergeImageScans(ok), based.comparisons, new Set(trivy?.findings.map((f) => f.id))),
   });
 };
 

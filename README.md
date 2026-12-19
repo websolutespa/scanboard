@@ -572,18 +572,27 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   **Today's base image.** After Trivy's scan, each image whose Dockerfile scanboard knows (`image.dockerfile`, or
   `Dockerfile` in `image.context`) is compared with today's release of its base: the final stage's `FROM`
   (followed through the stages it names; `ARG` defaults filled in) is pulled for the image's platform, with your own
-  registry logins, as `--build` pulls it anyway, and listed by the same Trivy. Each OS package finding (apk, deb, rpm)
-  then says which it is: **cleared by a rebuild** (today's base has the fixed version: `scanboard --build`, no change
-  to the Dockerfile), **still in today's base** (upgrade it in the Dockerfile, or move to a tag that has the fix), or
-  **added by the Dockerfile's own steps**. While a rebuild clears any, one finding per image says so at the `FROM`
-  line: severity `note`, rule `image/base-refresh` ("node:26-alpine has moved on: rebuilding clears 3 of 3
-  vulnerabilities in shop:latest"), its details listing the IDs it clears, its ID keyed on the image, the Dockerfile
-  and the `FROM` reference (not its digest), so it can be suppressed. A base pinned by digest gets the same, with the
-  digest to move. Language packages aren't sorted (the npm a Node.js base ships can't be told from the app's by name),
-  and neither are bases `FROM scratch`, pinned by digest alone, or named by an `ARG` with no default: the target says
-  why, as it does when the pull fails; the findings then stay as the scanners give them. Not with
-  `"imageScanners": ["scout"]`: it needs Trivy. Not from `docker scout recommendations`: text only, and without
-  provenance attestations it guesses the base wrong.
+  registry logins, as `--build` pulls it anyway, and scanned by the same Trivy. Each finding then says which it is:
+  **cleared by a rebuild** (`scanboard --build`, no change to the Dockerfile), **still in today's base** (upgrade it in
+  the Dockerfile, leave what ships it out of the final stage, or move to a tag that has the fix), or **added by the
+  Dockerfile's own steps**. An OS package is the base's when today's base has it; a language package (every
+  `package.paths`, the files it was found in) when it's at the same place in today's base, or inside a package tree
+  today's base ships (the npm of a Node.js image, `usr/local/lib/node_modules/npm/`), or, for Python, in the same
+  `site-packages`; some copies the base's and some the app's, it isn't sorted. Whether today's base still has the
+  advisory is Trivy's report on it, not a version comparison: a tag that has moved to a newer distribution release
+  (node:22-alpine from alpine 3.20 to 3.25) is judged on that release's fixes. Found by Docker Scout only, which
+  Trivy can't speak for: by version, an OS package's only when the image and today's base are on the same release.
+  Tried on an image built on node 22.11 and rebuilt on today's node:22-alpine: the 76 findings it said a rebuild
+  clears were gone, the 38 it said today's base still has were there.
+
+  While a rebuild clears any, one finding per image says so at the `FROM` line: severity `note`, rule
+  `image/base-refresh` ("node:26-alpine has moved on: rebuilding clears 3 of 3 vulnerabilities in shop:latest"), its
+  details listing the IDs it clears, its ID keyed on the image, the Dockerfile and the `FROM` reference (not its
+  digest), so it can be suppressed. A base pinned by digest gets the same, with the digest to move. Bases `FROM
+scratch`, pinned by digest alone, or named by an `ARG` with no default aren't compared: the target says why, as it
+  does when the pull fails; the findings then stay as the scanners give them. Not with `"imageScanners": ["scout"]`:
+  it needs Trivy. Not from `docker scout recommendations`: text only, and without provenance attestations it guesses
+  the base wrong.
 
   The reports are `trivy.json` (with several images, the list of Trivy's reports, each named after its image) and
   `scout.sarif` (a run per image). Before 0.10.0 these were two checks, `scout` and `trivy`, a project listing one:
