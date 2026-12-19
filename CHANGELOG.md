@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`init --schedule` wrote global.json's path into the workflow unquoted.** The path comes from the repository's
+  folders: a `#` or a `: ` in a folder's name changed the generated workflow, and a line break could add a step of its
+  own. The path is now a quoted YAML string, whatever the name holds. A workflow written before is left as it is:
+  delete it and run `scanboard init --schedule` again if a folder's name has one of those characters.
+
 ## 0.11.1
 
 A security fix for Windows, and Kubernetes and Helm images in `eol`. On Windows, a repository being scanned

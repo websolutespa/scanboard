@@ -43,6 +43,18 @@ export const SCHEDULE_ACTIONS = {
   upload: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2',
 } as const;
 
+/**
+ * A YAML double-quoted string: a value from the repository (a folder's name) stays one value, whatever its `#`, `: `,
+ * quotes or line breaks. JSON's escapes are YAML's; past ASCII everything is escaped too, as YAML 1.1 parsers break
+ * lines at NEL and the Unicode separators: by code point, as YAML takes no surrogate halves (\U for past U+FFFF).
+ */
+export function yamlQuoted(s: string): string {
+  return JSON.stringify(s).replace(/[\u007f-\u{10ffff}]/gu, (c) => {
+    const p = c.codePointAt(0)!;
+    return p > 0xffff ? `\\U${p.toString(16).padStart(8, '0')}` : `\\u${p.toString(16).padStart(4, '0')}`;
+  });
+}
+
 /** A minute and an hour (03:00–06:59 UTC) from the repository's name: the same at each init, different across them. */
 export function cronOf(repository: string): string {
   let h = 2166136261;
@@ -66,7 +78,7 @@ export function scheduleWorkflow(o: ScheduleOptions): string {
     tools.push(
       `      - uses: ${a.setupDotnet}`,
       `        with:`,
-      o.globalJson ? `          global-json-file: ${o.globalJson}` : `          dotnet-version: '10.0.x'`,
+      o.globalJson ? `          global-json-file: ${yamlQuoted(o.globalJson)}` : `          dotnet-version: '10.0.x'`,
     );
   if (o.tools.has('php'))
     tools.push(

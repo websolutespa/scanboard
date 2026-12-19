@@ -411,7 +411,7 @@ describe('scanboard init: the Claude Code skill', () => {
     expect(wf).toMatch(/^# scanboard's scheduled run \(scanboard init --schedule, scanboard /);
     expect(wf).toContain(`npx --yes @websolutespa/scanboard@${VERSION} eol audit --data-dir "$RUNNER_TEMP/scanboard" || true`);
     expect(wf).toContain('corepack enable pnpm yarn');
-    expect(wf).toContain('global-json-file: api/global.json');
+    expect(wf).toContain('global-json-file: "api/global.json"');
     expect(wf).not.toMatch(/setup-uv|setup-bun|setup-php/);
 
     writeFileSync(join(repo, '.github', 'workflows', 'scanboard-schedule.yml'), 'mine\n');
