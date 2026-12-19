@@ -659,7 +659,8 @@ sorting and the note), `baseComparisons` in `src/run.mts`. Changes from the plan
 - Trivy only (`"imageScanners": ["scout"]` gets no comparison); the base pulled with `docker pull` for the image's
   platform, so private registries work with the user's logins.
 - A finding in several images sorted differently in each keeps the scanners' fix; each image gets its own note.
-- The open question: notes stay out of the assessment's key recommendations, for now.
+- The assessment's key recommendations take the note, the one note there: ranked as the most urgent finding it clears
+  ("F-12 (clears high)"), and the vulnerabilities it clears entirely aren't listed again.
 - Tried twice. An image built on alpine 3.24.0 under `alpine:3.24`: 58 findings, 27 cleared by a rebuild (openssl,
   musl, zlib), busybox still in today's 3.24.4, curl from the Dockerfile's own `apk add`. An image built on node
   22.11 (alpine 3.20) under `node:22-alpine`, rebuilt on today's (alpine 3.25): of 119 findings, the 76 it said a
@@ -706,8 +707,9 @@ says which findings a rebuild clears, which the base still carries, and which ou
 - The skill: the note first, then per package what's left after the rebuild.
 - README: pulling the `FROM` image from its registry, in "What leaves your machine" (rule 3). No new setting (rule 2).
 
-**Open question.** The assessment leaves notes out of its key recommendations (`src/assessment.mts`): accept it, or
-let `image/base-refresh` through, as the one note worth a line there.
+**The assessment.** Its key recommendations leave notes out, but `image/base-refresh` is one action that clears many
+findings: it goes in, ranked as the most urgent finding it clears, and the vulnerabilities it clears entirely aren't
+listed again (`recommendations` in `src/assessment.mts`).
 
 **Not in this milestone.** Moving to another tag (a newer line, a slimmer variant, distroless): a judgement call;
 `eol` already flags a line ended or behind. Scout's own suggestions, as a hint marked as Scout's, could come later. The

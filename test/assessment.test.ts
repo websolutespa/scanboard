@@ -8,6 +8,7 @@ import {
   checkFindingsFile,
   issuesOf,
   postureOf,
+  recommendations,
   renderAssessmentHtml,
   renderAssessmentMarkdown,
   type AssessmentContext,
@@ -113,6 +114,58 @@ describe('the vulnerabilities', () => {
       f({ id, check: 'secrets', rule: 'own-secret-api-key', severity: 'critical', title: 'Own secret outside its env file', rotate, fix });
     const [x] = issuesOf([leak('secrets-1', false, 'Delete this copy.'), leak('secrets-2', true, 'Rotate it.')]);
     expect(x).toMatchObject({ remediation: 'Rotate it.', category: 'A07:2025' });
+  });
+
+  it("a rebuild on today's base image: a key recommendation ranked as what it clears; what it clears entirely isn't listed again", () => {
+    const os = (id: string, name: string, severity: Entry['severity']) =>
+      f({
+        id,
+        check: 'image',
+        severity,
+        area: 'image',
+        rule: `CVE-2026-${id.slice(-4)}`,
+        title: `CVE in ${name}`,
+        location: `${name}@1.0`,
+        file: undefined,
+        line: undefined,
+        package: { name, version: '1.0', ecosystem: 'alpine', fixedIn: '1.1' },
+        fix: `Upgrade ${name}.`,
+      });
+    const rebuild = f({
+      id: 'image-deb4dbae',
+      check: 'image',
+      severity: 'note',
+      area: 'image',
+      rule: 'image/base-refresh',
+      title: 'node:22-alpine has moved on: rebuilding clears 2 of 3 vulnerabilities in shop:latest',
+      location: 'Dockerfile:1',
+      file: 'Dockerfile',
+      line: 1,
+      fix: "Rebuild on today's node:22-alpine (scanboard --build, which pulls it), then re-scan: no change to the Dockerfile.",
+      details: "today's node:22-alpine: alpine 3.23.2 · clears image-0000aaaa, image-0000bbbb",
+    });
+    const open = [
+      os('image-0000aaaa', 'busybox', 'high'),
+      os('image-0000bbbb', 'busybox', 'high'),
+      os('image-0000cccc', 'musl', 'critical'),
+      f({ id: 'codeql-1', severity: 'high' }),
+      f({ id: 'codeql-9', rule: 'js/other', title: 'Another note', severity: 'note' }),
+      rebuild,
+    ];
+    const issues = issuesOf(open);
+    const top = recommendations(issues);
+    // busybox (both cleared) isn't listed again; the rebuild ranks high, before the high it doesn't clear
+    expect(top.map(({ issue, risk }) => [issue.title, risk])).toEqual([
+      ['CVE in musl', 'critical'],
+      [rebuild.title, 'high'],
+      ['Reflected cross-site scripting', 'high'],
+    ]);
+    // a rebuild that clears nothing still open isn't one
+    expect(recommendations(issuesOf([rebuild, f({ id: 'codeql-1' })])).map((x) => x.issue.rule)).toEqual(['js/xss']);
+    const page = renderAssessmentHtml(
+      buildAssessment({ generatedAt: '2026-12-10T10:06:00Z', checks, open, suppressed: [], fixed: [] }, ctx),
+    );
+    expect(page).toMatch(/<li><strong>F-\d+ \(clears high\)<\/strong> node:22-alpine has moved on: rebuilding clears 2 of 3/);
   });
 
   it('the overall risk: the worst exposed; development tooling only is low at most; none without findings', () => {

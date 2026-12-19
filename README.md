@@ -780,7 +780,9 @@ suggests for reports:
    disclaimer.
 2. **Executive summary:** the overall risk (the highest open finding in what runs in production; development tooling
    alone makes it low at most), the counts by risk, what is known to be exploited, what an update alone fixes, secrets to rotate, what changed since
-   the previous scan, and the five most urgent recommendations.
+   the previous scan, and the five most urgent recommendations. A rebuild on today's base image (the `image`
+   check, in [Each check](#each-check)) is one of them while it clears anything, ranked as the most urgent finding it
+   clears; the vulnerabilities it clears entirely aren't listed again.
 3. **Findings:** a summary table, then each vulnerability in detail: risk (and CVSS score), whether it's known to be
    exploited (KEV) and how likely an exploit is (EPSS), OWASP Top 10:2025 category, weakness (CWE), where,
    description, remediation, and each finding with its scanboard ID. A vulnerability

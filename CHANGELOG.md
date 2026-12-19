@@ -11,7 +11,8 @@
   ships is the base's, the app's `node_modules` aren't), and whether the advisory is still there by Trivy's report on
   today's base, so a tag that moved to a newer distribution release is judged on that release's fixes. While a
   rebuild clears any, a `note` finding at the `FROM` line says how many (`image/base-refresh`), with the IDs it
-  clears; a base pinned by digest gets the digest to move. The target names today's base and its OS, or why it
+  clears; a base pinned by digest gets the digest to move. The assessment's key recommendations include it, ranked
+  as the most urgent finding it clears, instead of each vulnerability it clears entirely. The target names today's base and its OS, or why it
   wasn't compared (`FROM scratch`, a failed pull…), and the findings then stay as they were. Image findings of
   language packages list every file they were found in (`package.paths`). New IDs only; the base's registry is in
   "What leaves your machine".

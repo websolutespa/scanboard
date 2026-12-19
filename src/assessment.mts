@@ -34,6 +34,7 @@ import {
   type Escalation,
   type Suppression,
 } from './findings.mjs';
+import { BASE_REFRESH_RULE, clearedBy } from './base-image.mjs';
 import { epssText, kevText, type Epss } from './exploit.mjs';
 import { ICON_DATA_URL } from './icon.mjs';
 import { compareVersions } from './osv.mjs';
@@ -223,6 +224,29 @@ function remediationOf(list: Entry[], component: boolean): string {
     : perRange
       ? `${by.fix} Some advisories need a fix per installed version: see each one below.`
       : `${by.fix} Some advisories have no fixed version yet: see each one below.`;
+}
+
+/**
+ * The key recommendations: the five most urgent actions. A rebuild on today's base image (base-image.mts) is a note,
+ * but one action that clears many findings: it ranks as the most urgent finding it clears, and the vulnerabilities it
+ * clears entirely aren't listed again. Other notes aren't recommendations.
+ */
+export function recommendations(issues: Issue[]): { issue: Issue; risk: Severity }[] {
+  const byId = new Map(issues.flatMap((x) => x.findings.map((f) => [f.id, f] as const)));
+  const rebuilds = issues
+    .filter((x) => x.findings[0].rule === BASE_REFRESH_RULE)
+    .map((issue) => {
+      const cleared = issue.findings.flatMap(clearedBy).filter((id) => byId.has(id));
+      const risk = SEVERITIES.find((s) => cleared.some((id) => byId.get(id)!.severity === s));
+      return { issue, cleared, risk };
+    })
+    .filter((x): x is { issue: Issue; cleared: string[]; risk: Severity } => !!x.risk);
+  const cleared = new Set(rebuilds.flatMap((x) => x.cleared));
+  const others = issues
+    .filter((x) => x.risk !== 'note' && !x.findings.every((f) => cleared.has(f.id)))
+    .map((issue) => ({ issue, risk: issue.risk }));
+  // a rebuild first among the same risk: it clears more than one
+  return [...rebuilds.map(({ issue, risk }) => ({ issue, risk })), ...others].sort((a, b) => rank(a.risk) - rank(b.risk)).slice(0, 5);
 }
 
 // ---------- the overall risk
@@ -465,11 +489,16 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
         : []),
     ],
   });
-  const top = issues.filter((x) => x.risk !== 'note').slice(0, 5);
+  const top = recommendations(issues);
   if (top.length) {
     b.push({ h: 4, text: 'Key recommendations' });
     b.push({
-      ul: top.map((x): Inline => [{ strong: `${x.ref} (${RISK_LABEL[x.risk]})` }, ` ${x.title.replace(/[\s.:]+$/, '')}. `, x.remediation]),
+      ul: top.map(({ issue: x, risk }): Inline => [
+        // a rebuild is a note: its rank is that of what it clears, said so
+        { strong: `${x.ref} (${risk === x.risk ? RISK_LABEL[risk] : `clears ${RISK_LABEL[risk].toLowerCase()}`})` },
+        ` ${x.title.replace(/[\s.:]+$/, '')}. `,
+        x.remediation,
+      ]),
       ordered: true,
     });
   }

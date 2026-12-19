@@ -255,6 +255,16 @@ const UPGRADE: Record<string, (name: string) => string> = {
   rpm: (n) => `dnf upgrade ${n}`,
 };
 
+/** The note's rule: a rebuild on today's base image clears some of the image's findings. */
+export const BASE_REFRESH_RULE = 'image/base-refresh';
+
+/** The IDs a rebuild note clears, from its details (`… · clears image-1a2b3c4d, image-…`); none for another finding. */
+export function clearedBy(f: Pick<SecurityFinding, 'rule' | 'details'>): string[] {
+  if (f.rule !== BASE_REFRESH_RULE) return [];
+  const part = f.details?.split(' · ').find((p) => p.startsWith('clears '));
+  return part ? part.slice('clears '.length).split(', ') : [];
+}
+
 export const noteIdOf = (c: Pick<BaseComparison, 'image' | 'dockerfile' | 'base'>) =>
   idOf('image', `${c.image}\0${c.dockerfile}\0${c.base.pull}\0refresh`);
 
@@ -319,7 +329,7 @@ export function compareWithBase(
         check: 'image',
         severity: 'note',
         area: 'image',
-        rule: 'image/base-refresh',
+        rule: BASE_REFRESH_RULE,
         title: pinned
           ? `${pull} has moved on from the pinned digest: moving it clears ${count}`
           : `${pull} has moved on: rebuilding clears ${count}`,
