@@ -1,6 +1,7 @@
 /**
  * The audit check end to end, from dist/: each sample assembled by make.mts, `scanboard audit` run in it (and
- * `scanboard eol` where a case says what it expects), the result checked. Run by CI on Linux and Windows, and by hand
+ * `scanboard eol` where a case says what it expects; `eol` alone for a sample without a project: `images`, against
+ * endoflife.date's real catalogue), the result checked. Run by CI on Linux and Windows, and by hand
  * before a release:
  *
  *   pnpm build && pnpm e2e:audit               # every case
@@ -25,10 +26,10 @@ const cli = join(repo, 'dist', 'cli.mjs');
 interface Case {
   /** a sample in test/fixtures/ */
   sample: string;
-  /** what `tool` must name (each project's tool) */
-  tools: RegExp[];
+  /** what `tool` must name (each project's tool); none: `audit` isn't run (a sample for `eol` alone) */
+  tools?: RegExp[];
   /** finding ID → its area and package */
-  expect: Record<string, { area: 'prod-dependency' | 'dev-dependency'; ecosystem: string; name: string }>;
+  expect?: Record<string, { area: 'prod-dependency' | 'dev-dependency'; ecosystem: string; name: string }>;
   /** then `scanboard eol` in the same sample: finding ID → its rule and file (needs endoflife.date) */
   eol?: Record<string, { rule: string; file: string }>;
 }
@@ -82,6 +83,23 @@ const CASES: Case[] = [
   },
 ];
 
+CASES.push({
+  sample: 'images',
+  // eol alone: what a deployment runs (Compose, Kubernetes, Helm) against the real catalogue, each line long ended
+  eol: {
+    'eol-d2611e54': { rule: 'eol/redis', file: 'compose.yaml' }, // redis:5, a major-only tag
+    'eol-36075a53': { rule: 'eol/mongodb', file: 'compose.yaml' }, // mongo:6: 6.0, not the rapid 6.3
+    'eol-677f983e': { rule: 'eol/rabbitmq', file: 'compose.yaml' }, // mapped by scanboard: no Docker identifier
+    'eol-a51ad3e5': { rule: 'eol/elasticsearch', file: 'compose.yaml' }, // Elastic's registry
+    'eol-bfb90715': { rule: 'eol/postgresql', file: 'deploy/k8s/db.yaml' }, // a StatefulSet
+    'eol-5f299dc4': { rule: 'eol/tomcat', file: 'deploy/k8s/db.yaml' }, // an init container
+    'eol-959f1743': { rule: 'eol/keycloak', file: 'deploy/k8s/db.yaml' }, // quay.io
+    'eol-bf51bc39': { rule: 'eol/postgresql', file: 'charts/api/values.yaml' }, // Bitnami's
+    'eol-8b337756': { rule: 'eol/debian', file: 'charts/api/values.yaml' }, // its tag's debian-11
+    'eol-e9f162ae': { rule: 'eol/redis', file: 'charts/api/charts/cache/values.yaml' }, // a subchart's values
+  },
+});
+
 const only = process.argv.slice(2);
 const unknown = only.filter((s) => !CASES.some((c) => c.sample === s));
 if (unknown.length) {
@@ -100,6 +118,27 @@ function check(c: Case): string[] {
     encoding: 'utf8',
   });
   if (made.status !== 0) return [`assembling the sample failed: ${made.stderr || made.stdout}`];
+  const problems: string[] = [];
+  if (c.expect) problems.push(...audited(c, dir));
+  if (c.eol) {
+    const eol = spawnSync(process.execPath, [cli, 'eol'], { cwd: dir, encoding: 'utf8', timeout: 5 * 60_000 });
+    process.stdout.write(eol.stdout ?? '');
+    process.stderr.write(eol.stderr ?? '');
+    if (eol.status !== 1) return [...problems, `scanboard eol exited ${eol.status}, expected 1 (open findings)`];
+    const found = (JSON.parse(readFileSync(join(dir, '.scanboard', 'security', 'checks', 'eol.json'), 'utf8')) as CheckResult).findings;
+    for (const [id, want] of Object.entries(c.eol)) {
+      const f = found.find((x) => x.id === id);
+      if (!f) problems.push(`${id} (${want.rule} in ${want.file}) missing`);
+      else if (f.rule !== want.rule || f.file !== want.file)
+        problems.push(`${id}: ${f.rule} in ${f.file}, expected ${want.rule} in ${want.file}`);
+    }
+    if (!problems.length) console.log(`✔ ${c.sample}, eol: ${found.length} findings`);
+  }
+  return problems;
+}
+
+/** `scanboard audit` in the sample: its tools and the expected findings. */
+function audited(c: Case, dir: string): string[] {
   const ran = spawnSync(process.execPath, [cli, 'audit'], { cwd: dir, encoding: 'utf8', timeout: 10 * 60_000 });
   process.stdout.write(ran.stdout ?? '');
   process.stderr.write(ran.stderr ?? '');
@@ -115,28 +154,14 @@ function check(c: Case): string[] {
   if (result.status !== 'findings') problems.push(`status ${result.status}, expected findings`);
   // a reason on a findings status: a project couldn't be audited
   if (result.reason) problems.push(`a project wasn't audited: ${result.reason}`);
-  for (const t of c.tools) if (!t.test(result.tool ?? '')) problems.push(`tool "${result.tool ?? ''}" doesn't match ${t}`);
-  for (const [id, want] of Object.entries(c.expect)) {
+  for (const t of c.tools ?? []) if (!t.test(result.tool ?? '')) problems.push(`tool "${result.tool ?? ''}" doesn't match ${t}`);
+  for (const [id, want] of Object.entries(c.expect ?? {})) {
     const f = result.findings.find((x) => x.id === id);
     if (!f) problems.push(`${id} (${want.name}) missing`);
     else if (f.area !== want.area || f.package?.ecosystem !== want.ecosystem || f.package?.name !== want.name)
       problems.push(`${id}: ${f.package?.ecosystem}/${f.package?.name} ${f.area}, expected ${want.ecosystem}/${want.name} ${want.area}`);
   }
   if (!problems.length) console.log(`\n✔ ${c.sample}: ${result.findings.length} findings, ${result.tool}`);
-  if (c.eol) {
-    const eol = spawnSync(process.execPath, [cli, 'eol'], { cwd: dir, encoding: 'utf8', timeout: 5 * 60_000 });
-    process.stdout.write(eol.stdout ?? '');
-    process.stderr.write(eol.stderr ?? '');
-    if (eol.status !== 1) return [...problems, `scanboard eol exited ${eol.status}, expected 1 (open findings)`];
-    const found = (JSON.parse(readFileSync(join(dir, '.scanboard', 'security', 'checks', 'eol.json'), 'utf8')) as CheckResult).findings;
-    for (const [id, want] of Object.entries(c.eol)) {
-      const f = found.find((x) => x.id === id);
-      if (!f) problems.push(`${id} (${want.rule} in ${want.file}) missing`);
-      else if (f.rule !== want.rule || f.file !== want.file)
-        problems.push(`${id}: ${f.rule} in ${f.file}, expected ${want.rule} in ${want.file}`);
-    }
-    if (!problems.length) console.log(`✔ ${c.sample}, eol: ${found.length} findings`);
-  }
   return problems;
 }
 

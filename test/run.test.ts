@@ -401,6 +401,71 @@ describe('eol', () => {
     ]);
   });
 
+  it("the images a repository runs: Compose, Kubernetes and Helm, major-only tags, Bitnami's; IDs and lines pinned", async () => {
+    const repo = tempRepo({
+      'compose.yaml': [
+        'services:',
+        '  app:',
+        '    build: .',
+        '    image: shop/app:1.0',
+        '  cache:',
+        '    image: redis:5 # covers 5.0 only: ended',
+        '  sessions:',
+        '    image: redis:7 # covers 7.2 and 7.4: supported',
+        '  search:',
+        '    image: mongo:6 # 6.0, not the rapid 6.3',
+      ].join('\n'),
+      'deploy/k8s/db.yaml': [
+        'apiVersion: apps/v1',
+        'kind: StatefulSet',
+        'metadata:',
+        '  name: db',
+        'spec:',
+        '  template:',
+        '    spec:',
+        '      containers:',
+        '        - name: postgres',
+        '          image: postgres:12-alpine',
+      ].join('\n'),
+      'charts/api/Chart.yaml': 'apiVersion: v2\nname: api\nversion: 0.1.0\n',
+      'charts/api/values.yaml': [
+        'image:',
+        '  repository: shop/api',
+        '  tag: "" # the appVersion',
+        'postgresql:',
+        '  image:',
+        '    registry: docker.io',
+        '    repository: bitnami/postgresql',
+        '    tag: 13.4.0-debian-11-r0',
+      ].join('\n'),
+      'charts/api/values-dev.yaml': 'redis:\n  image: redis:6.0\n',
+      'charts/api/templates/deployment.yaml':
+        'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: x\nspec:\n  containers:\n    - image: "{{ .Values.image.repository }}:9.6"\n',
+      'charts/api/charts/cache/Chart.yaml': 'apiVersion: v2\nname: cache\nversion: 0.1.0\n',
+      'charts/api/charts/cache/values.yaml': 'image:\n  repository: redis\n  tag: 5.0.14\n',
+      'scanboard.json': config({ checks: ['eol'] }),
+      '.gitignore': '/.scanboard/\n',
+    });
+    write(security(repo, 'eol-catalogue.json'), cachedCatalogue(1));
+    fakeTools();
+    const r = await scan(repo, []);
+    expect(r.code).toBe(1);
+    const found = (json(security(repo, 'findings.json')).open as SecurityFinding[]).map(
+      (f) => `${f.id} ${f.severity} ${f.location} ${f.title}`,
+    );
+    // not the built service, redis:7 (supported lines), the empty tag, the chart's template
+    expect(found.sort()).toEqual([
+      'eol-36075a53 high compose.yaml:10 MongoDB Server 6.0 reached its end of life on 2025-07-31',
+      'eol-58276c9e medium charts/api/values-dev.yaml:2 Redis 6.0 reached its end of life on 2022-05-31', // a dev file
+      'eol-8b337756 high charts/api/values.yaml:8 Debian 11 (Bullseye) reached its end of life on 2026-08-31',
+      'eol-bf51bc39 high charts/api/values.yaml:8 PostgreSQL 13 reached its end of life on 2025-11-13',
+      'eol-bfb90715 high deploy/k8s/db.yaml:10 PostgreSQL 12 reached its end of life on 2024-11-21',
+      'eol-d2611e54 high compose.yaml:6 Redis 5.0 reached its end of life on 2022-04-27',
+      'eol-e9f162ae high charts/api/charts/cache/values.yaml:3 Redis 5.0 reached its end of life on 2022-04-27', // the subchart's
+    ]);
+    expect(json(security(repo, 'checks', 'eol.json')).target).toMatch(/^runtimes, frameworks and images: 8 versions read/);
+  });
+
   it('no catalogue yet: downloaded from endoflife.date and cached; nothing to read: clean, exit 0', async () => {
     const repo = tempRepo({ 'README.md': '# x\n' });
     fakeTools();

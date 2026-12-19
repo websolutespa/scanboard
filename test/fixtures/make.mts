@@ -20,7 +20,8 @@
  * says where it came from in `docker image ls`, where mixed:latest wouldn't.
  *
  * iac is a deployment (Kubernetes, a Helm chart, Terraform, Compose), deliberately insecure, for the iac check: stored
- * as *.fixture too, so that the iac check of this repository doesn't report it.
+ * as *.fixture too, so that the iac check of this repository doesn't report it. images is a deployment's images past
+ * their end of life (Compose, Kubernetes, Helm), for eol against the real catalogue (test/e2e-audit.mts).
  *
  * Then, from that folder: `node <this repository>/dist/cli.mjs init` and a scan (after `pnpm build`), or the packed
  * tarball installed there.

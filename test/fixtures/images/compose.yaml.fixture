@@ -1,0 +1,14 @@
+services:
+  app:
+    build: .
+    image: shop/app:1.0
+  cache:
+    image: redis:5
+  sessions:
+    image: redis:7
+  search:
+    image: mongo:6
+  queue:
+    image: rabbitmq:3-management
+  logs:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.10

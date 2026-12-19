@@ -1015,8 +1015,8 @@ pnpm test:coverage                 # the tests with V8 coverage: summary here, c
 pnpm dev doctor                    # the CLI from source, on this repository (pnpm dev <check> …)
 pnpm scan                          # the same, then the report in the browser
 pnpm build                         # dist/
-pnpm fixtures python-uv            # a sample project, ready to scan: node-npm, python-uv, python-requirements, dotnet-sln, php-composer, mixed, iac
-pnpm e2e:audit                     # after pnpm build: the audit check on the node-npm, mixed and php-composer samples (needs npm, pnpm, .NET SDK, Composer)
+pnpm fixtures python-uv            # a sample project, ready to scan: node-npm, python-uv, python-requirements, dotnet-sln, php-composer, mixed, iac, images
+pnpm e2e:audit                     # after pnpm build: the audit check on the node-npm, mixed and php-composer samples (needs npm, pnpm, .NET SDK, Composer); eol on images
 pnpm pins                          # the pinned scanners (Trivy, syft, Semgrep, SonarQube, its scanners) against their releases
 pnpm pins --write                  # move the ready ones, then pnpm verify (also as VS Code tasks and launch entries: "pins: …")
 ```
