@@ -126,7 +126,7 @@ describe('mergeImageScans', () => {
   it("Trivy's title and link (no login), the lowest fixed version either names", () => {
     const glob = named(both, 'CVE-2025-64756', 'glob');
     expect(glob.title).toMatch(/^CVE-2025-64756 in glob 10\.4\.2: /);
-    expect(glob.url).not.toMatch(/scout\.docker\.com/);
+    expect(glob.url).toBe('https://avd.aquasec.com/nvd/cve-2025-64756');
     // Scout names 11.1.0, Trivy 10.5.0: the smaller step
     expect(named(scout, 'CVE-2025-64756', 'glob').package?.fixedIn).toBe('11.1.0');
     expect(glob).toMatchObject({ fixable: true, package: { fixedIn: '10.5.0' } });
