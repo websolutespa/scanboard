@@ -9,11 +9,16 @@ import {
   choose,
   compareVersions,
   decideImage,
+  decideNode,
+  nodeVersion,
   PINS,
   readGroup,
+  readGroups,
   waitingNotes,
   writeGroup,
+  writeGroups,
   type ImagePin,
+  type NodePin,
   type Release,
 } from '../scripts/pins.mjs';
 import { SYFT_IMAGE, SYFT_VERSION } from '../src/sbom.mjs';
@@ -30,7 +35,7 @@ const D = (c: string) => c.repeat(64);
 describe('the pins in the sources', () => {
   it('each version and digest is found exactly once, and is what the code uses', () => {
     const read = Object.fromEntries(
-      PINS.map((p) => [
+      PINS.filter((p) => p.kind !== 'node').map((p) => [
         p.name,
         { version: readGroup(source(p.file), p.versionAt), digest: p.kind === 'image' ? readGroup(source(p.file), p.digestAt) : undefined },
       ]),
@@ -66,6 +71,49 @@ describe('the pins in the sources', () => {
     expect(pin('SonarQube').tag('26.12.0.136340')).toBe('26.12.0.136340-community');
     expect(pin('SonarScanner CLI').version('12.5.0.4351_8.5.0')).toBe('12.5.0.4351_8.5.0');
     expect(pin('SonarScanner CLI').version('v1')).toBeUndefined();
+  });
+});
+
+describe('the Node.js pin: the Dockerfile and .nvmrc', () => {
+  const node = PINS.find((p) => p.kind === 'node') as NodePin;
+  const files = (dockerfile: string, nvmrc: string) => (f: string) => (f === 'Dockerfile' ? dockerfile : nvmrc);
+
+  it("both of the Dockerfile's stages build on the version .nvmrc names", () => {
+    const nvmrc = source('.nvmrc');
+    expect(nvmrc).toMatch(/^\d+\.\d+\.\d+\n$/);
+    expect(readGroups(source('Dockerfile'), node.sites[0].at)).toEqual([nvmrc.trim(), nvmrc.trim()]);
+    expect(nodeVersion(node, source)).toBe(nvmrc.trim());
+  });
+
+  it('files that disagree: said, each with its version', () => {
+    const two = 'FROM node:26.15.1-alpine AS build\nFROM node:26.14.0-alpine\n';
+    expect(() => nodeVersion(node, files(two, '26.15.1\n'))).toThrow(
+      'the versions differ: Dockerfile 26.15.1, Dockerfile 26.14.0, .nvmrc 26.15.1',
+    );
+    expect(() => nodeVersion(node, files('FROM node:26-alpine\n', '26.15.1\n'))).toThrow(/matches nothing/);
+  });
+
+  it('a rewrite moves every FROM and .nvmrc, nothing else', () => {
+    const before = source('Dockerfile');
+    const after = writeGroups(before, node.sites[0].at, '26.16.0');
+    const changed = after.split('\n').filter((l, i) => l !== before.split('\n')[i]);
+    expect(changed).toEqual(['FROM node:26.16.0-alpine AS build', 'FROM node:26.16.0-alpine']);
+    expect(writeGroups('26.15.1\n', node.sites[1].at, '26.16.0')).toBe('26.16.0\n');
+    expect(node.tag('26.16.0')).toBe('26.16.0-alpine');
+  });
+
+  it('a ready release with its image: an update; without it yet: current, said', () => {
+    const ready = { ready: rel('26.16.0', '2026-12-01'), waiting: [] };
+    expect(decideNode(node, ready, { '26.16.0-alpine': `sha256:${D('1')}` })).toEqual({
+      status: 'update',
+      to: { version: '26.16.0' },
+      notes: ['released 2026-12-01; Dockerfile and .nvmrc move together'],
+    });
+    expect(decideNode(node, ready, { '26.16.0-alpine': null })).toEqual({
+      status: 'current',
+      notes: ['26.16.0 is released but has no 26.16.0-alpine image on Docker Hub yet'],
+    });
+    expect(decideNode(node, { waiting: [] }, {})).toEqual({ status: 'current', notes: [] });
   });
 });
 

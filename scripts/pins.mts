@@ -1,6 +1,8 @@
 /**
  * `pnpm pins [--write] [--min-age <days>] [--no-verify]`: the scanners scanboard pins in its sources, checked against
  * their releases, and moved when a newer one is ready. Dependabot can't do it: the pins are constants in TypeScript.
+ * Also the Node.js of the Dockerfile's stages and .nvmrc, one version in all three (the newest of its major, once
+ * Docker Hub has its -alpine image).
  *
  *   pnpm pins                # what would change, and why (exit 0 nothing to do, 1 updates ready, 2 a problem)
  *   pnpm pins --write        # move each ready pin, then prettier and pnpm verify (nothing is committed)
@@ -19,7 +21,7 @@
  *
  * Reads GitHub's releases API (GH_TOKEN or GITHUB_TOKEN when set, else anonymous: 60 requests an hour, it makes five),
  * Docker Hub, ghcr.io, public.ecr.aws, raw.githubusercontent.com (the SonarScanner image's Dockerfile, for the CLI
- * version inside it) and nuget.org. Nothing about the repository is sent.
+ * version inside it), nuget.org and nodejs.org's release list. Nothing about the repository is sent.
  */
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -61,7 +63,19 @@ export interface NugetPin {
   versionAt: RegExp;
 }
 
-export type Pin = ImagePin | NugetPin;
+/** A version written in several places that must agree: each `at` may match more than once (two FROM lines). */
+export interface NodePin {
+  kind: 'node';
+  name: string;
+  /** where the version is: every match's first group */
+  sites: { file: string; at: RegExp }[];
+  /** the repository on Docker Hub that must have the version's image */
+  image: string;
+  /** the version → the image's tag */
+  tag: (version: string) => string;
+}
+
+export type Pin = ImagePin | NugetPin | NodePin;
 
 const semver = (tag: string) => (/^v?(\d+\.\d+\.\d+)$/.exec(tag) ?? [])[1];
 
@@ -140,6 +154,18 @@ export const PINS: Pin[] = [
     package: 'dotnet-sonarscanner',
     versionAt: /SONAR_SCANNER_DOTNET_VERSION = '([^']+)'/,
   },
+  {
+    // the Node.js of scanboard's own image and of .nvmrc: the newest release of the same major (another major is a
+    // person's choice, eol says when). Node's releases, with their day, from nodejs.org
+    kind: 'node',
+    name: 'Node.js',
+    sites: [
+      { file: 'Dockerfile', at: /^FROM node:(\d+\.\d+\.\d+)-alpine\b/m },
+      { file: '.nvmrc', at: /^(\d+\.\d+\.\d+)$/m },
+    ],
+    image: 'library/node',
+    tag: (v) => `${v}-alpine`,
+  },
 ];
 
 // ---------- pure: versions, the choice, the source
@@ -194,6 +220,46 @@ export function writeGroup(source: string, at: RegExp, value: string): string {
   const m = new RegExp(at.source, 'd').exec(source)!;
   const [start, end] = m.indices![1]!;
   return source.slice(0, start) + value + source.slice(end);
+}
+
+const everyMatch = (at: RegExp) => new RegExp(at.source, at.flags.includes('g') ? at.flags : `${at.flags}g`);
+
+/** The first group of each of `at`'s matches in `source`: at least one. */
+export function readGroups(source: string, at: RegExp): string[] {
+  const all = [...source.matchAll(everyMatch(at))].map((m) => m[1]);
+  if (!all.length) throw new Error(`${at} matches nothing`);
+  return all;
+}
+
+/** `source` with the first group of each of `at`'s matches set to `value`. */
+export function writeGroups(source: string, at: RegExp, value: string): string {
+  readGroups(source, at);
+  return source.replace(everyMatch(at), (whole, group: string) => whole.replace(group, () => value));
+}
+
+/** The one version a Node.js pin's files name, or which says what when they disagree. */
+export function nodeVersion(pin: NodePin, read: (file: string) => string): string {
+  const found = pin.sites.flatMap((s) => readGroups(read(s.file), s.at).map((v) => `${s.file} ${v}`));
+  const versions = new Set(found.map((f) => f.split(' ').pop()!));
+  if (versions.size !== 1) throw new Error(`the versions differ: ${found.join(', ')}`);
+  return [...versions][0];
+}
+
+/** A Node.js pin's state: the ready release, once Docker Hub has its image (`hub`, by tag). */
+export function decideNode(pin: NodePin, choice: Choice, hub: Lookup): Decision {
+  const notes = waitingNotes(choice);
+  const ready = choice.ready;
+  if (!ready) return { status: 'current', notes };
+  if (!hub[pin.tag(ready.version)])
+    return {
+      status: 'current',
+      notes: [...notes, `${ready.version} is released but has no ${pin.tag(ready.version)} image on Docker Hub yet`],
+    };
+  return {
+    status: 'update',
+    to: { version: ready.version },
+    notes: [...notes, `released ${ready.published.slice(0, 10)}; ${pin.sites.map((s) => s.file).join(' and ')} move together`],
+  };
 }
 
 /** "1.189.0 ready on 2026-12-23, 1.190.0 on 2026-12-31": the releases not out long enough yet */
@@ -319,6 +385,17 @@ async function githubReleases(repo: string, pin: ImagePin): Promise<Release[]> {
   });
 }
 
+/** Node.js's releases of one major, from nodejs.org's list (a day each, no time). */
+async function nodeReleases(major: string): Promise<Release[]> {
+  const res = await fetch('https://nodejs.org/dist/index.json');
+  if (!res.ok) throw new Error(`nodejs.org: the release list answered HTTP ${res.status}`);
+  const list = (await res.json()) as { version: string; date: string }[];
+  return list.flatMap((r) => {
+    const version = r.version.replace(/^v/, '');
+    return version.split('.')[0] === major ? [{ version, published: `${r.date}T00:00:00Z` }] : [];
+  });
+}
+
 async function nugetReleases(id: string): Promise<Release[]> {
   const index = (await (await fetch(`https://api.nuget.org/v3/registration5-gz-semver2/${id.toLowerCase()}/index.json`)).json()) as {
     items: { '@id': string; items?: { catalogEntry: { version: string; published: string; listed?: boolean } }[] }[];
@@ -342,7 +419,20 @@ interface Planned {
   error?: string;
 }
 
-async function plan(pin: Pin, source: string, now: number, minAge: number): Promise<Planned> {
+async function plan(pin: Pin, read: (file: string) => string, now: number, minAge: number): Promise<Planned> {
+  if (pin.kind === 'node') {
+    let current = '?';
+    try {
+      current = nodeVersion(pin, read);
+      const choice = choose(current, await nodeReleases(current.split('.')[0]), now, minAge);
+      const hub: Lookup = {};
+      if (choice.ready) hub[pin.tag(choice.ready.version)] = await digestOf(pin.image, pin.tag(choice.ready.version));
+      return { pin, current, decision: decideNode(pin, choice, hub) };
+    } catch (e) {
+      return { pin, current, error: (e as Error).message };
+    }
+  }
+  const source = read(pin.file);
   const current = readGroup(source, pin.versionAt);
   try {
     if (pin.kind === 'nuget') {
@@ -386,11 +476,11 @@ async function main(): Promise<number> {
   const read = (f: string) => readFileSync(join(root, f), 'utf8');
   const now = Date.now();
   const planned: Planned[] = [];
-  for (const pin of PINS) planned.push(await plan(pin, read(pin.file), now, minAge));
+  for (const pin of PINS) planned.push(await plan(pin, read, now, minAge));
 
   const width = Math.max(...PINS.map((p) => p.name.length));
   const MARK: Record<Status | 'error', string> = { current: '✔', update: '↑', rebuilt: '↻', alarm: '✖', error: '✖' };
-  console.log(`The pinned scanners (releases out for ${minAge} days or more):\n`);
+  console.log(`The pinned scanners and Node.js (releases out for ${minAge} days or more):\n`);
   for (const p of planned) {
     const status = p.error ? 'error' : p.decision!.status;
     const to = p.decision?.to && p.decision.to.version !== p.current ? ` → ${p.decision.to.version}` : '';
@@ -412,8 +502,12 @@ async function main(): Promise<number> {
   const files = new Map<string, string>();
   let readme = read('README.md');
   for (const { pin, current, decision } of moves) {
-    let source = files.get(pin.file) ?? read(pin.file);
     const to = decision!.to!;
+    if (pin.kind === 'node') {
+      for (const s of pin.sites) files.set(s.file, writeGroups(files.get(s.file) ?? read(s.file), s.at, to.version));
+      continue;
+    }
+    let source = files.get(pin.file) ?? read(pin.file);
     source = writeGroup(source, pin.versionAt, to.version);
     if (pin.kind === 'image') {
       source = writeGroup(source, pin.digestAt, to.digest!);
@@ -432,10 +526,11 @@ async function main(): Promise<number> {
       ? spawnSync(`pnpm ${args.map((a) => `"${a}"`).join(' ')}`, { cwd: root, stdio: 'inherit', shell: true })
       : spawnSync('pnpm', args, { cwd: root, stdio: 'inherit' })
     ).status;
-  pnpm(['exec', 'prettier', '--write', ...changed]);
+  // --ignore-unknown: the Dockerfile and .nvmrc are no language Prettier knows
+  pnpm(['exec', 'prettier', '--write', '--ignore-unknown', ...changed]);
   console.log(`\nWritten: ${changed.join(', ')}. For the CHANGELOG:\n`);
   console.log(
-    `- The scanners' images: ${moves.map(({ pin, current, decision }) => (decision!.status === 'rebuilt' ? `${pin.name} ${current} rebuilt` : `${pin.name} ${decision!.to!.version} (was ${current})`)).join(', ')}.`,
+    `- The pins: ${moves.map(({ pin, current, decision }) => (decision!.status === 'rebuilt' ? `${pin.name} ${current} rebuilt` : `${pin.name} ${decision!.to!.version} (was ${current})`)).join(', ')}.`,
   );
   if (opts['no-verify']) return problems.length ? 2 : 0;
   console.log('\npnpm verify:');

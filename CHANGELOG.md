@@ -30,6 +30,13 @@
 - The libraries scan (`audit`) read a file's size, then the file: a file replaced in between could get past the size
   limit. Both now come from one open file.
 
+### Repository
+
+- `pnpm pins` also moves the Node.js of the Dockerfile (now pinned to the patch, `node:26.15.1-alpine`, which a
+  scanner can verify: Semgrep flagged `node:26-alpine` as maybe affected by Node's Brotli fix) and of the new
+  `.nvmrc`, one version in the three places (a test fails when they differ): the newest release of the same major,
+  once out two weeks and on Docker Hub. The Dockerfile has a `HEALTHCHECK`.
+
 ## 0.11.0
 
 Compose files, checked: their settings in `iac`, their images in `eol`; and in `image`, what a rebuild on today's

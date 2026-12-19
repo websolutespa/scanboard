@@ -1,6 +1,7 @@
 # The scanboard CLI in an image: only so scanboard can test its image checks on itself (scout, and the secret scan of
 # the image) with `pnpm dev --build`. Not published: scanboard ships on npm.
-FROM node:26-alpine AS build
+# Node to the patch, in both stages: a scanner can tell from the tag which fixes it has (only a full version says)
+FROM node:26.15.1-alpine AS build
 WORKDIR /app
 # Node 26 no longer ships corepack: installed with npm, it then provides the pnpm version in package.json
 RUN npm install -g corepack@0.36.0 && corepack enable
@@ -11,7 +12,7 @@ COPY src src
 RUN pnpm build
 
 # what npm would install: the compiled CLI, the schema and the skill; no runtime dependencies
-FROM node:26-alpine
+FROM node:26.15.1-alpine
 # the OS fixes Alpine published after the node image was built; and node only: npm (with its own dependencies) would
 # ship unused, and Scout would report its CVEs
 RUN apk upgrade --no-cache \
