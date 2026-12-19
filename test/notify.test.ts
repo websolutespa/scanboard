@@ -82,6 +82,14 @@ acme/shop, main at 0123456: eol, audit, semgrep · [the run](https://github.com/
 `);
   });
 
+  it("a title's backslash, star or tag stays text in the table: escaped before its pipe is", () => {
+    const odd = sample();
+    odd.open[1] = { ...odd.open[1], title: 'C:\\x\\|y *z* <b>', location: 'src\\a_b.ts' };
+    expect(markdown(digestOf(odd), where)).toContain(
+      '| high | eol | `eol-11111111` | C:\\\\x\\\\\\|y \\*z\\* &lt;b&gt;: src\\\\a\\_b.ts |',
+    );
+  });
+
   it("the webhook's words: counts, IDs and the link, never a title or a location", () => {
     const many = sample();
     many.open = Array.from({ length: 23 }, (_, i) => ({

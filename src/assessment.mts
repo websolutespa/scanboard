@@ -960,19 +960,31 @@ ${a.blocks.map((b) => blockHtml(b).s).join('\n')}
 
 // ---------- Markdown
 
-const inlineMd = (x: Inline): string => {
+/**
+ * A code span shows its backslashes as written: outside a table, `\|` would show the backslash. In a table cell, GFM
+ * (GitHub, VS Code) takes away only the backslash before a pipe, so a pipe gets one and a backslash none: `a\\|b`
+ * there shows a\|b, and escaping the backslash too would show it twice.
+ */
+const codeMd = (code: string, cell: boolean) => {
+  const text = code.replace(/`/g, "'");
+  return `\`${cell ? text.replace(/\|/g, '\\|') : text}\``;
+};
+
+/** `cell`: inside a table, where a pipe ends the cell. */
+const inlineMd = (x: Inline, cell = false): string => {
   if (typeof x === 'string') return mdEscape(x);
-  if (Array.isArray(x)) return x.map(inlineMd).join('');
-  if ('code' in x) return `\`${x.code.replace(/`/g, "'").replace(/\|/g, '\\|')}\``;
+  if (Array.isArray(x)) return x.map((y) => inlineMd(y, cell)).join('');
+  if ('code' in x) return codeMd(x.code, cell);
   if ('strong' in x) {
     // "**Description. **" isn't bold in Markdown: the space goes after the closing stars
-    const [, text, space] = /^(.*?)(\s*)$/s.exec(inlineMd(x.strong))!;
-    return `**${text}**${space}`;
+    const inner = inlineMd(x.strong, cell);
+    const text = inner.trimEnd();
+    return `**${text}**${inner.slice(text.length)}`;
   }
   if ('risk' in x) return `**${RISK_LABEL[x.risk]}**`;
   if ('tag' in x) return `_${x.tag}_`;
   const href = x.href?.startsWith('#') ? `#${x.href.slice(1).toLowerCase()}` : webUrl(x.href);
-  return href ? `[${inlineMd(x.link)}](${href})` : inlineMd(x.link);
+  return href ? `[${inlineMd(x.link, cell)}](${href})` : inlineMd(x.link, cell);
 };
 
 const blockMd = (b: Block): string => {
@@ -985,7 +997,7 @@ const blockMd = (b: Block): string => {
   return [
     `| ${b.table.head.map(mdEscape).join(' | ')} |`,
     `| ${b.table.head.map((_, i) => (num.has(i) ? '---:' : '---')).join(' | ')} |`,
-    ...b.table.rows.map((r) => `| ${r.map(inlineMd).join(' | ')} |`),
+    ...b.table.rows.map((r) => `| ${r.map((c) => inlineMd(c, true)).join(' | ')} |`),
   ].join('\n');
 };
 

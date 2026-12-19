@@ -315,6 +315,16 @@ describe('the document', () => {
     expect(md).toContain('- [2. Executive summary](#s-2)');
   });
 
+  it("code in Markdown: its pipes escaped in a table cell only, its backslashes as written (GFM drops only a pipe's)", () => {
+    const blocks = [
+      { p: { code: 'a|b' } },
+      { table: { head: ['Command'], rows: [[{ code: 'a|b' }], [{ code: 'C:\\x\\|y' }], [{ strong: { code: 'c|d' } }]] } },
+    ];
+    expect(renderAssessmentMarkdown({ title: 't', blocks })).toBe(
+      ['`a|b`', '', '| Command |', '| --- |', '| `a\\|b` |', '| `C:\\x\\\\|y` |', '| **`c\\|d`** |', ''].join('\n'),
+    );
+  });
+
   it('no code quality section when nothing measured it and there are no quality findings', () => {
     const plain = renderAssessmentHtml(buildAssessment({ ...data, quality: [] }, ctx));
     expect(plain).not.toContain('Code quality');

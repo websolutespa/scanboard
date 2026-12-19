@@ -24,6 +24,9 @@
   is: a finding only when every line it covers is past or near its end of life, as the tag may pull any of them
   (`redis:7` and `mongo:7` aren't: 7.2 and 7.0 are supported), naming the line whose end of life comes last
   (`mongo:6`: 6.0, ended 2025, not the rapid 6.3). New findings, with new IDs.
+- The Markdown of `scanboard notify` (the job summary, the GitHub issue) left a title's or a location's backslashes,
+  stars and tags as Markdown: a backslash before a pipe broke the table, `*x*` turned italic. They are now text. In
+  `assessment.md`, code outside a table showed a backslash before each pipe (`a\|b`).
 
 ## 0.11.0
 

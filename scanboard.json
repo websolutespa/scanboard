@@ -14,6 +14,10 @@
     {
       "id": "codeql-431b7b91",
       "reason": "password is printed on purpose, and the server only answers on this machine"
+    },
+    {
+      "id": "codeql-d755087c",
+      "reason": "a code span in a table cell: GFM drops only the backslash before a pipe there, so escaping backslashes too would show them twice (checked on GitHub's renderer); test/assessment.test.ts pins it"
     }
   ]
 }

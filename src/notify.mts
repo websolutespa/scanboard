@@ -11,7 +11,7 @@
  *   notifies whoever watches it). Closing it is "handled": the next new findings open another.
  */
 import type { Changes, CheckResult, SecurityFinding, Severity } from './findings.mjs';
-import { SEVERITIES } from './findings.mjs';
+import { mdEscape, SEVERITIES } from './findings.mjs';
 
 /** findings.json, as much of it as a notification reads. */
 export interface FindingsJson {
@@ -84,7 +84,8 @@ export interface Where {
   link?: string;
 }
 
-const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+// a title or a location comes from the scanned repository: its backslashes, pipes, stars and tags are text
+const cell = mdEscape;
 
 /** The Markdown: for the output, the job summary and the GitHub issue. */
 export function markdown(d: Digest, where: Where): string {
