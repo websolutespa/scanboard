@@ -152,7 +152,7 @@ export function iacKinds(report: TrivyReport): string[] {
     (k) => kinds.has(k) || kinds.has(`${k}-json`) || [...kinds].some((x) => x.startsWith(`${k}-`)),
   );
   const other = [...kinds].filter((k) => !known.some((x) => k === x || k.startsWith(`${x}-`)));
-  return [...known.map((k) => IAC_KIND[k]), ...other.sort()];
+  return [...known.map((k) => IAC_KIND[k]), ...other.sort((a, b) => a.localeCompare(b))];
 }
 
 /** Every failed check with the file it was found in. */

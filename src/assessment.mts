@@ -355,7 +355,7 @@ export function buildAssessment(data: FindingsFile, ctx: AssessmentContext): Ass
   const times = data.checks
     .map((c) => c.ranAt)
     .filter((t): t is string => !!t)
-    .sort();
+    .sort((x, y) => x.localeCompare(y));
   const b: Block[] = [];
   const toc: { n: string; text: string; id: string; level: 2 | 3 }[] = [];
   const section = (n: string, text: string, level: 2 | 3 = 2) => {
