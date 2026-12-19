@@ -1,16 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
+
+Compose files, checked: their settings in `iac`, their images in `eol`; and in `image`, what a rebuild on today's
+base image would clear. No breaking change, no finding ID changed: the new findings have new IDs, but a project with
+Compose files or an image may get findings it didn't, and a `--fail-on` gate may fail where it passed. `image` now
+pulls the final stage's base image from its registry (in "What leaves your machine").
 
 ### Added
 
+- **Compose files, in `iac`.** Trivy has no checks for them and Semgrep's need a `version:` key current files leave
+  out, so a Compose file got no finding from any check. scanboard now ships nine Rego checks of its own
+  (`rules/compose`), which the pinned Trivy runs, still with no network: a service that runs `privileged`
+  (`SB-COMPOSE-0001`, high), mounts the Docker, Podman or containerd socket (`0002`, high), shares a namespace with
+  the host (`0003`, high), turns off seccomp, AppArmor or SELinux labels (`0004`, medium), adds a capability that
+  reaches the host (`0005`, high), has no `no-new-privileges` (`0006`, low), mounts a sensitive host
+  path (`0007`, high: the root, `/etc`, `/proc`, the engine's state, `~/.ssh`…), or publishes on every interface
+  of the host a database's, queue's, cache's or the engine API's port (`0008`, medium) or another one but HTTP and
+  HTTPS (`0009`, low). A Compose file is any YAML file with a `services` map that isn't a Kubernetes
+  manifest, whatever its name. Each finding is at the setting's line and links
+  Docker's documentation; its ID is keyed on the setting's path (`services.web.privileged`). New IDs only: no
+  existing `iac` finding changes. `pnpm e2e:iac` runs them on the `iac` sample, in CI on Linux.
 - **Compose services' images, in `eol`.** `eol` read Dockerfiles' `FROM` only, so the PostgreSQL 13 or Redis 6.0
   a Compose file runs beside the app was never checked. Each `image:` of `compose.yaml`, `docker-compose.yml` and
   their variants is now a pin like a `FROM`: its product's release line and the OS its tag names. Not a service's
   with `build:` (its Dockerfile is read); a development or test Compose file's are one step lower. The fix names the
   service and says to pull. Images endoflife.date has no Docker identifier for are mapped: mongo, rabbitmq,
   Elasticsearch, Kibana, Logstash, Tomcat, HAProxy, Solr, InfluxDB, Keycloak, Grafana, Jenkins, Nextcloud, Redmine.
-
 - **What a rebuild would clear, in `image`.** After Trivy's scan, each image is compared with today's release of its
   base: the final stage's `FROM` from the image's Dockerfile, pulled for the image's platform and scanned by the
   same pinned Trivy. Each finding's fix then says whether a rebuild clears it, today's base still has it, or a step of
@@ -23,18 +39,11 @@
   base and its OS, or why it wasn't compared (`FROM scratch`, a failed pull…), and the findings then stay as they
   were. Image findings of language packages list every file they were found in (`package.paths`). New IDs only;
   the base's registry is in "What leaves your machine".
-- **Compose files, in `iac`.** Trivy has no checks for them and Semgrep's need a `version:` key current files leave
-  out, so a Compose file got no finding from any check. scanboard now ships nine Rego checks of its own
-  (`rules/compose`), which the pinned Trivy runs, still with no network: a service that runs `privileged`
-  (`SB-COMPOSE-0001`, high), mounts the Docker, Podman or containerd socket (`0002`, high), shares a namespace with
-  the host (`0003`, high), turns off seccomp, AppArmor or SELinux labels (`0004`, medium), adds a capability that
-  reaches the host (`0005`, high), has no `no-new-privileges` (`0006`, low), mounts a sensitive host
-  path (`0007`, high: the root, `/etc`, `/proc`, the engine's state, `~/.ssh`…), or publishes on every interface
-  of the host a database's, queue's, cache's or the engine API's port (`0008`, medium) or another one but HTTP and
-  HTTPS (`0009`, low). A Compose file is any YAML file with a
-  `services` map that isn't a Kubernetes manifest, whatever its name. Each finding is at the setting's line and links
-  Docker's documentation; its ID is keyed on the setting's path (`services.web.privileged`). New IDs only: no
-  existing `iac` finding changes. `pnpm e2e:iac` runs them on the `iac` sample, in CI on Linux.
+
+## 0.10.1
+
+### Added
+
 - **Front-end libraries no lockfile lists, in `audit`.** The jQuery copied into `wwwroot/lib`, the Bootstrap in a
   theme folder, the AngularJS a page loads from a CDN: a part of `audit` for the whole repository, reading the files
   git sees (`node_modules`, Yarn's `.yarn/` and `.pnp.*` excepted) against retire.js's signatures, downloaded from
@@ -91,6 +100,10 @@
   `doctor` shows the policy. A row in "What leaves your machine".
 
 ### Changed
+
+- Reports, the assessment and SARIF name each check by what it does: "code pattern analysis" (Semgrep),
+  "semantic data-flow analysis" (CodeQL), "secrets scan" (gitleaks), "code security & quality" (SonarQube); the
+  tool's own name stays where a tool is meant (SARIF's `tool.driver.name`, the assessment's methodology).
 
 - A repository with WordPress in it and no `"projects"` in `scanboard.json` now has a `wordpress` project, and its
   defaults: CodeQL skips `wp-admin`, `wp-includes` and the uploads (fewer findings from core's scripts), Semgrep adds
