@@ -631,7 +631,8 @@ scratch`, pinned by digest alone, or named by an `ARG` with no default aren't co
   Azure ARM templates and Ansible: `USER` missing in a Dockerfile, a container that is privileged or runs as root, a
   bucket open to the public, a security group open to the internet. Its checks are the ones built into the image: the
   container runs with no network, the sources mounted read-only, so nothing is downloaded and the same image gives the
-  same findings. It reads the files git sees (what git ignores and the data folder skipped) and takes seconds. The
+  same findings. It reads the files git sees (what git ignores, the data folder and `*.fixture` files, a sample's stored copy
+  that nothing deploys, skipped, as `eol` skips them) and takes seconds. The
   target names the kinds of files found ("Dockerfile, Kubernetes"), or says there are none. Its findings are in the
   `config` area (`tests` under the test folders), each with Trivy's resolution and the check's page; its report is
   `iac.json`. A setting that is right for this deployment is suppressed in `"suppressions"` with the reason, not

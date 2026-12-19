@@ -1030,7 +1030,7 @@ describe('iac', () => {
     expect(after('--config-file-schemas')).toEqual(['/rules/schemas/compose.json']);
     // the data folder: git-ignored here too (tempRepo), named once
     expect(after('--skip-dirs')).toEqual(['.git', '.scanboard', 'dist']);
-    expect(after('--skip-files')).toEqual(['.env.local']);
+    expect(after('--skip-files')).toEqual(['.env.local', '**/*.fixture']);
     expect(run.args.slice(-5)).toEqual(['--format', 'json', '--output', '/work/results.json', '/src']);
     expect(existsSync(data(repo, 'iac', 'results.json'))).toBe(false);
     expect(json(security(repo, 'iac.json')).SchemaVersion).toBe(2);

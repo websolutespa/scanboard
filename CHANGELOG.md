@@ -15,6 +15,9 @@
 
 ### Fixed
 
+- `iac` read a `Dockerfile.fixture`, a sample's stored copy that nothing builds, as a Dockerfile (Trivy takes any
+  `Dockerfile.*`): `*.fixture` files are now skipped, as `eol` skips them. On this repository, the 4 findings of
+  its samples' Dockerfiles are gone.
 - `eol` skipped an image tag that names only a major version where the catalogue's lines are finer: `rabbitmq:3`,
   `mysql:5`, `php:7`, `tomcat:8`, `postgres:9`, `grafana/grafana:10` matched no line (3.13, 5.7, 7.4…), so a
   Dockerfile or Compose file running one past its end of life got no finding. Such a version is now judged as a range

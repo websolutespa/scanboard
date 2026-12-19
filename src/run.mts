@@ -1414,6 +1414,9 @@ const runIac: Runner = async (logFile) => {
       '/rules/schemas/compose.json',
       ...skipDirs.flatMap((d) => ['--skip-dirs', d]),
       ...ignored.files.flatMap((f) => ['--skip-files', f]),
+      // a sample's stored copy (Dockerfile.fixture, values.yaml.fixture), which nothing builds or deploys: eol skips it too
+      '--skip-files',
+      '**/*.fixture',
       '--format',
       'json',
       '--output',
