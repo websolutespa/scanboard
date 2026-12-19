@@ -14,7 +14,9 @@
  * The same image runs the `iac` check: `trivy config` on the repository (test/samples/trivy-config.json, from 0.76.2),
  * misconfigurations in Dockerfiles, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM templates
  * and Ansible playbooks. Results per file (and per Terraform module), each with its `Misconfigurations`: the checks it
- * failed, by the checks built into the image (no download: tested in test/iac.test.ts).
+ * failed, by the checks built into the image (no download: tested in test/iac.test.ts). Compose files have none there:
+ * scanboard's own (rules/compose, Rego), on the files rules/schemas/compose.json says are Compose files
+ * (test/samples/trivy-config-compose.json, from 0.77.0).
  */
 
 export const TRIVY_VERSION = '0.77.0';
@@ -109,7 +111,26 @@ export function trivyOs(report: TrivyReport): string | undefined {
   return `${os.Family}${os.Name ? ` ${os.Name}` : ''}${os.EOSL ? ', past its end of life' : ''}`;
 }
 
-/** The kinds of configuration `trivy config` reads, in words: its result types. */
+/**
+ * The scanners `trivy config` runs: its default list (`trivy config --help`, 0.77.0) plus `yaml`, the generic one
+ * scanboard's Compose checks run on. On a Trivy upgrade, compare the list with its help: a scanner it adds isn't run
+ * until it's here. Only the files the Compose schema matches are read as plain YAML: without the schema, `yaml` would
+ * take the Kubernetes manifests from the `kubernetes` scanner, and their findings with them.
+ */
+export const IAC_SCANNERS = [
+  'azure-arm',
+  'cloudformation',
+  'dockerfile',
+  'helm',
+  'kubernetes',
+  'terraform',
+  'terraformplan-json',
+  'terraformplan-snapshot',
+  'ansible',
+  'yaml',
+];
+
+/** The kinds of configuration `trivy config` reads, in words: its result types (`yaml`: only Compose files, by the schema). */
 export const IAC_KIND: Record<string, string> = {
   dockerfile: 'Dockerfile',
   kubernetes: 'Kubernetes',
@@ -119,6 +140,7 @@ export const IAC_KIND: Record<string, string> = {
   cloudformation: 'CloudFormation',
   'azure-arm': 'Azure ARM',
   ansible: 'Ansible',
+  yaml: 'Compose',
 };
 
 /** The kinds of configuration the report read, in words and in order: "Dockerfile, Kubernetes, Terraform". */
@@ -162,3 +184,54 @@ export function trivySourcePackage(
 export function trivyVulnerabilities(report: TrivyReport): { v: TrivyVulnerability; result: TrivyResult }[] {
   return (report.Results ?? []).flatMap((result) => (result.Vulnerabilities ?? []).map((v) => ({ v, result })));
 }
+
+/** The settings scanboard's Compose checks name (rules/compose): the last part of a resource, before an item. */
+const COMPOSE_KEYS = ['privileged', 'volumes', 'network_mode', 'pid', 'ipc', 'uts', 'userns_mode', 'security_opt', 'cap_add'];
+const COMPOSE_RESOURCE = new RegExp(`^services\\.(.+?)(?:\\.(${COMPOSE_KEYS.join('|')}))?(?:\\[(.*)\\])?$`);
+
+/**
+ * The line of a Compose check's resource in the file's text: `services.web`, `services.web.privileged`,
+ * `services.admin.security_opt[label:disable]` (an item of a list setting: its own line, or the setting's when the
+ * list is on one line). Trivy gives no lines for plain YAML, and scanboard has no YAML parser: the block style
+ * Compose files are written in, read by indentation. What isn't found falls back to the enclosing block's line (a
+ * setting inherited from an anchor: the service's), or to none.
+ */
+export function composeLine(text: string, resource: string): number | undefined {
+  const parsed = COMPOSE_RESOURCE.exec(resource);
+  if (!parsed) return undefined;
+  const [, service, key, item] = parsed;
+  const lines = text.split(/\r?\n/);
+  const indent = (l: string) => l.length - l.trimStart().length;
+  const blank = (l: string) => !l.trim() || l.trimStart().startsWith('#');
+  const quoted = (name: string) => `(?:${escapeRegex(name)}|"${escapeRegex(name)}"|'${escapeRegex(name)}')`;
+  /** the line of `name:` among the children of the block at `from` (the whole file: -1), and where its block ends */
+  const child = (from: number, name: string): { at: number; end: number } | undefined => {
+    const parent = from < 0 ? -1 : indent(lines[from]);
+    const end = (start: number, level: number) => {
+      let i = start + 1;
+      while (i < lines.length && (blank(lines[i]) || indent(lines[i]) > level)) i++;
+      return i;
+    };
+    const stop = from < 0 ? lines.length : end(from, parent);
+    const pattern = new RegExp(`^${quoted(name)}\\s*:(\\s|$)`);
+    let level: number | undefined;
+    for (let i = from + 1; i < stop; i++) {
+      if (blank(lines[i])) continue;
+      level ??= indent(lines[i]); // the children's indentation: the first one's
+      if (indent(lines[i]) !== level) continue;
+      if (pattern.test(lines[i].trimStart())) return { at: i, end: end(i, level) };
+    }
+    return undefined;
+  };
+  const services = child(-1, 'services');
+  const svc = services && child(services.at, service);
+  if (!svc) return undefined;
+  const setting = key ? child(svc.at, key) : undefined;
+  if (!setting) return svc.at + 1;
+  if (item !== undefined) {
+    for (let i = setting.at; i < setting.end; i++) if (!blank(lines[i]) && lines[i].includes(item)) return i + 1;
+  }
+  return setting.at + 1;
+}
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

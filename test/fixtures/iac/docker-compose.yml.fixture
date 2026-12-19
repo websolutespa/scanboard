@@ -1,3 +1,8 @@
+x-defaults: &defaults
+  restart: unless-stopped
+  security_opt:
+    - seccomp:unconfined
+
 services:
   web:
     image: shop/web:latest
@@ -5,3 +10,35 @@ services:
     network_mode: host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - ./public:/app/public:ro
+
+  worker:
+    <<: *defaults
+    image: shop/worker:latest
+    pid: host
+    cap_add:
+      - CAP_SYS_ADMIN
+      - NET_BIND_SERVICE
+    volumes:
+      - type: bind
+        source: /run/podman/podman.sock
+        target: /var/run/docker.sock
+
+  admin:
+    image: shop/admin:latest
+    ipc: "host"
+    security_opt:
+      - apparmor=unconfined
+      - label:disable
+
+  api:
+    image: shop/api:latest
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "8080:8080"
+
+  cache:

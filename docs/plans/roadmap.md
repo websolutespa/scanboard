@@ -696,6 +696,35 @@ same "one action clears several findings" in `audit` (one parent upgrade, severa
 **Estimate:** about 2 days: the base scan and the three-way split, the note and the `fix` texts, the report, the
 skill, tests on recorded Scout and Trivy output of an image and its base.
 
+### 24. Compose files, in iac
+
+**Status:** done 2026-12-19 (the ninth of the notes below): `rules/compose` (six Rego checks and a library),
+`rules/schemas/compose.json`, `composeLine` in `src/trivy.mts`, the Compose branch of `fromIac`; `pnpm e2e:iac`.
+
+**Why.** Neither Semgrep's registry nor Opengrep's rules check a Compose file without `version:` (milestone 22), and
+Trivy has none (milestone 12): a privileged service or a mounted Docker socket went unreported.
+
+**What was settled.**
+
+- In `iac` (the user's choice), as Rego checks Trivy runs, not Semgrep rules: Compose is configuration, next to the
+  Dockerfiles. Written from the Compose specification; Kubernetes' Trivy checks (KSV) set the severities.
+- Trivy reads Compose files with its generic `yaml` scanner, which isn't in its default list: `--misconfig-scanners`
+  names the defaults plus `yaml` (`IAC_SCANNERS`, to compare with `trivy config --help` when the pin moves). Alone,
+  `yaml` takes every YAML file, the Kubernetes manifests included, from the scanners of their kind: the sample's
+  manifest lost its 26 findings. A schema (`--config-file-schemas`: a `services` map, no `apiVersion` or `kind`)
+  keeps it to Compose files, whatever their name; this repository's `compose.yaml` is read, its lockfile and
+  workflows aren't.
+- Trivy gives no lines for plain YAML, and scanboard has no runtime dependency to parse it: each check sets its
+  resource to the setting's path (`services.admin.security_opt[label:disable]`, the item for a list), the ID keys on
+  it (a line moved keeps it; a service renamed is a new finding), and `composeLine` finds the line by indentation. A
+  setting from an anchor (`<<: *defaults`) falls back to the service's line.
+- A Rego check that doesn't compile or matches nothing is dropped without an error (a helper named `set`, a built-in,
+  did that; `not f(x.missing)` matched nothing): `pnpm e2e:iac` runs the rules on the sample with the pinned Trivy and
+  checks every finding, and that Kubernetes, Helm and Terraform keep theirs. A CI job on Linux.
+- Not done: `extends:` and `include:` (other files, resolved by Compose); sensitive host paths mounted (`/`,
+  `/etc`, `/proc`); ports published on every interface; the flow style (`{privileged: true}`) found at the service's
+  line at best.
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |
@@ -817,7 +846,7 @@ today against the cost, and puts first what runs locally and needs no one's deci
 
    _Why here:_ Semgrep works today, so no pressure; the spike also settles the Compose rules: a day.
 
-9. **Compose files without `version:`.** Neither Semgrep's registry nor Opengrep's rules check them (milestone 22),
+9. **Compose files without `version:`.** Done 2026-12-19: milestone 24. Neither Semgrep's registry nor Opengrep's rules check them (milestone 22),
    and Trivy has no Compose checks (milestone 12): a Compose file written to the current specification gets no finding
    from any check. Rules of scanboard's own, written from the Compose specification rather than copied from the
    registry's (whose licence forbids passing them on): a privileged service, the Docker socket mounted, the host's

@@ -165,8 +165,10 @@ import { bunAdvisories, bunLockGraph, checkBunReport, parseBunLock, type BunLock
 import { yarnBerryAdvisories, yarnBerryGraph, yarnClassicReport, yarnNpm6Report } from './yarn.mjs';
 import {
   checkTrivyReport,
+  composeLine,
   iacKinds,
   IAC_KIND,
+  IAC_SCANNERS,
   TRIVY_CACHE_VOLUME,
   TRIVY_IMAGE,
   TRIVY_VERSION,
@@ -287,6 +289,8 @@ const selected: Check[] = reportOnly ? [] : explicit ? CHECKS.filter((c) => posi
 
 const { root } = project;
 const out = project.dirs.security;
+/** scanboard's own Trivy checks and the schemas they select files by (rules/, shipped in the package next to dist/) */
+const RULES_DIR = join(import.meta.dirname, '..', 'rules');
 const checksDir = join(out, 'checks');
 const logsDir = join(out, 'logs');
 const areas = project.config.areas;
@@ -1285,6 +1289,7 @@ function gitIgnored(): { dirs: string[]; files: string[] } {
  * The .git folder is hidden under an empty one: Trivy otherwise asks git whether the tree is dirty, over every file,
  * node_modules included and before any skip (24 s instead of 2 here), and copies branch, commit and author into its
  * report. A .git file (a worktree) points outside the mount, so there's nothing to hide.
+ * Compose files get scanboard's own checks (rules/compose, mounted read-only with the schema that tells a Compose file).
  */
 const runIac: Runner = async (logFile) => {
   const kinds = Object.values(IAC_KIND).join(', ');
@@ -1309,12 +1314,23 @@ const runIac: Runner = async (logFile) => {
       ...(gitDir ? ['--mount', 'type=tmpfs,destination=/src/.git'] : []),
       '--mount',
       `type=bind,source=${work},target=/work`,
+      '--mount',
+      `type=bind,source=${RULES_DIR},target=/rules,readonly`,
       TRIVY_IMAGE,
       'config',
       // the checks built into the image: nothing to download (there's no network), the same findings each run
       '--skip-check-update',
       '--disable-telemetry',
       '--skip-version-check',
+      // and scanboard's for Compose files, which Trivy has none for: the files the schema matches, read as plain YAML
+      '--misconfig-scanners',
+      IAC_SCANNERS.join(','),
+      '--config-check',
+      '/rules/compose',
+      '--check-namespaces',
+      'scanboard',
+      '--config-file-schemas',
+      '/rules/schemas/compose.json',
       ...skipDirs.flatMap((d) => ['--skip-dirs', d]),
       ...ignored.files.flatMap((f) => ['--skip-files', f]),
       '--format',
@@ -1340,13 +1356,20 @@ const runIac: Runner = async (logFile) => {
   const reportPath = join(out, 'iac.json');
   writeFileSync(reportPath, JSON.stringify(report, null, 2));
   const found = iacKinds(report);
+  const compose = found.includes(IAC_KIND.yaml);
+  const texts = new Map<string, string | undefined>();
+  const lineOf = (file: string, resource: string) => {
+    if (!texts.has(file)) texts.set(file, readIfThere(join(root, file)));
+    const text = texts.get(file);
+    return text === undefined ? undefined : composeLine(text, resource);
+  };
   return withFindings({
     target: found.length
-      ? `infrastructure as code: ${found.join(', ')}, with Trivy's built-in checks`
+      ? `infrastructure as code: ${found.join(', ')}, with Trivy's built-in checks${compose ? " and scanboard's for Compose" : ''}`
       : `infrastructure as code: none found (${kinds})`,
     tool: `Trivy ${report.Trivy?.Version ?? TRIVY_VERSION}`,
     report: rel(reportPath),
-    findings: fromIac(report, codeKeys(root), areas),
+    findings: fromIac(report, codeKeys(root), areas, lineOf),
   });
 };
 

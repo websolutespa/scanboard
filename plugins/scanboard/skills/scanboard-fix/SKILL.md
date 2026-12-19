@@ -159,8 +159,10 @@ For each, read the flagged code and enough context to decide, and the rule docum
   `details` say how it was recognised (its content, SHA-1 or file name, or the URL) and, for a CDN URL, every page
   that loads it. `cve`, `kev` and `epss` as for the lockfiles' advisories.
 - secrets: rule, location, `rotate` (never the value: rule 1).
-- iac: the `rule` (Trivy's check ID: `DS-0002`, `KSV-0017`, `AWS-0107`), the `url` (the check's page, with the
-  compliant setting), the `details` (Trivy's message and the resource, `Deployment/web` or `aws_s3_bucket.assets`).
+- iac: the `rule` (Trivy's check ID: `DS-0002`, `KSV-0017`, `AWS-0107`; scanboard's own for Compose files:
+  `SB-COMPOSE-0001`…), the `url` (the check's page, with the compliant setting; Docker's documentation of the
+  setting for Compose), the `details` (the message and the resource, `Deployment/web`, `aws_s3_bucket.assets`, or
+  the Compose setting's path, `services.web.privileged`).
 - sonarqube: the `url` (the rule's page on rules.sonarsource.com: why it matters, the compliant pattern), the
   `details` (SonarQube's message, then the impacts: `reliability high`, `maintainability medium`), and the effort
   estimate in the `fix`.
@@ -282,7 +284,9 @@ picked up by the next build`).
 
 - **Infrastructure misconfigurations (iac).** Change the setting in the file the finding names, as the check's page
   shows: `USER` in the Dockerfile, a `securityContext` in the manifest (`runAsNonRoot`, `readOnlyRootFilesystem`,
-  `allowPrivilegeEscalation: false`), `block_public_acls = true` in Terraform. Some depend on how the app is deployed:
+  `allowPrivilegeEscalation: false`), `block_public_acls = true` in Terraform, `no-new-privileges:true` or no
+  `privileged` in a Compose service. A Compose setting inherited from an anchor (`<<: *defaults`) is found at the
+  service's line: change it where the anchor defines it, if every service using it can do without. Some depend on how the app is deployed:
   a health check the orchestrator already does, a bucket that serves a public website, root needed by an init step.
   Don't guess those: suppress with that reason when the code or the docs say so, else escalate. Never a `trivy:ignore`
   comment (rule 3). A Dockerfile change changes the image: re-run the image check with `--build` too.

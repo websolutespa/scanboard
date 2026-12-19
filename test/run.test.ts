@@ -811,7 +811,7 @@ describe('iac', () => {
     expect(r.code).toBe(1);
     expect(results(r.out)).toEqual([expect.stringMatching(/^✔ iac: 8 finding\(s\)/)]);
     const [run] = ran(/^docker run/);
-    expect(run.args.slice(0, 10)).toEqual([
+    expect(run.args.slice(0, 12)).toEqual([
       'run',
       '--rm',
       '--network',
@@ -823,10 +823,17 @@ describe('iac', () => {
       'type=tmpfs,destination=/src/.git',
       '--mount',
       `type=bind,source=${data(repo, 'iac')},target=/work`,
+      // scanboard's Compose checks, from the package
+      '--mount',
+      `type=bind,source=${join(import.meta.dirname, '..', 'rules')},target=/rules,readonly`,
     ]);
-    expect(run.args[10]).toMatch(/^aquasec\/trivy:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);
+    expect(run.args[12]).toMatch(/^aquasec\/trivy:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/);
     expect(run.args).toContain('--skip-check-update');
     const after = (flag: string) => run.args.filter((_, i) => run.args[i - 1] === flag);
+    expect(after('--misconfig-scanners')[0]).toMatch(/^azure-arm,.*,kubernetes,.*,yaml$/);
+    expect(after('--config-check')).toEqual(['/rules/compose']);
+    expect(after('--check-namespaces')).toEqual(['scanboard']);
+    expect(after('--config-file-schemas')).toEqual(['/rules/schemas/compose.json']);
     // the data folder: git-ignored here too (tempRepo), named once
     expect(after('--skip-dirs')).toEqual(['.git', '.scanboard', 'dist']);
     expect(after('--skip-files')).toEqual(['.env.local']);
@@ -854,7 +861,7 @@ describe('iac', () => {
     expect(json(security(repo, 'checks', 'iac.json'))).toMatchObject({
       status: 'clean',
       target:
-        'infrastructure as code: none found (Dockerfile, Kubernetes, Helm, Terraform, Terraform plan, CloudFormation, Azure ARM, Ansible)',
+        'infrastructure as code: none found (Dockerfile, Kubernetes, Helm, Terraform, Terraform plan, CloudFormation, Azure ARM, Ansible, Compose)',
     });
   });
 

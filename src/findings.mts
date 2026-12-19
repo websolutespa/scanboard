@@ -1477,11 +1477,16 @@ const TRIVY_SEVERITY: Record<string, Severity> = { CRITICAL: 'critical', HIGH: '
  * file and the resource when it names no line (a Dockerfile without USER); the same twice in one file is told apart by
  * order. Configuration, whatever the folder (a Dockerfile in a python project's root is still configuration), unless
  * it's a test's. `keyOf`: codeKeys(root).
+ *
+ * scanboard's Compose checks (`SB-COMPOSE-…`, rules/compose) name no line, as Trivy reads Compose files as plain YAML:
+ * their resource is the setting's path (`services.web.privileged`), which keys the ID (a service renamed is a new
+ * finding, a line moved isn't) and which `lineOf` (composeLine over the file's text) turns into the location's line.
  */
 export function fromIac(
   report: TrivyReport,
   keyOf: (rule: string, path: string, start: number, end: number) => string,
   areas?: Areas,
+  lineOf?: (path: string, resource: string) => number | undefined,
 ): SecurityFinding[] {
   const seen = new Map<string, number>();
   return trivyMisconfigurations(report).map(({ m, result }) => {
@@ -1493,6 +1498,8 @@ export function fromIac(
     const n = (seen.get(key) ?? 0) + 1;
     seen.set(key, n);
     const resolution = m.Resolution?.trim().replace(/\.?$/, '.');
+    // after the key: a Compose check's line is only where to look
+    const at = line ?? (result.Type === 'yaml' && resource ? lineOf?.(file, resource) : undefined);
     return {
       id: idOf('iac', n > 1 ? `${key}\0${n}` : key),
       check: 'iac',
@@ -1500,9 +1507,9 @@ export function fromIac(
       area: areaOfFile(file, areas) === 'tests' ? 'tests' : 'config',
       rule: m.ID,
       title: m.Title ?? m.ID,
-      location: line ? `${file}:${line}` : file,
+      location: at ? `${file}:${at}` : file,
       file,
-      ...(line ? { line } : {}),
+      ...(at ? { line: at } : {}),
       fix: `${resolution ? `${resolution} ` : ''}A setting that is right for this deployment is suppressed with a reason in "suppressions" in scanboard.json, not with a trivy:ignore comment.`,
       url: m.PrimaryURL,
       details: [m.Message, resource && `resource ${resource}`, m.Description].filter(Boolean).join(' · '),

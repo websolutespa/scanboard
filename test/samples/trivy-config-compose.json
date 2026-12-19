@@ -1,0 +1,289 @@
+{
+  "SchemaVersion": 2,
+  "Trivy": {
+    "Version": "0.77.0"
+  },
+  "CreatedAt": "2026-12-19T09:30:26.881746001Z",
+  "ArtifactName": "/src",
+  "ArtifactType": "filesystem",
+  "Results": [
+    {
+      "Target": "docker-compose.yml",
+      "Class": "config",
+      "Type": "yaml",
+      "MisconfSummary": {
+        "Successes": 0,
+        "Failures": 12
+      },
+      "Misconfigurations": [
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0001",
+          "AVDID": "SB-COMPOSE-0001",
+          "Title": "A Compose service runs privileged",
+          "Description": "A privileged container has every Linux capability and the host's devices: a process that escapes it is root on the host.",
+          "Message": "service \"web\" runs privileged",
+          "Namespace": "scanboard.compose.privileged",
+          "Query": "data.scanboard.compose.privileged.deny",
+          "Resolution": "Remove privileged: true; add only the capabilities the service needs (cap_add) and the devices it uses (devices).",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#privileged",
+          "References": ["https://docs.docker.com/reference/compose-file/services/#privileged"],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.web.privileged",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0002",
+          "AVDID": "SB-COMPOSE-0002",
+          "Title": "A Compose service mounts the container engine's socket",
+          "Description": "The Docker, Podman or containerd socket gives whoever holds it control of the engine: it can start a privileged container, which is root on the host.",
+          "Message": "service \"web\" mounts /var/run/docker.sock",
+          "Namespace": "scanboard.compose.engine_socket",
+          "Query": "data.scanboard.compose.engine_socket.deny",
+          "Resolution": "Remove the socket's volume; a service that must talk to the engine goes through a proxy that allows only the calls it makes (a socket proxy).",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://docs.docker.com/engine/security/#docker-daemon-attack-surface",
+          "References": ["https://docs.docker.com/engine/security/#docker-daemon-attack-surface"],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.web.volumes[/var/run/docker.sock]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0002",
+          "AVDID": "SB-COMPOSE-0002",
+          "Title": "A Compose service mounts the container engine's socket",
+          "Description": "The Docker, Podman or containerd socket gives whoever holds it control of the engine: it can start a privileged container, which is root on the host.",
+          "Message": "service \"worker\" mounts /run/podman/podman.sock",
+          "Namespace": "scanboard.compose.engine_socket",
+          "Query": "data.scanboard.compose.engine_socket.deny",
+          "Resolution": "Remove the socket's volume; a service that must talk to the engine goes through a proxy that allows only the calls it makes (a socket proxy).",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://docs.docker.com/engine/security/#docker-daemon-attack-surface",
+          "References": ["https://docs.docker.com/engine/security/#docker-daemon-attack-surface"],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.worker.volumes[/run/podman/podman.sock]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0003",
+          "AVDID": "SB-COMPOSE-0003",
+          "Title": "A Compose service shares a namespace with the host",
+          "Description": "With the host's network, PID, IPC, UTS or user namespace, the container sees and reaches what the host's processes do: their listening ports, the processes themselves, their shared memory.",
+          "Message": "service \"admin\" has ipc: host",
+          "Namespace": "scanboard.compose.host_namespace",
+          "Query": "data.scanboard.compose.host_namespace.deny",
+          "Resolution": "Remove network_mode: host (publish the ports the service needs instead), and pid, ipc, uts or userns_mode: host.",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#network_mode",
+          "References": [
+            "https://docs.docker.com/reference/compose-file/services/#network_mode",
+            "https://docs.docker.com/reference/compose-file/services/#pid"
+          ],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.admin.ipc",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0003",
+          "AVDID": "SB-COMPOSE-0003",
+          "Title": "A Compose service shares a namespace with the host",
+          "Description": "With the host's network, PID, IPC, UTS or user namespace, the container sees and reaches what the host's processes do: their listening ports, the processes themselves, their shared memory.",
+          "Message": "service \"web\" has network_mode: host",
+          "Namespace": "scanboard.compose.host_namespace",
+          "Query": "data.scanboard.compose.host_namespace.deny",
+          "Resolution": "Remove network_mode: host (publish the ports the service needs instead), and pid, ipc, uts or userns_mode: host.",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#network_mode",
+          "References": [
+            "https://docs.docker.com/reference/compose-file/services/#network_mode",
+            "https://docs.docker.com/reference/compose-file/services/#pid"
+          ],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.web.network_mode",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0003",
+          "AVDID": "SB-COMPOSE-0003",
+          "Title": "A Compose service shares a namespace with the host",
+          "Description": "With the host's network, PID, IPC, UTS or user namespace, the container sees and reaches what the host's processes do: their listening ports, the processes themselves, their shared memory.",
+          "Message": "service \"worker\" has pid: host",
+          "Namespace": "scanboard.compose.host_namespace",
+          "Query": "data.scanboard.compose.host_namespace.deny",
+          "Resolution": "Remove network_mode: host (publish the ports the service needs instead), and pid, ipc, uts or userns_mode: host.",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#network_mode",
+          "References": [
+            "https://docs.docker.com/reference/compose-file/services/#network_mode",
+            "https://docs.docker.com/reference/compose-file/services/#pid"
+          ],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.worker.pid",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0004",
+          "AVDID": "SB-COMPOSE-0004",
+          "Title": "A Compose service turns off a security profile",
+          "Description": "seccomp or AppArmor unconfined, SELinux labelling disabled, or the kernel's system paths unmasked take away a layer that limits what a compromised process can do to the host.",
+          "Message": "service \"admin\" has security_opt apparmor=unconfined",
+          "Namespace": "scanboard.compose.security_profile_off",
+          "Query": "data.scanboard.compose.security_profile_off.deny",
+          "Resolution": "Remove the setting from security_opt; if the service needs a system call or a path the default profile blocks, give it a profile of its own that allows only that.",
+          "Severity": "MEDIUM",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#security_opt",
+          "References": [
+            "https://docs.docker.com/reference/compose-file/services/#security_opt",
+            "https://docs.docker.com/engine/security/seccomp/"
+          ],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.admin.security_opt[apparmor=unconfined]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0004",
+          "AVDID": "SB-COMPOSE-0004",
+          "Title": "A Compose service turns off a security profile",
+          "Description": "seccomp or AppArmor unconfined, SELinux labelling disabled, or the kernel's system paths unmasked take away a layer that limits what a compromised process can do to the host.",
+          "Message": "service \"admin\" has security_opt label:disable",
+          "Namespace": "scanboard.compose.security_profile_off",
+          "Query": "data.scanboard.compose.security_profile_off.deny",
+          "Resolution": "Remove the setting from security_opt; if the service needs a system call or a path the default profile blocks, give it a profile of its own that allows only that.",
+          "Severity": "MEDIUM",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#security_opt",
+          "References": [
+            "https://docs.docker.com/reference/compose-file/services/#security_opt",
+            "https://docs.docker.com/engine/security/seccomp/"
+          ],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.admin.security_opt[label:disable]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0004",
+          "AVDID": "SB-COMPOSE-0004",
+          "Title": "A Compose service turns off a security profile",
+          "Description": "seccomp or AppArmor unconfined, SELinux labelling disabled, or the kernel's system paths unmasked take away a layer that limits what a compromised process can do to the host.",
+          "Message": "service \"worker\" has security_opt seccomp:unconfined",
+          "Namespace": "scanboard.compose.security_profile_off",
+          "Query": "data.scanboard.compose.security_profile_off.deny",
+          "Resolution": "Remove the setting from security_opt; if the service needs a system call or a path the default profile blocks, give it a profile of its own that allows only that.",
+          "Severity": "MEDIUM",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#security_opt",
+          "References": [
+            "https://docs.docker.com/reference/compose-file/services/#security_opt",
+            "https://docs.docker.com/engine/security/seccomp/"
+          ],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.worker.security_opt[seccomp:unconfined]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0005",
+          "AVDID": "SB-COMPOSE-0005",
+          "Title": "A Compose service adds a dangerous Linux capability",
+          "Description": "ALL, SYS_ADMIN, SYS_MODULE, SYS_PTRACE, SYS_RAWIO, DAC_READ_SEARCH, NET_ADMIN, BPF and PERFMON each let a process reach the host's kernel, other processes or the host's files: close to running privileged.",
+          "Message": "service \"worker\" adds SYS_ADMIN",
+          "Namespace": "scanboard.compose.dangerous_capability",
+          "Query": "data.scanboard.compose.dangerous_capability.deny",
+          "Resolution": "Remove the capability from cap_add; if the service needs a narrower one, add that instead, after cap_drop: [ALL].",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#cap_add",
+          "References": [
+            "https://docs.docker.com/reference/compose-file/services/#cap_add",
+            "https://man7.org/linux/man-pages/man7/capabilities.7.html"
+          ],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.worker.cap_add[CAP_SYS_ADMIN]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0006",
+          "AVDID": "SB-COMPOSE-0006",
+          "Title": "A Compose service lets its processes gain privileges",
+          "Description": "Without no-new-privileges, a setuid or setcap binary in the image can raise a process's privileges inside the container.",
+          "Message": "service \"admin\" has no no-new-privileges",
+          "Namespace": "scanboard.compose.no_new_privileges",
+          "Query": "data.scanboard.compose.no_new_privileges.deny",
+          "Resolution": "Add no-new-privileges:true to the service's security_opt.",
+          "Severity": "LOW",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#security_opt",
+          "References": [
+            "https://docs.docker.com/reference/compose-file/services/#security_opt",
+            "https://docs.docker.com/reference/cli/docker/container/run/#security-opt"
+          ],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.admin",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0006",
+          "AVDID": "SB-COMPOSE-0006",
+          "Title": "A Compose service lets its processes gain privileges",
+          "Description": "Without no-new-privileges, a setuid or setcap binary in the image can raise a process's privileges inside the container.",
+          "Message": "service \"worker\" has no no-new-privileges",
+          "Namespace": "scanboard.compose.no_new_privileges",
+          "Query": "data.scanboard.compose.no_new_privileges.deny",
+          "Resolution": "Add no-new-privileges:true to the service's security_opt.",
+          "Severity": "LOW",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#security_opt",
+          "References": [
+            "https://docs.docker.com/reference/compose-file/services/#security_opt",
+            "https://docs.docker.com/reference/cli/docker/container/run/#security-opt"
+          ],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.worker",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        }
+      ]
+    }
+  ]
+}

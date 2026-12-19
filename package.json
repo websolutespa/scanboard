@@ -34,6 +34,7 @@
   },
   "files": [
     "dist",
+    "rules",
     "plugins/scanboard/skills",
     "scanboard.schema.json",
     "README.md",
@@ -62,6 +63,7 @@
     "prepack": "pnpm build",
     "fixtures": "tsx test/fixtures/make.mts",
     "e2e:audit": "tsx test/e2e-audit.mts",
+    "e2e:iac": "tsx test/e2e-iac.mts",
     "pins": "tsx scripts/pins.mts"
   },
   "devDependencies": {

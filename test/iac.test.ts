@@ -2,13 +2,15 @@
  * The iac check's report (src/trivy.mts, fromIac in src/findings.mts): `trivy config --format json` turned into
  * findings, on a report recorded from Trivy 0.76.2 on a repository with a Dockerfile, a Kubernetes Deployment and a
  * Terraform module (test/samples/trivy-config.json: a few of their 31 failed checks, without the code excerpts).
+ * scanboard's own Compose checks (rules/compose) on the iac sample's Compose file: test/samples/trivy-config-compose.json,
+ * recorded from Trivy 0.77.0 on test/fixtures/iac/docker-compose.yml.fixture (`pnpm e2e:iac` runs them for real).
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fromIac } from '../src/findings.mjs';
 import { owaspOf } from '../src/owasp.mjs';
-import { checkTrivyReport, iacKinds, trivyMisconfigurations, type TrivyReport } from '../src/trivy.mjs';
+import { checkTrivyReport, composeLine, IAC_SCANNERS, iacKinds, trivyMisconfigurations, type TrivyReport } from '../src/trivy.mjs';
 
 const report = JSON.parse(readFileSync(join(import.meta.dirname, 'samples', 'trivy-config.json'), 'utf8')) as TrivyReport;
 /** what codeKeys(root) would give: the rule, the file and the lines, without reading a file */
@@ -136,5 +138,137 @@ describe('fromIac', () => {
     // the python layout ('./' is the application): configuration all the same
     const python = { app: ['./'], scripts: [], tests: ['tests/'] };
     expect(fromIac(report, keyOf, python).every((f) => f.area === 'config')).toBe(true);
+  });
+});
+
+describe("Compose files: scanboard's own checks", () => {
+  const sample = JSON.parse(readFileSync(join(import.meta.dirname, 'samples', 'trivy-config-compose.json'), 'utf8')) as TrivyReport;
+  const text = readFileSync(join(import.meta.dirname, 'fixtures', 'iac', 'docker-compose.yml.fixture'), 'utf8');
+  const compose = fromIac(sample, keyOf, undefined, (_file, resource) => composeLine(text, resource));
+  const rules = join(import.meta.dirname, '..', 'rules');
+
+  it('every rule fired on the sample, as Trivy read it: the kind is Compose', () => {
+    expect(checkTrivyReport(sample)).toBe(sample);
+    expect(iacKinds(sample)).toEqual(['Compose']);
+    const ids = readdirSync(join(rules, 'compose'))
+      .filter((f) => f !== 'lib.rego')
+      .map((f) => /^#\s+id: (SB-COMPOSE-\d{4})$/m.exec(readFileSync(join(rules, 'compose', f), 'utf8'))![1])
+      .sort();
+    expect(ids).toEqual(['SB-COMPOSE-0001', 'SB-COMPOSE-0002', 'SB-COMPOSE-0003', 'SB-COMPOSE-0004', 'SB-COMPOSE-0005', 'SB-COMPOSE-0006']);
+    expect([...new Set(compose.map((f) => f.rule))].sort()).toEqual(ids);
+  });
+
+  it("each finding at its setting's line, the Docker page as its url, the recommended action as its fix", () => {
+    expect(compose.map((f) => `${f.rule} ${f.severity} ${f.location}`)).toEqual([
+      'SB-COMPOSE-0001 high docker-compose.yml:9',
+      'SB-COMPOSE-0002 high docker-compose.yml:12',
+      'SB-COMPOSE-0002 high docker-compose.yml:24', // the long syntax: the source's line
+      'SB-COMPOSE-0003 high docker-compose.yml:29',
+      'SB-COMPOSE-0003 high docker-compose.yml:10',
+      'SB-COMPOSE-0003 high docker-compose.yml:18',
+      'SB-COMPOSE-0004 medium docker-compose.yml:31',
+      'SB-COMPOSE-0004 medium docker-compose.yml:32',
+      'SB-COMPOSE-0004 medium docker-compose.yml:15', // from the x-defaults anchor: the service's line
+      'SB-COMPOSE-0005 high docker-compose.yml:20',
+      'SB-COMPOSE-0006 low docker-compose.yml:27',
+      'SB-COMPOSE-0006 low docker-compose.yml:15',
+    ]);
+    // web runs privileged: that finding, not also one for no-new-privileges; api is hardened, cache empty
+    expect(compose.filter((f) => f.rule === 'SB-COMPOSE-0006').map((f) => f.details)).toEqual([
+      expect.stringMatching(/^service "admin" has no no-new-privileges · resource services\.admin · /),
+      expect.stringMatching(/^service "worker" has no no-new-privileges · resource services\.worker · /),
+    ]);
+    expect(compose.find((f) => f.rule === 'SB-COMPOSE-0001')).toMatchObject({
+      check: 'iac',
+      area: 'config',
+      title: 'A Compose service runs privileged',
+      file: 'docker-compose.yml',
+      line: 9,
+      url: 'https://docs.docker.com/reference/compose-file/services/#privileged',
+    });
+    expect(compose[0].fix).toMatch(/^Remove privileged: true; add only the capabilities the service needs .*\. A setting that is right/);
+    expect(owaspOf(compose[0])).toBe('A02:2025');
+  });
+
+  it("IDs by the rule, the file and the setting's path, never the line: a line moved keeps its ID", () => {
+    expect(compose.map((f) => f.id)).toEqual([
+      'iac-b607fa88',
+      'iac-9a8d33a4',
+      'iac-54a7de43',
+      'iac-717ae15a',
+      'iac-3ef5a846',
+      'iac-2f550072',
+      'iac-97f3eae9',
+      'iac-533f205d',
+      'iac-8411be07',
+      'iac-a2c496b4',
+      'iac-ba2af654',
+      'iac-f0b5c277',
+    ]);
+    const moved = fromIac(sample, keyOf, undefined, (_file, resource) => composeLine(`# a comment\n\n${text}`, resource));
+    expect(moved.map((f) => f.id)).toEqual(compose.map((f) => f.id));
+    expect(moved[0].line).toBe(11);
+    // no text to read: the file alone, the same IDs
+    const unread = fromIac(sample, keyOf);
+    expect(unread.map((f) => f.id)).toEqual(compose.map((f) => f.id));
+    expect(unread[0]).toMatchObject({ location: 'docker-compose.yml' });
+    expect(unread[0].line).toBeUndefined();
+  });
+
+  it('Trivy runs its default scanners and the generic YAML one, which the schema keeps to Compose files', () => {
+    expect(IAC_SCANNERS).toEqual([
+      'azure-arm',
+      'cloudformation',
+      'dockerfile',
+      'helm',
+      'kubernetes',
+      'terraform',
+      'terraformplan-json',
+      'terraformplan-snapshot',
+      'ansible',
+      'yaml',
+    ]);
+    const schema = JSON.parse(readFileSync(join(rules, 'schemas', 'compose.json'), 'utf8')) as { required: string[] };
+    expect(schema.required).toEqual(['services']);
+    const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { files: string[] };
+    expect(pkg.files).toContain('rules');
+  });
+});
+
+describe('composeLine', () => {
+  const file = [
+    '# a stack',
+    'name: shop',
+    'services:',
+    '  "web.front":',
+    '    image: web',
+    '    cap_add: [SYS_ADMIN, NET_ADMIN]',
+    '    security_opt:',
+    '',
+    '      # turned off for the debugger',
+    "      - 'seccomp:unconfined'",
+    '  db:',
+    '    image: postgres',
+    '    volumes:',
+    '      - db:/var/lib/postgresql/data',
+    'volumes:',
+    '  db:',
+    '    privileged: true',
+  ].join('\r\n');
+
+  it('a service (a quoted name with a dot), a setting, an item in a block or a flow list', () => {
+    expect(composeLine(file, 'services.web.front')).toBe(4);
+    expect(composeLine(file, 'services.web.front.cap_add[NET_ADMIN]')).toBe(6);
+    expect(composeLine(file, 'services.web.front.security_opt[seccomp:unconfined]')).toBe(10);
+    expect(composeLine(file, 'services.db.volumes')).toBe(13);
+  });
+
+  it("what isn't there falls back to the enclosing block, never to another one's", () => {
+    // not in db's block: the volumes map below has a privileged key at the same depth, which isn't db's
+    expect(composeLine(file, 'services.db.privileged')).toBe(11);
+    expect(composeLine(file, 'services.db.volumes[/var/run/docker.sock]')).toBe(13);
+    expect(composeLine(file, 'services.api')).toBeUndefined();
+    expect(composeLine(file, 'deploy/k8s/web.yaml Deployment')).toBeUndefined();
+    expect(composeLine('name: x\n', 'services.web')).toBeUndefined();
   });
 });

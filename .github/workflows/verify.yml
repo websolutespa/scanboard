@@ -1,6 +1,7 @@
 # Every push to main: typecheck, Prettier and tests on Linux, Windows and macOS, on the oldest Node scanboard supports
 # and the current one; then the audit check end to end (test/e2e-audit.mts) on Linux and Windows, where spawning npm,
-# pnpm, yarn, bun, dotnet and composer differs. Actions are pinned to commit SHAs (the tag in the comment).
+# pnpm, yarn, bun, dotnet and composer differs, and the iac check end to end (test/e2e-iac.mts: scanboard's Compose
+# rules, run by the pinned Trivy) on Linux. Actions are pinned to commit SHAs (the tag in the comment).
 #
 # Also every Monday, with no change here: what changes is upstream (a registry's audit answer, a package manager's
 # output, a new Node), and the audit end to end runs the real tools against today's registries. pnpm 10's dependency
@@ -84,3 +85,21 @@ jobs:
       - run: pnpm e2e:audit
         env:
           COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+
+  e2e-iac:
+    # Trivy's image is a Linux one: Windows runners have Windows containers, macOS runners no Docker
+    name: iac end to end (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm e2e:iac
