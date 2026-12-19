@@ -39,6 +39,39 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
 
   cache:
+
+  db:
+    image: postgres:16
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "5432:5432"
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - /etc:/host/etc:ro
+      - /etc/localtime:/etc/localtime:ro
+      - pgdata:/var/lib/postgresql/data
+
+  monitor:
+    image: prom/node-exporter:latest
+    security_opt: [no-new-privileges:true]
+    ports:
+      - 9100
+      - target: 3000
+        published: "3000"
+      - target: 6380
+        host_ip: 127.0.0.1
+      - "[::]:27017:27017/tcp"
+      - "8443:443"
+      - "${PORT:-8081}:8081"
+    volumes:
+      - type: bind
+        source: /proc
+        target: /host/proc
+        read_only: true
+      - ~/.ssh:/root/.ssh
+
+volumes:
+  pgdata:

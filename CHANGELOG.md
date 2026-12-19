@@ -19,16 +19,19 @@
   today's base, so a tag that moved to a newer distribution release is judged on that release's fixes. While a
   rebuild clears any, a `note` finding at the `FROM` line says how many (`image/base-refresh`), with the IDs it
   clears; a base pinned by digest gets the digest to move. The assessment's key recommendations include it, ranked
-  as the most urgent finding it clears, instead of each vulnerability it clears entirely. The target names today's base and its OS, or why it
-  wasn't compared (`FROM scratch`, a failed pull…), and the findings then stay as they were. Image findings of
-  language packages list every file they were found in (`package.paths`). New IDs only; the base's registry is in
-  "What leaves your machine".
+  as the most urgent finding it clears, instead of each vulnerability it clears entirely. The target names today's
+  base and its OS, or why it wasn't compared (`FROM scratch`, a failed pull…), and the findings then stay as they
+  were. Image findings of language packages list every file they were found in (`package.paths`). New IDs only;
+  the base's registry is in "What leaves your machine".
 - **Compose files, in `iac`.** Trivy has no checks for them and Semgrep's need a `version:` key current files leave
-  out, so a Compose file got no finding from any check. scanboard now ships six Rego checks of its own
+  out, so a Compose file got no finding from any check. scanboard now ships nine Rego checks of its own
   (`rules/compose`), which the pinned Trivy runs, still with no network: a service that runs `privileged`
   (`SB-COMPOSE-0001`, high), mounts the Docker, Podman or containerd socket (`0002`, high), shares a namespace with
   the host (`0003`, high), turns off seccomp, AppArmor or SELinux labels (`0004`, medium), adds a capability that
-  reaches the host (`0005`, high), or has no `no-new-privileges` (`0006`, low). A Compose file is any YAML file with a
+  reaches the host (`0005`, high), has no `no-new-privileges` (`0006`, low), mounts a sensitive host
+  path (`0007`, high: the root, `/etc`, `/proc`, the engine's state, `~/.ssh`…), or publishes on every interface
+  of the host a database's, queue's, cache's or the engine API's port (`0008`, medium) or another one but HTTP and
+  HTTPS (`0009`, low). A Compose file is any YAML file with a
   `services` map that isn't a Kubernetes manifest, whatever its name. Each finding is at the setting's line and links
   Docker's documentation; its ID is keyed on the setting's path (`services.web.privileged`). New IDs only: no
   existing `iac` finding changes. `pnpm e2e:iac` runs them on the `iac` sample, in CI on Linux.

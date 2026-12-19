@@ -720,7 +720,7 @@ skill, tests on recorded Scout and Trivy output of an image and its base.
 
 ### 24. Compose files, in iac
 
-**Status:** done 2026-12-19 (the ninth of the notes below): `rules/compose` (six Rego checks and a library),
+**Status:** done 2026-12-19 (the ninth of the notes below): `rules/compose` (nine Rego checks and a library),
 `rules/schemas/compose.json`, `composeLine` in `src/trivy.mts`, the Compose branch of `fromIac`; `pnpm e2e:iac`.
 
 **Why.** Neither Semgrep's registry nor Opengrep's rules check a Compose file without `version:` (milestone 22), and
@@ -743,9 +743,13 @@ Trivy has none (milestone 12): a privileged service or a mounted Docker socket w
 - A Rego check that doesn't compile or matches nothing is dropped without an error (a helper named `set`, a built-in,
   did that; `not f(x.missing)` matched nothing): `pnpm e2e:iac` runs the rules on the sample with the pinned Trivy and
   checks every finding, and that Kubernetes, Helm and Terraform keep theirs. A CI job on Linux.
-- Not done: `extends:` and `include:` (other files, resolved by Compose); sensitive host paths mounted (`/`,
-  `/etc`, `/proc`); ports published on every interface; the flow style (`{privileged: true}`) found at the service's
-  line at best.
+- Then, the same day: sensitive host paths mounted (`0007`, high: the root, `/etc` but not `/etc/localtime`,
+  `/root`, `/proc`, `/sys`, `/boot`, the engine's state, a home's keys; read-only said, not spared), and ports
+  published on every interface (no address, `0.0.0.0` or `::`; `${…}` counts as a value): a database's, a queue's,
+  a cache's or the engine API's (`0008`, medium, by the container's port), any other but HTTP and HTTPS (`0009`,
+  low). `composeLine` finds the list item itself before a line that has it (`80` isn't `8080:8080`'s).
+- Not done: `extends:` and `include:` (other files, resolved by Compose); the flow style (`{privileged: true}`)
+  found at the service's line at best.
 
 ## Out of scope, and why
 

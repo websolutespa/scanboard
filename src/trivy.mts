@@ -188,7 +188,7 @@ export function trivyVulnerabilities(report: TrivyReport): { v: TrivyVulnerabili
 }
 
 /** The settings scanboard's Compose checks name (rules/compose): the last part of a resource, before an item. */
-const COMPOSE_KEYS = ['privileged', 'volumes', 'network_mode', 'pid', 'ipc', 'uts', 'userns_mode', 'security_opt', 'cap_add'];
+const COMPOSE_KEYS = ['privileged', 'volumes', 'network_mode', 'pid', 'ipc', 'uts', 'userns_mode', 'security_opt', 'cap_add', 'ports'];
 const COMPOSE_RESOURCE = new RegExp(`^services\\.(.+?)(?:\\.(${COMPOSE_KEYS.join('|')}))?(?:\\[(.*)\\])?$`);
 
 /**
@@ -231,6 +231,9 @@ export function composeLine(text: string, resource: string): number | undefined 
   const setting = key ? child(svc.at, key) : undefined;
   if (!setting) return svc.at + 1;
   if (item !== undefined) {
+    // the item itself (`- 80`, `source: /proc`), then a line that has it (a flow list): 80 isn't 8080:8080's
+    const exact = new RegExp(`^(- )?([\\w-]+:\\s*)?${quoted(item)}\\s*(#.*)?$`);
+    for (let i = setting.at; i < setting.end; i++) if (exact.test(lines[i].trim())) return i + 1;
     for (let i = setting.at; i < setting.end; i++) if (!blank(lines[i]) && lines[i].includes(item)) return i + 1;
   }
   return setting.at + 1;

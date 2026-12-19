@@ -11,6 +11,8 @@ then `node <scanboard>/dist/cli.mjs iac` there. Nothing here is meant to be depl
   from it without encryption or backups, an IAM policy with `*` on `*`, a load balancer listening on plain HTTP.
 - `docker-compose.yml`: a service for each of scanboard's Compose checks (`rules/compose`): privileged, the Docker
   and Podman sockets (short and long volume syntax), the host's network, PID and IPC namespaces, seccomp unconfined
-  from an `x-defaults` anchor, AppArmor and SELinux off, `CAP_SYS_ADMIN`, no `no-new-privileges`; a hardened `api`
-  service and an empty `cache` one that give nothing. 12 findings, checked by `pnpm e2e:iac`. Semgrep's Compose rules
+  from an `x-defaults` anchor, AppArmor and SELinux off, `CAP_SYS_ADMIN`, no `no-new-privileges`; `/etc`, `/proc` and
+  `~/.ssh` from the host, a database's ports and others on every interface (short and long syntax, `[::]`, a
+  variable); a hardened `api` service, an empty `cache` one, `/etc/localtime`, a named volume, the loopback and
+  HTTPS that give nothing. 20 findings, checked by `pnpm e2e:iac`. Semgrep's Compose rules
   need a `version:` key it doesn't have.

@@ -3,7 +3,8 @@
   "Trivy": {
     "Version": "0.77.0"
   },
-  "CreatedAt": "2026-12-19T09:30:26.881746001Z",
+  "ReportID": "01a28e34-61cb-7944-b37e-e573a2db6e1f",
+  "CreatedAt": "2026-12-19T12:08:47.307610216Z",
   "ArtifactName": "/src",
   "ArtifactType": "filesystem",
   "Results": [
@@ -13,7 +14,7 @@
       "Type": "yaml",
       "MisconfSummary": {
         "Successes": 0,
-        "Failures": 12
+        "Failures": 20
       },
       "Misconfigurations": [
         {
@@ -279,6 +280,166 @@
           "Status": "FAIL",
           "CauseMetadata": {
             "Resource": "services.worker",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0007",
+          "AVDID": "SB-COMPOSE-0007",
+          "Title": "A Compose service mounts a sensitive host path",
+          "Description": "The host's root, /etc, /root, /proc, /sys, /boot, the engine's state or a home's keys (~/.ssh, ~/.aws, ~/.kube) give the container the host's secrets and settings to read, and to change unless read-only: written, they are root on the host.",
+          "Message": "service \"db\" mounts the host's /etc read-only",
+          "Namespace": "scanboard.compose.sensitive_host_path",
+          "Query": "data.scanboard.compose.sensitive_host_path.deny",
+          "Resolution": "Mount only the files the service needs, from a folder of the project or a named volume; what must come from the host, read-only (:ro) and as narrow as it can be.",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#volumes",
+          "References": ["https://docs.docker.com/reference/compose-file/services/#volumes"],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.db.volumes[/etc]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0007",
+          "AVDID": "SB-COMPOSE-0007",
+          "Title": "A Compose service mounts a sensitive host path",
+          "Description": "The host's root, /etc, /root, /proc, /sys, /boot, the engine's state or a home's keys (~/.ssh, ~/.aws, ~/.kube) give the container the host's secrets and settings to read, and to change unless read-only: written, they are root on the host.",
+          "Message": "service \"monitor\" mounts the host's /proc read-only",
+          "Namespace": "scanboard.compose.sensitive_host_path",
+          "Query": "data.scanboard.compose.sensitive_host_path.deny",
+          "Resolution": "Mount only the files the service needs, from a folder of the project or a named volume; what must come from the host, read-only (:ro) and as narrow as it can be.",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#volumes",
+          "References": ["https://docs.docker.com/reference/compose-file/services/#volumes"],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.monitor.volumes[/proc]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0007",
+          "AVDID": "SB-COMPOSE-0007",
+          "Title": "A Compose service mounts a sensitive host path",
+          "Description": "The host's root, /etc, /root, /proc, /sys, /boot, the engine's state or a home's keys (~/.ssh, ~/.aws, ~/.kube) give the container the host's secrets and settings to read, and to change unless read-only: written, they are root on the host.",
+          "Message": "service \"monitor\" mounts the host's ~/.ssh",
+          "Namespace": "scanboard.compose.sensitive_host_path",
+          "Query": "data.scanboard.compose.sensitive_host_path.deny",
+          "Resolution": "Mount only the files the service needs, from a folder of the project or a named volume; what must come from the host, read-only (:ro) and as narrow as it can be.",
+          "Severity": "HIGH",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#volumes",
+          "References": ["https://docs.docker.com/reference/compose-file/services/#volumes"],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.monitor.volumes[~/.ssh]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0008",
+          "AVDID": "SB-COMPOSE-0008",
+          "Title": "A Compose service publishes a database's port on every interface",
+          "Description": "A port published without an address (5432:5432) listens on every interface of the host, and Docker's own firewall rules let it through the host's: the database, queue, cache or engine API is reachable from the whole network, often with the development password.",
+          "Message": "service \"db\" publishes port 5432:5432 on every interface",
+          "Namespace": "scanboard.compose.data_port_every_interface",
+          "Query": "data.scanboard.compose.data_port_every_interface.deny",
+          "Resolution": "Publish it on the loopback only (127.0.0.1:5432:5432), or not at all: the other services reach it by its name on the Compose network.",
+          "Severity": "MEDIUM",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#ports",
+          "References": ["https://docs.docker.com/reference/compose-file/services/#ports"],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.db.ports[5432:5432]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0008",
+          "AVDID": "SB-COMPOSE-0008",
+          "Title": "A Compose service publishes a database's port on every interface",
+          "Description": "A port published without an address (5432:5432) listens on every interface of the host, and Docker's own firewall rules let it through the host's: the database, queue, cache or engine API is reachable from the whole network, often with the development password.",
+          "Message": "service \"monitor\" publishes port [::]:27017:27017/tcp on every interface",
+          "Namespace": "scanboard.compose.data_port_every_interface",
+          "Query": "data.scanboard.compose.data_port_every_interface.deny",
+          "Resolution": "Publish it on the loopback only (127.0.0.1:5432:5432), or not at all: the other services reach it by its name on the Compose network.",
+          "Severity": "MEDIUM",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#ports",
+          "References": ["https://docs.docker.com/reference/compose-file/services/#ports"],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.monitor.ports[[::]:27017:27017/tcp]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0009",
+          "AVDID": "SB-COMPOSE-0009",
+          "Title": "A Compose service publishes a port on every interface",
+          "Description": "A port published without an address (3000:3000) listens on every interface of the host, and Docker's own firewall rules let it through the host's: a development server, an admin page or a debugger is reachable from the whole network.",
+          "Message": "service \"monitor\" publishes port ${PORT:-8081}:8081 on every interface",
+          "Namespace": "scanboard.compose.port_every_interface",
+          "Query": "data.scanboard.compose.port_every_interface.deny",
+          "Resolution": "Publish it on the loopback only (127.0.0.1:3000:3000) when only this machine uses it; a port meant for the network, on the address it serves.",
+          "Severity": "LOW",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#ports",
+          "References": ["https://docs.docker.com/reference/compose-file/services/#ports"],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.monitor.ports[${PORT:-8081}:8081]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0009",
+          "AVDID": "SB-COMPOSE-0009",
+          "Title": "A Compose service publishes a port on every interface",
+          "Description": "A port published without an address (3000:3000) listens on every interface of the host, and Docker's own firewall rules let it through the host's: a development server, an admin page or a debugger is reachable from the whole network.",
+          "Message": "service \"monitor\" publishes port 3000 on every interface",
+          "Namespace": "scanboard.compose.port_every_interface",
+          "Query": "data.scanboard.compose.port_every_interface.deny",
+          "Resolution": "Publish it on the loopback only (127.0.0.1:3000:3000) when only this machine uses it; a port meant for the network, on the address it serves.",
+          "Severity": "LOW",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#ports",
+          "References": ["https://docs.docker.com/reference/compose-file/services/#ports"],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.monitor.ports[3000]",
+            "Provider": "Yaml",
+            "Service": "general"
+          }
+        },
+        {
+          "Type": "YAML Security Check",
+          "ID": "SB-COMPOSE-0009",
+          "AVDID": "SB-COMPOSE-0009",
+          "Title": "A Compose service publishes a port on every interface",
+          "Description": "A port published without an address (3000:3000) listens on every interface of the host, and Docker's own firewall rules let it through the host's: a development server, an admin page or a debugger is reachable from the whole network.",
+          "Message": "service \"monitor\" publishes port 9100 on every interface",
+          "Namespace": "scanboard.compose.port_every_interface",
+          "Query": "data.scanboard.compose.port_every_interface.deny",
+          "Resolution": "Publish it on the loopback only (127.0.0.1:3000:3000) when only this machine uses it; a port meant for the network, on the address it serves.",
+          "Severity": "LOW",
+          "PrimaryURL": "https://docs.docker.com/reference/compose-file/services/#ports",
+          "References": ["https://docs.docker.com/reference/compose-file/services/#ports"],
+          "Status": "FAIL",
+          "CauseMetadata": {
+            "Resource": "services.monitor.ports[9100]",
             "Provider": "Yaml",
             "Service": "general"
           }

@@ -294,7 +294,10 @@ picked up by the next build`).
 - **Infrastructure misconfigurations (iac).** Change the setting in the file the finding names, as the check's page
   shows: `USER` in the Dockerfile, a `securityContext` in the manifest (`runAsNonRoot`, `readOnlyRootFilesystem`,
   `allowPrivilegeEscalation: false`), `block_public_acls = true` in Terraform, `no-new-privileges:true` or no
-  `privileged` in a Compose service. A Compose setting inherited from an anchor (`<<: *defaults`) is found at the
+  `privileged` in a Compose service, a port on the loopback (`127.0.0.1:5432:5432`) or not published at all (the
+  other services reach it by name), a host path narrowed to the file needed. A port meant for the network (a
+  reverse proxy's), or a host path a monitoring agent reads by design (`/proc` for node-exporter): suppress with
+  that reason. A Compose setting inherited from an anchor (`<<: *defaults`) is found at the
   service's line: change it where the anchor defines it, if every service using it can do without. Some depend on how the app is deployed:
   a health check the orchestrator already does, a bucket that serves a public website, root needed by an init step.
   Don't guess those: suppress with that reason when the code or the docs say so, else escalate. Never a `trivy:ignore`

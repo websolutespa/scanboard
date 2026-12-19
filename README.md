@@ -632,9 +632,15 @@ scratch`, pinned by digest alone, or named by an `ARG` with no default aren't co
     Docker, Podman or containerd socket (`0002`, high), shares the host's network, PID, IPC, UTS or user namespace
     (`0003`, high), turns off seccomp, AppArmor, SELinux labels or the masked system paths (`0004`, medium), adds
     `ALL`, `SYS_ADMIN` or another capability that reaches the host (`0005`, high), or has no `no-new-privileges`
-    (`0006`, low; not with `privileged`, already a finding). A Compose file is any YAML file with a `services` map
+    (`0006`, low; not with `privileged`, already a finding). And what reaches past the container: a sensitive host
+    path mounted (`0007`, high: the root, `/etc` but not `/etc/localtime`, `/root`, `/proc`, `/sys`, `/boot`, the
+    engine's state in `/var/lib/docker`, a home's `~/.ssh`, `~/.aws`, `~/.kube`…; read-only too, said so), a port
+    published on every interface of the host (no address, `0.0.0.0` or `::`, which Docker's firewall rules let
+    through the host's): a database's, a queue's, a cache's or the engine API's (`0008`, medium, by the container's
+    port: 5432, 3306, 6379, 27017, 9200, 5672, 2375…), any other but HTTP and HTTPS (`0009`, low). On the loopback
+    (`127.0.0.1:5432:5432`, `host_ip: 127.0.0.1`) or another address, nothing. A Compose file is any YAML file with a `services` map
     that isn't a Kubernetes manifest (`rules/schemas/compose.json`), whatever its name. Each finding points at the
-    setting's line, the list item's for a volume, capability or option, and links Docker's documentation of it; its
+    setting's line, the list item's for a volume, port, capability or option, and links Docker's documentation of it; its
     ID is keyed on the setting's path (`services.web.privileged`), so lines moving keep it. A setting inherited from
     an anchor (`<<: *defaults`) is found at the service's line. Not read: `extends:` and `include:`, which Compose
     resolves from other files.

@@ -154,7 +154,17 @@ describe("Compose files: scanboard's own checks", () => {
       .filter((f) => f !== 'lib.rego')
       .map((f) => /^#\s+id: (SB-COMPOSE-\d{4})$/m.exec(readFileSync(join(rules, 'compose', f), 'utf8'))![1])
       .sort();
-    expect(ids).toEqual(['SB-COMPOSE-0001', 'SB-COMPOSE-0002', 'SB-COMPOSE-0003', 'SB-COMPOSE-0004', 'SB-COMPOSE-0005', 'SB-COMPOSE-0006']);
+    expect(ids).toEqual([
+      'SB-COMPOSE-0001',
+      'SB-COMPOSE-0002',
+      'SB-COMPOSE-0003',
+      'SB-COMPOSE-0004',
+      'SB-COMPOSE-0005',
+      'SB-COMPOSE-0006',
+      'SB-COMPOSE-0007',
+      'SB-COMPOSE-0008',
+      'SB-COMPOSE-0009',
+    ]);
     expect([...new Set(compose.map((f) => f.rule))].sort()).toEqual(ids);
   });
 
@@ -172,6 +182,20 @@ describe("Compose files: scanboard's own checks", () => {
       'SB-COMPOSE-0005 high docker-compose.yml:20',
       'SB-COMPOSE-0006 low docker-compose.yml:27',
       'SB-COMPOSE-0006 low docker-compose.yml:15',
+      'SB-COMPOSE-0007 high docker-compose.yml:53', // /etc, not /etc/localtime nor a named volume
+      'SB-COMPOSE-0007 high docker-compose.yml:71', // the long syntax: the source's line
+      'SB-COMPOSE-0007 high docker-compose.yml:74',
+      'SB-COMPOSE-0008 medium docker-compose.yml:50', // 5432 on every interface, not 6379 on the loopback
+      'SB-COMPOSE-0008 medium docker-compose.yml:66', // [::] is every interface too
+      'SB-COMPOSE-0009 low docker-compose.yml:68', // ${PORT:-8081} names no address
+      'SB-COMPOSE-0009 low docker-compose.yml:62', // the long syntax without host_ip
+      'SB-COMPOSE-0009 low docker-compose.yml:61', // a container port alone: a host port the engine picks
+    ]);
+    // read-only said; HTTPS (8443:443) meant for the network and the loopback's 6380 give nothing
+    expect(compose.filter((f) => f.rule === 'SB-COMPOSE-0007').map((f) => f.details!.split(' · ')[0])).toEqual([
+      'service "db" mounts the host\'s /etc read-only',
+      'service "monitor" mounts the host\'s /proc read-only',
+      'service "monitor" mounts the host\'s ~/.ssh',
     ]);
     // web runs privileged: that finding, not also one for no-new-privileges; api is hardened, cache empty
     expect(compose.filter((f) => f.rule === 'SB-COMPOSE-0006').map((f) => f.details)).toEqual([
@@ -204,6 +228,14 @@ describe("Compose files: scanboard's own checks", () => {
       'iac-a2c496b4',
       'iac-ba2af654',
       'iac-f0b5c277',
+      'iac-d6ee8233',
+      'iac-3a2fc931',
+      'iac-6d54269f',
+      'iac-94defb56',
+      'iac-409b98f2',
+      'iac-867c451d',
+      'iac-f2fbdbc1',
+      'iac-31a8460d',
     ]);
     const moved = fromIac(sample, keyOf, undefined, (_file, resource) => composeLine(`# a comment\n\n${text}`, resource));
     expect(moved.map((f) => f.id)).toEqual(compose.map((f) => f.id));
@@ -251,6 +283,10 @@ describe('composeLine', () => {
     '    image: postgres',
     '    volumes:',
     '      - db:/var/lib/postgresql/data',
+    '    ports:',
+    '      - "8080:8080"',
+    '      - 80 # the engine picks the host port',
+    '      - target: 9100',
     'volumes:',
     '  db:',
     '    privileged: true',
@@ -261,6 +297,10 @@ describe('composeLine', () => {
     expect(composeLine(file, 'services.web.front.cap_add[NET_ADMIN]')).toBe(6);
     expect(composeLine(file, 'services.web.front.security_opt[seccomp:unconfined]')).toBe(10);
     expect(composeLine(file, 'services.db.volumes')).toBe(13);
+    // the item itself before a line that has it: 80 isn't 8080:8080's
+    expect(composeLine(file, 'services.db.ports[80]')).toBe(17);
+    expect(composeLine(file, 'services.db.ports[8080:8080]')).toBe(16);
+    expect(composeLine(file, 'services.db.ports[9100]')).toBe(18);
   });
 
   it("what isn't there falls back to the enclosing block, never to another one's", () => {

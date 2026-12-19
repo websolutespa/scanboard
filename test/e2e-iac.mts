@@ -33,6 +33,14 @@ const COMPOSE: Record<string, string> = {
   'iac-a2c496b4': 'SB-COMPOSE-0005 docker-compose.yml:20',
   'iac-ba2af654': 'SB-COMPOSE-0006 docker-compose.yml:27',
   'iac-f0b5c277': 'SB-COMPOSE-0006 docker-compose.yml:15',
+  'iac-d6ee8233': 'SB-COMPOSE-0007 docker-compose.yml:53',
+  'iac-3a2fc931': 'SB-COMPOSE-0007 docker-compose.yml:71',
+  'iac-6d54269f': 'SB-COMPOSE-0007 docker-compose.yml:74',
+  'iac-94defb56': 'SB-COMPOSE-0008 docker-compose.yml:50',
+  'iac-409b98f2': 'SB-COMPOSE-0008 docker-compose.yml:66',
+  'iac-867c451d': 'SB-COMPOSE-0009 docker-compose.yml:68',
+  'iac-f2fbdbc1': 'SB-COMPOSE-0009 docker-compose.yml:62',
+  'iac-31a8460d': 'SB-COMPOSE-0009 docker-compose.yml:61',
 };
 /** the other kinds' files, each with at least this many findings: what the YAML scanner mustn't take away */
 const OTHERS: Record<string, number> = {
