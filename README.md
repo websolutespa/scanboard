@@ -540,10 +540,14 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   - WordPress core: a wordpress project's `wp-includes/version.php`.
 
   A version that runs (`.nvmrc`, a lockfile, a tag) is checked as it is; a range a manifest allows (`"php": "^7.4"`,
-  `engines: "16.x"`) only when every release it allows is past its end of life (`>=18` isn't). Past its end of life
-  `high`, ending within 90 days `low`; one step lower for a dev dependency, a test project, a build stage or a development Compose file. The fix
-  names the smallest supported step and the latest (LTS lines only, for products that have them). One finding per
-  product, release line and file. WordPress is also checked against its line's latest release: it gives every line
+  `engines: "16.x"`) only when every release it allows is past its end of life (`>=18` isn't). So is a tag that names
+  only a major version when the catalogue's lines are finer (`rabbitmq:3`, `mysql:5`: lines 3.13, 5.7…), as it may
+  pull any of them: `rabbitmq:3` is a finding (every 3.x line ended), `redis:7` and `mongo:7` aren't (7.2 and 7.0 are
+  supported); the line named is the one whose end of life comes last (`mongo:6`: 6.0, not the rapid 6.3). Past its end
+  of life `high`, ending within 90 days `low`; one step lower for a dev dependency, a test project, a build stage or a
+  development Compose file. The fix names the smallest supported step and the latest (LTS lines only, for products
+  that have them). One finding per product, release line and file.
+  WordPress is also checked against its line's latest release: it gives every line
   from 4.7 its security fixes, but only as that line's next release (6.8.13 for 6.8), so a site on 6.8.2 lacks them
   though 6.8 has no end of life: `medium`, the rule `eol/wordpress/behind` (core in Composer too; not an image's tag,
   which follows its line). The catalogue is downloaded whole (about 3 MB) and cached for 7 days in

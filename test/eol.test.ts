@@ -306,6 +306,22 @@ describe('Compose files', () => {
     expect(pins('compose.override.yaml').some(([, , , , secondary]) => secondary)).toBe(false);
   });
 
+  it('a tag coarser than the lines (redis:7): a finding only when every line it covers is past its end of life', () => {
+    const text = ['redis:7', 'redis:6', 'redis:5', 'mongo:7', 'mongo:6', 'postgres:9-alpine', 'postgres:4']
+      .map((image, i) => `  s${i}:\n    image: ${image}`)
+      .join('\n');
+    const hits = evaluatePins(composePins(`services:\n${text}\n`, 'compose.yaml', catalogue), catalogue, TODAY);
+    expect(hits.map((h) => [h.pin.what, h.release.name, h.status])).toEqual([
+      // redis:7 has 7.2 and 7.4, redis:6 has 6.2, mongo:7 has 7.0: supported lines, no finding
+      ['image redis:5', '5.0', 'ended'],
+      // the line whose end of life comes last: 6.0 (2025), not the rapid 6.3 (2023)
+      ['image mongo:6', '6.0', 'ended'],
+      ['image postgres:9-alpine', '9.6', 'ended'],
+      // postgres:4 covers no line: skipped, as before
+    ]);
+    expect(fromEol(hits).map((f) => f.title)).toContain('MongoDB Server 6.0 reached its end of life on 2025-07-31');
+  });
+
   it('in a repository: every Compose file but a fixture; the finding names the service and says to pull', () => {
     const files: Record<string, string> = {
       'compose.yaml': 'services:\n  db:\n    image: postgres:14\n',

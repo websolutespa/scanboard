@@ -1032,8 +1032,28 @@ export interface EolHit {
 export const BEHIND_PRODUCTS = new Set(['wordpress']);
 
 /**
+ * A version the catalogue's lines are finer than ("7" for 7.0, 7.2, 7.4): the line to name when every line it covers
+ * is past or near its end of life (of those, the one whose end of life comes last: mongo:6 is 6.0, ended 2025, not the
+ * rapid 6.3, ended 2023), null when one is supported, undefined when it covers none.
+ */
+function coarseRelease(product: EolProduct, version: string, today: string): EolRelease | null | undefined {
+  const v = versionParts(version);
+  if (!v) return undefined;
+  const covered = product.releases.filter((r) => {
+    const p = versionParts(r.name);
+    return p && p.length > v.length && v.every((x, i) => x === p[i]);
+  });
+  if (!covered.length) return undefined;
+  if (covered.some((r) => statusOf(r, today) === 'supported')) return null;
+  return covered.reduce((a, b) => ((b.eolFrom ?? '') > (a.eolFrom ?? '') ? b : a));
+}
+
+/**
  * The pins past their end of life or ending within SOON_DAYS, and those of BEHIND_PRODUCTS behind their line's latest
- * version (not an image's: its tag follows the line). Versions and ranges the catalogue can't place are skipped.
+ * version (not an image's: its tag follows the line). A version coarser than the catalogue's lines (redis:7, whose
+ * lines are 7.0, 7.2 and 7.4; rabbitmq:3) is judged as a range: only when every line it covers is past or near its end
+ * of life, as the tag may pull any of them (mongo:7 is 7.0, a supported line, not the rapid 7.3 the catalogue also
+ * lists). Versions and ranges the catalogue can't place are skipped.
  */
 export function evaluatePins(pins: Pin[], catalogue: EolCatalogue, today: string): EolHit[] {
   const byName = new Map(catalogue.products.map((p) => [p.name, p]));
@@ -1042,8 +1062,11 @@ export function evaluatePins(pins: Pin[], catalogue: EolCatalogue, today: string
     const product = byName.get(pin.product);
     if (!product) continue;
     let release: EolRelease | undefined;
-    if (pin.version !== undefined) release = releaseFor(product, pin.version);
-    else if (pin.range) {
+    if (pin.version !== undefined) {
+      const found = releaseFor(product, pin.version) ?? coarseRelease(product, pin.version, today);
+      if (found === null) continue; // a supported line among those the version covers
+      release = found;
+    } else if (pin.range) {
       const range = parseRange(pin.range.text, pin.range.dialect);
       if (!range) continue;
       const allowed = product.releases.filter((r) => {

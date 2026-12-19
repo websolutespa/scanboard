@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `eol` skipped an image tag that names only a major version where the catalogue's lines are finer: `rabbitmq:3`,
+  `mysql:5`, `php:7`, `tomcat:8`, `postgres:9`, `grafana/grafana:10` matched no line (3.13, 5.7, 7.4…), so a
+  Dockerfile or Compose file running one past its end of life got no finding. Such a version is now judged as a range
+  is: a finding only when every line it covers is past or near its end of life, as the tag may pull any of them
+  (`redis:7` and `mongo:7` aren't: 7.2 and 7.0 are supported), naming the line whose end of life comes last
+  (`mongo:6`: 6.0, ended 2025, not the rapid 6.3). New findings, with new IDs.
+
 ## 0.11.0
 
 Compose files, checked: their settings in `iac`, their images in `eol`; and in `image`, what a rebuild on today's
