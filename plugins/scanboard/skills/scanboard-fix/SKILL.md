@@ -246,7 +246,10 @@ By kind:
 - **End of life (eol).** A runtime: change the version where the finding says, and everywhere else that sets the same
   runtime (search for it: `.nvmrc`, `engines`, Dockerfiles, CI workflows, `global.json`, hosting config), then
   verify. A range (`"php": "^7.4"`, `engines.node`): widen it only once the project runs on the new version. A base
-  image: change the tag (keep the variant: `-alpine`, `-slim`), rebuild (`scanboard --build`). A framework past its
+  image: change the tag (keep the variant: `-alpine`, `-slim`), rebuild (`scanboard --build`). A Compose service's
+  image (the details name the service): a database or a store of data (postgres, mysql, mongo, redis,
+  elasticsearch…) holds data the new major release may need to migrate, so escalate it with its upgrade guide; a
+  stateless one (nginx, a proxy): change the tag, keep the variant. A framework past its
   end of life (Laravel, Drupal, Next.js, Angular, Umbraco…): a major upgrade, often several, is a project, not a fix:
   don't start it. Escalate it with the finding, the smallest supported step, the framework's upgrade guide and what
   it touches here, unless the user asked for that upgrade. The same for a runtime whose move breaks the build or the

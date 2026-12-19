@@ -1,6 +1,6 @@
 /**
  * Runtimes, frameworks and base images past their end of life (src/eol.mts, fromEol in src/findings.mts), against a
- * part of endoflife.date's real catalogue (test/samples/eol-catalogue.json: 16 products, as of 2026-12-02), on that
+ * part of endoflife.date's real catalogue (test/samples/eol-catalogue.json: 20 products, as of 2026-12-02; PostgreSQL, Redis and MongoDB of 2026-12-18), on that
  * day: Node 18, PHP 7.4, .NET 6 and 8, Laravel 8, Debian 11 past their end of life; PHP 8.2 and Drupal 11.3 ending
  * within 90 days.
  */
@@ -10,6 +10,8 @@ import { describe, expect, it } from 'vitest';
 import type { ProjectSpec } from '../src/config.mjs';
 import {
   collectPins,
+  composePins,
+  composeServices,
   dockerPins,
   evaluatePins,
   frameworkRuntime,
@@ -248,6 +250,85 @@ describe('reading the files', () => {
       ['alpine-linux', '3.17', 6, true],
       // node:lts-alpine: no version to check, and alpine without one
     ]);
+  });
+});
+
+describe('Compose files', () => {
+  const compose = [
+    'x-defaults: &defaults',
+    '  image: node:16-alpine # an anchor: not a service',
+    'services:',
+    '  web:',
+    '    build: .',
+    '    image: shop/web:1.0 # what the build tags, not pulled',
+    '  db:',
+    '    image: "postgres:14.12-bookworm"',
+    '    environment:',
+    '      image: not-a-key-of-the-service',
+    '  cache:',
+    "    image: 'redis:${REDIS_TAG:-6.0-alpine3.17}'",
+    '  queue:',
+    '    image: rabbitmq:${RABBIT}',
+    '  mongo:',
+    '    <<: *defaults',
+    '  search:',
+    '    image: docker.io/library/mongo:6.0@sha256:0123abcd',
+    '  proxy:',
+    '    image: nginx',
+    'volumes:',
+    '  data:',
+    '    image: not-a-service',
+  ].join('\n');
+
+  it("the services: name, line, image with a variable's default filled in, build; not anchors, nested keys or other blocks", () => {
+    expect(composeServices(compose)).toEqual([
+      { name: 'web', line: 4, image: 'shop/web:1.0', imageLine: 6, built: true },
+      { name: 'db', line: 7, image: 'postgres:14.12-bookworm', imageLine: 8, built: false },
+      { name: 'cache', line: 11, image: 'redis:6.0-alpine3.17', imageLine: 12, built: false },
+      // a variable without a default: its tag is unknown
+      { name: 'queue', line: 13, built: false },
+      { name: 'mongo', line: 15, built: false },
+      { name: 'search', line: 17, image: 'docker.io/library/mongo:6.0@sha256:0123abcd', imageLine: 18, built: false },
+      { name: 'proxy', line: 19, image: 'nginx', imageLine: 20, built: false },
+    ]);
+  });
+
+  it("each image pulled as it is: its product and the OS its tag names; a built one isn't; a dev file's are secondary", () => {
+    const pins = (file: string) => composePins(compose, file, catalogue).map((p) => [p.product, p.version, p.line, p.service, p.secondary]);
+    expect(pins('deploy/compose.yaml')).toEqual([
+      ['postgresql', '14.12', 8, 'db', false],
+      ['debian', 'bookworm', 8, 'db', false],
+      ['redis', '6.0', 12, 'cache', false],
+      ['alpine-linux', '3.17', 12, 'cache', false],
+      ['mongodb', '6.0', 18, 'search', false],
+    ]);
+    expect(pins('docker-compose.dev.yml').every(([, , , , secondary]) => secondary)).toBe(true);
+    expect(pins('compose.override.yaml').some(([, , , , secondary]) => secondary)).toBe(false);
+  });
+
+  it('in a repository: every Compose file but a fixture; the finding names the service and says to pull', () => {
+    const files: Record<string, string> = {
+      'compose.yaml': 'services:\n  db:\n    image: postgres:14\n',
+      'docker-compose.test.yml': 'services:\n  db:\n    image: postgres:13\n',
+      'test/fixtures/iac/docker-compose.yml.fixture': 'services:\n  db:\n    image: postgres:9.6\n',
+      'docs/compose.md': 'services:\n  db:\n    image: postgres:9.5\n',
+    };
+    const found = fromEol(
+      evaluatePins(
+        collectPins([], Object.keys(files), (f) => files[f], catalogue),
+        catalogue,
+        TODAY,
+      ),
+    );
+    expect(found.map((f) => [f.location, f.severity, f.area, f.title])).toEqual([
+      ['compose.yaml:3', 'high', 'image', 'PostgreSQL 14 reached its end of life on 2026-11-12'],
+      ['docker-compose.test.yml:3', 'medium', 'image', 'PostgreSQL 13 reached its end of life on 2025-11-13'],
+    ]);
+    expect(found[0].fix).toBe(
+      "Move service db's image to PostgreSQL 15 (until 2027-11-11), the smallest step, or 19 (until 2031-11-19), the latest (image postgres:14 in compose.yaml), then pull it (docker compose pull) and run the tests: a service that keeps data (a database) may need it upgraded first, as PostgreSQL's upgrade guide says.",
+    );
+    expect(found[0].details).toBe('image postgres:14 14 · Compose service db');
+    expect(found[1].details).toBe('image postgres:13 13 · Compose service db · a development or test Compose file');
   });
 });
 

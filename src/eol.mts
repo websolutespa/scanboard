@@ -13,6 +13,8 @@
  *   `packages` in pnpm-workspace.yaml): Next.js is often in `apps/web/package.json`, not in the root's.
  * - base images: every Dockerfile's `FROM` (node:18-alpine, php:7.4-fpm, mcr.microsoft.com/dotnet/aspnet:6.0), and
  *   the Alpine, Debian or Ubuntu release a tag names (node:18-bullseye).
+ * - Compose services' images: every Compose file's `image:` (postgres:12, redis:6.2-alpine), but not a service's that
+ *   it builds (its `image:` names what the build tags: its Dockerfile is read instead).
  * - WordPress core: a wordpress project's wp-includes/version.php (WordPress installed by hand or by its updater).
  *
  * A version that runs (.nvmrc, a lockfile, a FROM tag) is checked as it is. WordPress's is also checked against its
@@ -333,6 +335,8 @@ export interface Pin {
   package?: { name: string; version: string; ecosystem: string; purl?: string };
   /** "node web", "php ." */
   project?: string;
+  /** a Compose service's image: pulled as it is, not built */
+  service?: string;
 }
 
 /** Packages the catalogue has no identifier for, though they are the product: metapackages, the core of a CMS. */
@@ -369,6 +373,26 @@ export const IMAGE_PRODUCTS: Record<string, string> = {
   'mcr.microsoft.com/dotnet/runtime': 'dotnet',
   'mcr.microsoft.com/dotnet/runtime-deps': 'dotnet',
   'mcr.microsoft.com/dotnet/sdk': 'dotnet',
+  // what Compose files run beside the app, whose tag is the product's version
+  mongo: 'mongodb',
+  rabbitmq: 'rabbitmq',
+  elasticsearch: 'elasticsearch',
+  'docker.elastic.co/elasticsearch/elasticsearch': 'elasticsearch',
+  kibana: 'kibana',
+  'docker.elastic.co/kibana/kibana': 'kibana',
+  logstash: 'logstash',
+  'docker.elastic.co/logstash/logstash': 'logstash',
+  tomcat: 'tomcat',
+  haproxy: 'haproxy',
+  solr: 'solr',
+  influxdb: 'influxdb',
+  'quay.io/keycloak/keycloak': 'keycloak',
+  'keycloak/keycloak': 'keycloak',
+  'grafana/grafana': 'grafana',
+  'grafana/grafana-oss': 'grafana',
+  'jenkins/jenkins': 'jenkins',
+  nextcloud: 'nextcloud',
+  redmine: 'redmine',
 };
 
 /** Node.js LTS codenames, for `.nvmrc` files saying lts/hydrogen (the catalogue has none for Node). */
@@ -621,40 +645,118 @@ export function dockerPins(text: string, file: string, catalogue: EolCatalogue):
   const pins: Pin[] = [];
   froms.forEach(({ image, line, stage }, index) => {
     const secondary = index < froms.length - 1; // a build stage: not what ships
-    const ref = image.replace(/@sha256:[0-9a-f]+$/i, '');
-    const slash = ref.lastIndexOf('/');
-    const colon = ref.lastIndexOf(':');
-    const repo = (colon > slash ? ref.slice(0, colon) : ref).toLowerCase();
-    const tag = colon > slash ? ref.slice(colon + 1) : '';
+    const { repo, tag } = splitImage(image);
     if (repo === 'scratch' || stages.has(repo) || !tag) {
       if (stage) stages.add(stage);
       return;
     }
     if (stage) stages.add(stage);
-    const base = { file, line, what: `FROM ${image}`, kind: 'image' as const, secondary };
-    const [first, ...rest] = tag.split('-');
-    const product = imageProduct(catalogue, repo);
-    const known = product && catalogue.products.find((p) => p.name === product);
-    if (known && (versionParts(first) || known.releases.some((r) => codenameMatches(r, first))))
-      pins.push({ ...base, product: known.name, version: first });
-    // the OS under it: node:18-alpine3.17, python:3.8-slim-bullseye, php:7.4-fpm-buster
-    for (const part of rest) {
-      const alpine = /^alpine(\d+\.\d+)$/.exec(part);
-      if (alpine) pins.push({ ...base, product: 'alpine-linux', version: alpine[1] });
-      for (const os of ['debian', 'ubuntu'])
-        if (catalogue.products.find((p) => p.name === os)?.releases.some((r) => codenameMatches(r, part)))
-          pins.push({ ...base, product: os, version: part });
-    }
+    pins.push(...imagePins(repo, tag, { file, line, what: `FROM ${image}`, kind: 'image', secondary }, catalogue));
   });
   return pins;
 }
 
+/** An image reference split: its repository (lower case) and its tag, without a digest; no tag: empty. */
+function splitImage(image: string): { repo: string; tag: string } {
+  const ref = image.replace(/@sha256:[0-9a-f]+$/i, '');
+  const slash = ref.lastIndexOf('/');
+  const colon = ref.lastIndexOf(':');
+  return { repo: (colon > slash ? ref.slice(0, colon) : ref).toLowerCase(), tag: colon > slash ? ref.slice(colon + 1) : '' };
+}
+
+/** An image's pins: its product and version, and the OS release its tag names. */
+function imagePins(repo: string, tag: string, base: Omit<Pin, 'product' | 'version'>, catalogue: EolCatalogue): Pin[] {
+  const pins: Pin[] = [];
+  const [first, ...rest] = tag.split('-');
+  const product = imageProduct(catalogue, repo);
+  const known = product && catalogue.products.find((p) => p.name === product);
+  if (known && (versionParts(first) || known.releases.some((r) => codenameMatches(r, first))))
+    pins.push({ ...base, product: known.name, version: first });
+  // the OS under it: node:18-alpine3.17, python:3.8-slim-bullseye, php:7.4-fpm-buster
+  for (const part of rest) {
+    const alpine = /^alpine(\d+\.\d+)$/.exec(part);
+    if (alpine) pins.push({ ...base, product: 'alpine-linux', version: alpine[1] });
+    for (const os of ['debian', 'ubuntu'])
+      if (catalogue.products.find((p) => p.name === os)?.releases.some((r) => codenameMatches(r, part)))
+        pins.push({ ...base, product: os, version: part });
+  }
+  return pins;
+}
+
+const yamlScalar = (raw: string) => {
+  const v = raw.trim();
+  const quoted = /^(["'])(.*)\1$/.exec(v);
+  return quoted ? quoted[2] : cutComment(v).trim();
+};
+
+/**
+ * Every service of a Compose file (the top-level `services:` block, by indentation): its name, line, `image:` (with
+ * `${VAR:-default}` filled in by its default; a variable without one leaves the image out, its tag unknown) and
+ * whether it has `build:`. Not a YAML parser: an image set through an anchor (`<<: *defaults`) or in flow style isn't
+ * read.
+ */
+export function composeServices(text: string): { name: string; line: number; image?: string; imageLine?: number; built: boolean }[] {
+  const services: { name: string; line: number; image?: string; imageLine?: number; built: boolean }[] = [];
+  let inside = false;
+  let serviceIndent: number | undefined;
+  let keyIndent: number | undefined;
+  text.split(/\r?\n/).forEach((raw, i) => {
+    if (!raw.trim() || raw.trimStart().startsWith('#')) return;
+    const indent = raw.length - raw.trimStart().length;
+    if (indent === 0) {
+      inside = /^services\s*:\s*(#.*)?$/.test(raw);
+      serviceIndent = keyIndent = undefined;
+      return;
+    }
+    if (!inside) return;
+    serviceIndent ??= indent;
+    const key = /^\s*(["']?)([^"'\s:#][^"':#]*)\1\s*:(?:\s+(.*))?$/.exec(raw);
+    if (indent === serviceIndent) {
+      if (key) services.push({ name: key[2].trim(), line: i + 1, built: false });
+      keyIndent = undefined;
+      return;
+    }
+    const service = services.at(-1);
+    if (!service || indent < serviceIndent) return;
+    keyIndent ??= indent;
+    if (indent !== keyIndent || !key) return;
+    if (key[2] === 'build') service.built = true;
+    if (key[2] === 'image' && key[3]) {
+      let unknown = false;
+      const image = yamlScalar(key[3]).replace(/\$\{?([A-Za-z_]\w*)(?:(:?-)([^}]*))?\}?/g, (_, _n: string, _op?: string, d?: string) => {
+        if (d === undefined) unknown = true;
+        return d ?? '';
+      });
+      if (!unknown) Object.assign(service, { image, imageLine: i + 1 });
+    }
+  });
+  return services;
+}
+
+// a development or test Compose file (compose.dev.yaml, docker-compose.test.yml): what it runs doesn't ship
+const COMPOSE_DEV = /(^|[._-])(dev|develop|development|local|test|tests|testing|ci|e2e)([._-]|$)/i;
+
+/** Every Compose service's image that isn't built: its product and version, and the OS release its tag names. */
+export function composePins(text: string, file: string, catalogue: EolCatalogue): Pin[] {
+  const name = file.slice(file.lastIndexOf('/') + 1).replace(/\.ya?ml$/i, '');
+  const secondary = COMPOSE_DEV.test(name);
+  return composeServices(text).flatMap(({ name: service, image, imageLine, built }) => {
+    if (built || !image) return [];
+    const { repo, tag } = splitImage(image);
+    if (!tag) return [];
+    return imagePins(repo, tag, { file, line: imageLine, what: `image ${image}`, kind: 'image', secondary, service }, catalogue);
+  });
+}
+
 // Dockerfile.<variant>, but not Dockerfile.fixture: a sample's stored copy (test/fixtures/), which nothing builds
 const DOCKERFILE = /(^|\/)((Docker|Container)file(\.(?!fixture$)[^/]+)?|[^/]+\.(dockerfile|Dockerfile))$/;
+// compose.yaml, docker-compose.yml, docker-compose.prod.yml, compose.override.yaml
+const COMPOSE_FILE = /(^|\/)(docker-)?compose(\.[^/]+)?\.ya?ml$/i;
 const DOTNET_PROJECT = /\.(cs|fs|vb)proj$/;
 
 /**
- * Every pin in the repository: each project's runtime and frameworks, every Dockerfile's base images. `files`: what
+ * Every pin in the repository: each project's runtime and frameworks, every Dockerfile's base images, every Compose
+ * service's image. `files`: what
  * git sees (repository-relative); `read`: a file's text, undefined when it can't be read.
  */
 export function collectPins(
@@ -901,6 +1003,10 @@ export function collectPins(
   for (const f of files.filter((x) => DOCKERFILE.test(x))) {
     const text = read(f);
     if (text !== undefined) for (const pin of dockerPins(text, f, catalogue)) add(pin);
+  }
+  for (const f of files.filter((x) => COMPOSE_FILE.test(x))) {
+    const text = read(f);
+    if (text !== undefined) for (const pin of composePins(text, f, catalogue)) add(pin);
   }
   return pins;
 }

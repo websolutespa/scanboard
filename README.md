@@ -15,7 +15,7 @@ suppressions or escalations.
 | Check       | Tool                                                                                                                | Looks at                                                                                                     | Finds                                                                                                                                                                                                                                          |
 | ----------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `audit`     | pnpm, npm, yarn or bun's audit · uv + pip-audit · `dotnet list package` · `composer audit` · retire.js's signatures | each project's lockfile or packages; a node project's install settings; JavaScript files and pages           | published advisories for the dependencies, production and dev told apart; install scripts and sources left open to a malicious release; jQuery, Bootstrap, AngularJS… copied into the repository or loaded from a CDN, which no lockfile lists |
-| `eol`       | endoflife.date                                                                                                      | runtimes, frameworks, base images                                                                            | Node, Python, PHP, .NET; Laravel, Drupal, Next.js, Django, Umbraco…; base images past (or within 90 days of) their end of life; WordPress core behind its line's latest release                                                                |
+| `eol`       | endoflife.date                                                                                                      | runtimes, frameworks, base images, Compose images                                                            | Node, Python, PHP, .NET; Laravel, Drupal, Next.js, Django, Umbraco…; base images past (or within 90 days of) their end of life; WordPress core behind its line's latest release                                                                |
 | `image`     | Docker Scout (when installed) and Trivy (in Docker)                                                                 | the built image                                                                                              | CVEs in OS packages and every npm, PyPI or NuGet package the image ships, the two scanners' findings as one list                                                                                                                               |
 | `secrets`   | gitleaks                                                                                                            | git history, working tree, image                                                                             | secrets outside `.env*`: committed, in build output or logs, baked into the image                                                                                                                                                              |
 | `iac`       | Trivy (in Docker)                                                                                                   | Dockerfiles, Compose files, Kubernetes manifests, Helm charts, Terraform, CloudFormation, Azure ARM, Ansible | misconfigurations: a container running as root or privileged, a public bucket, a security group open to the internet…                                                                                                                          |
@@ -519,7 +519,7 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
     are sent, never a package list; answers are cached for 7 days in `<dataDir>/security/osv-cache.json`. Offline,
     findings go without and say so. It also gives the CVE of an advisory whose tool names none (npm, yarn 4, bun),
     which KEV and EPSS go by ([Known to be exploited](#known-to-be-exploited-kev-and-epss)).
-- **eol:** runtimes, frameworks and base images against [endoflife.date](https://endoflife.date)'s catalogue: a
+- **eol:** runtimes, frameworks and images against [endoflife.date](https://endoflife.date)'s catalogue: a
   project on Node 18, PHP 7.4, .NET 6 or Laravel 8 gets no security fixes any more, whatever its dependencies'
   advisories say. What it reads, per project:
   - runtimes: `.nvmrc`, `.node-version`, `engines.node`; `.python-version`, `requires-python`, the Pipfile's
@@ -532,11 +532,16 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
     each: in a monorepo, Next.js is in `apps/web/package.json`.
   - base images: each Dockerfile's `FROM` (`node:18-alpine`, `php:7.4-fpm`, `mcr.microsoft.com/dotnet/aspnet:6.0`,
     `nginx:1.25`), and the Alpine, Debian or Ubuntu release its tag names (`node:18-bullseye`). ARGs are filled in.
+  - Compose services' images: each `image:` of `compose.yaml`, `docker-compose.yml` and their variants
+    (`docker-compose.prod.yml`), the same way: `postgres:14`, `redis:6.0-alpine3.17`, `mongo:6.0`. Not a service's
+    that has `build:` (its `image:` names what the build tags: its Dockerfile is read); `${TAG:-16}` gets its
+    default, a variable without one leaves the image out. A development or test file's (`compose.dev.yaml`,
+    `docker-compose.test.yml`) are one step lower, like a build stage. The fix names the service and says to pull.
   - WordPress core: a wordpress project's `wp-includes/version.php`.
 
   A version that runs (`.nvmrc`, a lockfile, a tag) is checked as it is; a range a manifest allows (`"php": "^7.4"`,
   `engines: "16.x"`) only when every release it allows is past its end of life (`>=18` isn't). Past its end of life
-  `high`, ending within 90 days `low`; one step lower for a dev dependency, a test project or a build stage. The fix
+  `high`, ending within 90 days `low`; one step lower for a dev dependency, a test project, a build stage or a development Compose file. The fix
   names the smallest supported step and the latest (LTS lines only, for products that have them). One finding per
   product, release line and file. WordPress is also checked against its line's latest release: it gives every line
   from 4.7 its security fixes, but only as that line's next release (6.8.13 for 6.8), so a site on 6.8.2 lacks them

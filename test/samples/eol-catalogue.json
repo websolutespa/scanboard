@@ -1167,6 +1167,286 @@
       ]
     },
     {
+      "name": "mongodb",
+      "label": "MongoDB Server",
+      "purls": [
+        "pkg:deb/debian/mongodb",
+        "pkg:deb/ubuntu/mongodb",
+        "pkg:rpm/amzn/mongodb-org-server",
+        "pkg:rpm/redhat/mongodb-org-server",
+        "pkg:rpm/centos/mongodb-org-server",
+        "pkg:rpm/amzn/mongodb-enterprise-server",
+        "pkg:rpm/redhat/mongodb-enterprise-server",
+        "pkg:rpm/centos/mongodb-enterprise-server"
+      ],
+      "releases": [
+        {
+          "name": "9.0",
+          "isLts": false,
+          "releaseDate": "2026-09-30",
+          "eolFrom": "2031-10-31",
+          "isEol": false,
+          "latest": "9.0.9"
+        },
+        {
+          "name": "8.3",
+          "isLts": false,
+          "releaseDate": "2026-05-31",
+          "eolFrom": "2029-10-31",
+          "isEol": false,
+          "latest": "8.3.18"
+        },
+        {
+          "name": "8.2",
+          "isLts": false,
+          "releaseDate": "2025-09-30",
+          "eolFrom": "2026-07-31",
+          "isEol": true,
+          "latest": "8.2.12"
+        },
+        {
+          "name": "8.1",
+          "isLts": false,
+          "releaseDate": "2025-06-30",
+          "eolFrom": "2025-09-30",
+          "isEol": true,
+          "latest": "8.1.3"
+        },
+        {
+          "name": "8.0",
+          "isLts": false,
+          "releaseDate": "2024-10-31",
+          "eolFrom": "2029-10-31",
+          "isEol": false,
+          "latest": "8.0.40"
+        },
+        {
+          "name": "7.3",
+          "isLts": false,
+          "releaseDate": "2024-03-31",
+          "eolFrom": "2024-10-02",
+          "isEol": true,
+          "latest": "7.3.4"
+        },
+        {
+          "name": "7.2",
+          "isLts": false,
+          "releaseDate": "2024-01-31",
+          "eolFrom": "2024-03-27",
+          "isEol": true,
+          "latest": "7.2.2"
+        },
+        {
+          "name": "7.1",
+          "isLts": false,
+          "releaseDate": "2023-10-31",
+          "eolFrom": "2024-01-23",
+          "isEol": true,
+          "latest": "7.1.1"
+        },
+        {
+          "name": "7.0",
+          "isLts": false,
+          "releaseDate": "2023-08-31",
+          "eolFrom": "2027-08-31",
+          "isEol": false,
+          "latest": "7.0.50"
+        },
+        {
+          "name": "6.3",
+          "isLts": false,
+          "releaseDate": "2023-04-30",
+          "eolFrom": "2023-08-31",
+          "isEol": true,
+          "latest": "6.3.2"
+        },
+        {
+          "name": "6.2",
+          "isLts": false,
+          "releaseDate": "2023-02-28",
+          "eolFrom": "2023-04-24",
+          "isEol": true,
+          "latest": "6.2.1"
+        },
+        {
+          "name": "6.1",
+          "isLts": false,
+          "releaseDate": "2022-10-31",
+          "eolFrom": "2023-02-09",
+          "isEol": true,
+          "latest": "6.1.1"
+        },
+        {
+          "name": "6.0",
+          "isLts": false,
+          "releaseDate": "2022-07-31",
+          "eolFrom": "2025-07-31",
+          "isEol": true,
+          "latest": "6.0.30"
+        },
+        {
+          "name": "5.3",
+          "isLts": false,
+          "releaseDate": "2022-03-31",
+          "eolFrom": "2022-07-19",
+          "isEol": true,
+          "latest": "5.3.2"
+        },
+        {
+          "name": "5.2",
+          "isLts": false,
+          "releaseDate": "2022-01-31",
+          "eolFrom": "2022-03-23",
+          "isEol": true,
+          "latest": "5.2.1"
+        },
+        {
+          "name": "5.1",
+          "isLts": false,
+          "releaseDate": "2021-11-30",
+          "eolFrom": "2022-01-19",
+          "isEol": true,
+          "latest": "5.1.1"
+        },
+        {
+          "name": "5.0",
+          "isLts": false,
+          "releaseDate": "2021-07-31",
+          "eolFrom": "2024-10-31",
+          "isEol": true,
+          "latest": "5.0.35"
+        },
+        {
+          "name": "4.4",
+          "isLts": false,
+          "releaseDate": "2020-07-31",
+          "eolFrom": "2024-02-29",
+          "isEol": true,
+          "latest": "4.4.32"
+        },
+        {
+          "name": "4.2",
+          "isLts": false,
+          "releaseDate": "2019-08-31",
+          "eolFrom": "2023-04-30",
+          "isEol": true,
+          "latest": "4.2.25"
+        },
+        {
+          "name": "4.0",
+          "isLts": false,
+          "releaseDate": "2018-06-30",
+          "eolFrom": "2022-04-30",
+          "isEol": true,
+          "latest": "4.0.28"
+        },
+        {
+          "name": "3.6",
+          "isLts": false,
+          "releaseDate": "2017-11-30",
+          "eolFrom": "2021-04-30",
+          "isEol": true,
+          "latest": "3.6.23"
+        },
+        {
+          "name": "3.4",
+          "isLts": false,
+          "releaseDate": "2016-11-30",
+          "eolFrom": "2020-01-31",
+          "isEol": true,
+          "latest": "3.4.24"
+        },
+        {
+          "name": "3.2",
+          "isLts": false,
+          "releaseDate": "2015-12-31",
+          "eolFrom": "2018-09-30",
+          "isEol": true,
+          "latest": "3.2.22"
+        },
+        {
+          "name": "3.0",
+          "isLts": false,
+          "releaseDate": "2015-03-31",
+          "eolFrom": "2018-02-28",
+          "isEol": true,
+          "latest": "3.0.15"
+        },
+        {
+          "name": "2.6",
+          "isLts": false,
+          "releaseDate": "2014-04-07",
+          "eolFrom": "2016-10-31",
+          "isEol": true,
+          "latest": "2.6.12"
+        },
+        {
+          "name": "2.4",
+          "isLts": false,
+          "releaseDate": "2013-03-18",
+          "eolFrom": "2013-03-31",
+          "isEol": true,
+          "latest": "2.4.14"
+        },
+        {
+          "name": "2.2",
+          "isLts": false,
+          "releaseDate": "2012-08-28",
+          "eolFrom": "2014-02-28",
+          "isEol": true,
+          "latest": "2.2.7"
+        },
+        {
+          "name": "2.0",
+          "isLts": false,
+          "releaseDate": "2011-09-11",
+          "eolFrom": "2013-03-31",
+          "isEol": true,
+          "latest": "2.0.9"
+        },
+        {
+          "name": "1.8",
+          "isLts": false,
+          "releaseDate": "2011-03-16",
+          "eolFrom": "2012-09-30",
+          "isEol": true,
+          "latest": "1.8.5"
+        },
+        {
+          "name": "1.6",
+          "isLts": false,
+          "releaseDate": "2010-08-05",
+          "eolFrom": "2012-02-28",
+          "isEol": true,
+          "latest": "1.6.5"
+        },
+        {
+          "name": "1.4",
+          "isLts": false,
+          "releaseDate": "2010-03-25",
+          "eolFrom": "2012-09-30",
+          "isEol": true,
+          "latest": "1.4.5"
+        },
+        {
+          "name": "1.2",
+          "isLts": false,
+          "releaseDate": "2009-12-10",
+          "eolFrom": "2011-06-30",
+          "isEol": true,
+          "latest": "1.2.5"
+        },
+        {
+          "name": "1.0",
+          "isLts": false,
+          "releaseDate": "2009-08-27",
+          "eolFrom": "2010-08-31",
+          "isEol": true,
+          "latest": "1.0.1"
+        }
+      ]
+    },
+    {
       "name": "nextjs",
       "label": "Next.js",
       "purls": ["pkg:npm/next", "pkg:github/vercel/next.js"],
@@ -1928,6 +2208,274 @@
       ]
     },
     {
+      "name": "postgresql",
+      "label": "PostgreSQL",
+      "purls": ["pkg:generic/postgresql", "pkg:docker/library/postgres", "pkg:deb/ubuntu/postgresql"],
+      "releases": [
+        {
+          "name": "19",
+          "isLts": false,
+          "releaseDate": "2026-11-19",
+          "eolFrom": "2031-11-19",
+          "isEol": false,
+          "latest": "19.0"
+        },
+        {
+          "name": "18",
+          "isLts": false,
+          "releaseDate": "2025-09-25",
+          "eolFrom": "2030-11-14",
+          "isEol": false,
+          "latest": "18.7"
+        },
+        {
+          "name": "17",
+          "isLts": false,
+          "releaseDate": "2024-09-26",
+          "eolFrom": "2029-11-08",
+          "isEol": false,
+          "latest": "17.12"
+        },
+        {
+          "name": "16",
+          "isLts": false,
+          "releaseDate": "2023-09-14",
+          "eolFrom": "2028-11-09",
+          "isEol": false,
+          "latest": "16.16"
+        },
+        {
+          "name": "15",
+          "isLts": false,
+          "releaseDate": "2022-10-13",
+          "eolFrom": "2027-11-11",
+          "isEol": false,
+          "latest": "15.20"
+        },
+        {
+          "name": "14",
+          "isLts": false,
+          "releaseDate": "2021-09-30",
+          "eolFrom": "2026-11-12",
+          "isEol": true,
+          "latest": "14.25"
+        },
+        {
+          "name": "13",
+          "isLts": false,
+          "releaseDate": "2020-09-24",
+          "eolFrom": "2025-11-13",
+          "isEol": true,
+          "latest": "13.23"
+        },
+        {
+          "name": "12",
+          "isLts": false,
+          "releaseDate": "2019-10-03",
+          "eolFrom": "2024-11-21",
+          "isEol": true,
+          "latest": "12.22"
+        },
+        {
+          "name": "11",
+          "isLts": false,
+          "releaseDate": "2018-10-18",
+          "eolFrom": "2023-11-09",
+          "isEol": true,
+          "latest": "11.22"
+        },
+        {
+          "name": "10",
+          "isLts": false,
+          "releaseDate": "2017-10-05",
+          "eolFrom": "2022-11-10",
+          "isEol": true,
+          "latest": "10.23"
+        },
+        {
+          "name": "9.6",
+          "isLts": false,
+          "releaseDate": "2016-09-29",
+          "eolFrom": "2021-11-11",
+          "isEol": true,
+          "latest": "9.6.24"
+        },
+        {
+          "name": "9.5",
+          "isLts": false,
+          "releaseDate": "2016-01-07",
+          "eolFrom": "2021-02-11",
+          "isEol": true,
+          "latest": "9.5.25"
+        },
+        {
+          "name": "9.4",
+          "isLts": false,
+          "releaseDate": "2014-12-18",
+          "eolFrom": "2020-02-13",
+          "isEol": true,
+          "latest": "9.4.26"
+        },
+        {
+          "name": "9.3",
+          "isLts": false,
+          "releaseDate": "2013-09-09",
+          "eolFrom": "2018-11-08",
+          "isEol": true,
+          "latest": "9.3.25"
+        },
+        {
+          "name": "9.2",
+          "isLts": false,
+          "releaseDate": "2012-09-10",
+          "eolFrom": "2017-11-09",
+          "isEol": true,
+          "latest": "9.2.24"
+        },
+        {
+          "name": "9.1",
+          "isLts": false,
+          "releaseDate": "2011-09-12",
+          "eolFrom": "2016-10-27",
+          "isEol": true,
+          "latest": "9.1.24"
+        },
+        {
+          "name": "9.0",
+          "isLts": false,
+          "releaseDate": "2010-09-20",
+          "eolFrom": "2015-10-08",
+          "isEol": true,
+          "latest": "9.0.23"
+        },
+        {
+          "name": "8.4",
+          "isLts": false,
+          "releaseDate": "2009-07-01",
+          "eolFrom": "2014-07-24",
+          "isEol": true,
+          "latest": "8.4.22"
+        },
+        {
+          "name": "8.3",
+          "isLts": false,
+          "releaseDate": "2008-02-04",
+          "eolFrom": "2013-02-07",
+          "isEol": true,
+          "latest": "8.3.23"
+        },
+        {
+          "name": "8.2",
+          "isLts": false,
+          "releaseDate": "2006-12-05",
+          "eolFrom": "2011-12-05",
+          "isEol": true,
+          "latest": "8.2.23"
+        },
+        {
+          "name": "8.1",
+          "isLts": false,
+          "releaseDate": "2005-11-08",
+          "eolFrom": "2010-11-08",
+          "isEol": true,
+          "latest": "8.1.23"
+        },
+        {
+          "name": "8.0",
+          "isLts": false,
+          "releaseDate": "2005-01-19",
+          "eolFrom": "2010-10-01",
+          "isEol": true,
+          "latest": "8.0.26"
+        },
+        {
+          "name": "7.4",
+          "isLts": false,
+          "releaseDate": "2003-11-17",
+          "eolFrom": "2010-10-01",
+          "isEol": true,
+          "latest": "7.4.30"
+        },
+        {
+          "name": "7.3",
+          "isLts": false,
+          "releaseDate": "2002-11-27",
+          "eolFrom": "2007-11-27",
+          "isEol": true,
+          "latest": "7.3.21"
+        },
+        {
+          "name": "7.2",
+          "isLts": false,
+          "releaseDate": "2002-02-04",
+          "eolFrom": "2007-02-04",
+          "isEol": true,
+          "latest": "7.2.8"
+        },
+        {
+          "name": "7.1",
+          "isLts": false,
+          "releaseDate": "2001-04-13",
+          "eolFrom": "2006-04-13",
+          "isEol": true,
+          "latest": "7.1.3"
+        },
+        {
+          "name": "7.0",
+          "isLts": false,
+          "releaseDate": "2000-05-08",
+          "eolFrom": "2005-05-08",
+          "isEol": true,
+          "latest": "7.0.3"
+        },
+        {
+          "name": "6.5",
+          "isLts": false,
+          "releaseDate": "1999-06-09",
+          "eolFrom": "2004-06-09",
+          "isEol": true,
+          "latest": "6.5.3"
+        },
+        {
+          "name": "6.4",
+          "isLts": false,
+          "releaseDate": "1998-10-30",
+          "eolFrom": "2003-10-30",
+          "isEol": true,
+          "latest": "6.4.2"
+        },
+        {
+          "name": "6.3",
+          "isLts": false,
+          "releaseDate": "1998-03-01",
+          "eolFrom": "2003-03-01",
+          "isEol": true,
+          "latest": "6.3.2"
+        },
+        {
+          "name": "6.2",
+          "isLts": false,
+          "releaseDate": "1997-10-02",
+          "isEol": true,
+          "latest": "6.2.1"
+        },
+        {
+          "name": "6.1",
+          "isLts": false,
+          "releaseDate": "1997-06-08",
+          "isEol": true,
+          "latest": "6.1.1"
+        },
+        {
+          "name": "6.0",
+          "isLts": false,
+          "releaseDate": "1997-01-29",
+          "isEol": true,
+          "latest": "6.0"
+        }
+      ]
+    },
+    {
       "name": "python",
       "label": "Python",
       "purls": [
@@ -2188,6 +2736,129 @@
           "eolFrom": "2002-04-09",
           "isEol": true,
           "latest": "2.1.3"
+        }
+      ]
+    },
+    {
+      "name": "redis",
+      "label": "Redis",
+      "purls": [
+        "pkg:generic/redis",
+        "pkg:deb/ubuntu/redis",
+        "pkg:deb/debian/redis",
+        "pkg:rpm/amzn/redis",
+        "pkg:rpm/redhat/redis",
+        "pkg:rpm/centos/redis",
+        "pkg:docker/library/redis",
+        "pkg:docker/redislabs/redis",
+        "pkg:docker/bitnami/redis",
+        "pkg:docker/circleci/redis",
+        "pkg:docker/cimg/redis",
+        "pkg:docker/ubuntu/redis",
+        "pkg:brew/redis/redis"
+      ],
+      "releases": [
+        {
+          "name": "8.12",
+          "isLts": false,
+          "releaseDate": "2026-11-22",
+          "isEol": false,
+          "latest": "8.12.2"
+        },
+        {
+          "name": "8.10",
+          "isLts": false,
+          "releaseDate": "2026-07-29",
+          "isEol": false,
+          "latest": "8.10.5"
+        },
+        {
+          "name": "8.8",
+          "isLts": false,
+          "releaseDate": "2026-05-25",
+          "eolFrom": "2027-01-29",
+          "isEol": false,
+          "latest": "8.8.6"
+        },
+        {
+          "name": "8.6",
+          "isLts": false,
+          "releaseDate": "2026-02-11",
+          "eolFrom": "2026-11-25",
+          "isEol": true,
+          "latest": "8.6.10"
+        },
+        {
+          "name": "8.4",
+          "isLts": false,
+          "releaseDate": "2025-11-18",
+          "eolFrom": "2026-08-10",
+          "isEol": true,
+          "latest": "8.4.10"
+        },
+        {
+          "name": "8.2",
+          "isLts": false,
+          "releaseDate": "2025-08-04",
+          "eolFrom": "2030-09-01",
+          "isEol": false,
+          "latest": "8.2.13"
+        },
+        {
+          "name": "8.0",
+          "isLts": false,
+          "releaseDate": "2025-05-02",
+          "eolFrom": "2026-12-01",
+          "isEol": true,
+          "latest": "8.0.6"
+        },
+        {
+          "name": "7.4",
+          "isLts": false,
+          "releaseDate": "2024-07-29",
+          "eolFrom": "2029-12-01",
+          "isEol": false,
+          "latest": "7.4.12"
+        },
+        {
+          "name": "7.2",
+          "isLts": false,
+          "releaseDate": "2023-08-15",
+          "eolFrom": "2029-12-01",
+          "isEol": false,
+          "latest": "7.2.17"
+        },
+        {
+          "name": "7.0",
+          "isLts": false,
+          "releaseDate": "2022-04-27",
+          "eolFrom": "2024-07-29",
+          "isEol": true,
+          "latest": "7.0.15"
+        },
+        {
+          "name": "6.2",
+          "isLts": false,
+          "releaseDate": "2021-02-22",
+          "eolFrom": "2027-04-01",
+          "isEol": false,
+          "latest": "6.2.24"
+        },
+        {
+          "name": "6.0",
+          "isLts": false,
+          "releaseDate": "2020-04-30",
+          "eolFrom": "2022-05-31",
+          "isEol": true,
+          "latest": "6.0.20"
+        },
+        {
+          "name": "5.0",
+          "isLts": false,
+          "releaseDate": "2018-10-17",
+          "eolFrom": "2022-04-27",
+          "isEol": true,
+          "latest": "5.0.14"
         }
       ]
     },

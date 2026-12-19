@@ -4,6 +4,13 @@
 
 ### Added
 
+- **Compose services' images, in `eol`.** `eol` read Dockerfiles' `FROM` only, so the PostgreSQL 13 or Redis 6.0
+  a Compose file runs beside the app was never checked. Each `image:` of `compose.yaml`, `docker-compose.yml` and
+  their variants is now a pin like a `FROM`: its product's release line and the OS its tag names. Not a service's
+  with `build:` (its Dockerfile is read); a development or test Compose file's are one step lower. The fix names the
+  service and says to pull. Images endoflife.date has no Docker identifier for are mapped: mongo, rabbitmq,
+  Elasticsearch, Kibana, Logstash, Tomcat, HAProxy, Solr, InfluxDB, Keycloak, Grafana, Jenkins, Nextcloud, Redmine.
+
 - **What a rebuild would clear, in `image`.** After Trivy's scan, each image is compared with today's release of its
   base: the final stage's `FROM` from the image's Dockerfile, pulled for the image's platform and scanned by the
   same pinned Trivy. Each finding's fix then says whether a rebuild clears it, today's base still has it, or a step of

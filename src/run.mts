@@ -14,7 +14,7 @@
  *   audit    pnpm, npm, yarn, bun, pip-audit, dotnet, composer: known vulnerabilities in the dependencies (production and dev, told apart);
  *            retire.js's signatures (libraries.mts): front-end libraries no lockfile lists, copied into the repository
  *            or loaded from a CDN by a page
- *   eol      endoflife.date (eol.mts): runtimes, frameworks and base images past their end of life
+ *   eol      endoflife.date (eol.mts): runtimes, frameworks and images past their end of life
  *   image    Docker Scout (when installed) and Trivy (trivy.mts) on the image, at the same time: CVEs in its OS
  *            packages and the npm, PyPI or NuGet packages it ships, as one list (mergeImageScans)
  *   secrets  gitleaks (gitleaks.mts): git history, working tree and image, including own .env values
@@ -1607,7 +1607,7 @@ const runCodeql: Runner = async (logFile) => {
  * so nothing about the project leaves the machine. What was read and what was found go to eol.json.
  */
 const runEol: Runner = async () => {
-  const target = 'runtimes, frameworks and base images';
+  const target = 'runtimes, frameworks and images';
   const loaded = await loadCatalogue(join(out, 'eol-catalogue.json'));
   if (typeof loaded === 'string') return { status: 'error', reason: loaded, target, findings: [] };
   const files = repositoryFiles(root).map((f) => f.replace(/\\/g, '/'));

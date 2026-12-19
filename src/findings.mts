@@ -1051,7 +1051,7 @@ export function fromComposerAudit(
   return [...byId.values()];
 }
 
-// ---------- eol: runtimes, frameworks and base images past their end of life (eol.mts)
+// ---------- eol: runtimes, frameworks and images past their end of life (eol.mts)
 
 const releaseName = (r: EolRelease) => `${r.name}${r.codename ? ` (${r.codename})` : ''}`;
 
@@ -1091,9 +1091,11 @@ export function fromEol(hits: EolHit[]): SecurityFinding[] {
       ? `Allow ${target}: widen ${where} ("${pin.range.text}") once the project runs on it, then run the tests.`
       : pin.kind === 'framework'
         ? `Upgrade ${pin.what} to ${target}: a major upgrade, so follow ${product.label}'s upgrade guide one release at a time, then run the tests.`
-        : pin.kind === 'image'
-          ? `Move the image to ${target} (${where}), rebuild and run the tests.`
-          : `Move to ${target}: change ${where}, and wherever else the version is set (CI, Dockerfile, hosting), then run the tests.`;
+        : pin.service
+          ? `Move service ${pin.service}'s image to ${target} (${where}), then pull it (docker compose pull) and run the tests: a service that keeps data (a database) may need it upgraded first, as ${product.label}'s upgrade guide says.`
+          : pin.kind === 'image'
+            ? `Move the image to ${target} (${where}), rebuild and run the tests.`
+            : `Move to ${target}: change ${where}, and wherever else the version is set (CI, Dockerfile, hosting), then run the tests.`;
     byId.set(id, {
       id,
       check: 'eol',
@@ -1113,7 +1115,14 @@ export function fromEol(hits: EolHit[]): SecurityFinding[] {
         pin.range
           ? `${pin.what} "${pin.range.text}" allows only releases past or near their end of life`
           : `${pin.what} ${pin.version ?? ''}`.trim(),
-        pin.secondary ? (pin.kind === 'image' ? 'a build stage' : 'dev or test only') : '',
+        pin.service ? `Compose service ${pin.service}` : '',
+        pin.secondary
+          ? pin.service
+            ? 'a development or test Compose file'
+            : pin.kind === 'image'
+              ? 'a build stage'
+              : 'dev or test only'
+          : '',
         pin.project ?? '',
       ]
         .filter(Boolean)

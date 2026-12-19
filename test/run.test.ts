@@ -356,7 +356,7 @@ describe('eol', () => {
     expect(report.hits).toHaveLength(1);
     const result = json(security(repo, 'checks', 'eol.json'));
     expect(result).toMatchObject({ check: 'eol', status: 'findings', tool: 'endoflife.date', report: '.scanboard/security/eol.json' });
-    expect(result.target).toMatch(/^runtimes, frameworks and base images: 1 version read, endoflife\.date of \d{4}-\d{2}-\d{2}$/);
+    expect(result.target).toMatch(/^runtimes, frameworks and images: 1 version read, endoflife\.date of \d{4}-\d{2}-\d{2}$/);
     expect(json(security(repo, 'findings.json')).open).toEqual([expect.objectContaining({ check: 'eol', rule: 'eol/nodejs' })]);
     expect(readFileSync(security(repo, 'report.md'), 'utf8')).toMatch(/Node\.js 16/);
     expect(r.out).toMatch(/Open findings: 1\n {2}eol-[0-9a-f]{8} {2}\w+ +\S+ +Node\.js 16 .* · \.nvmrc:1/);
