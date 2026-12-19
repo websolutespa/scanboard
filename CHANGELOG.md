@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Security
+
+- **On Windows, a repository could have scanboard run a program of its own.** scanboard starts its tools by name
+  (`git`, `docker`, `pnpm`, `cmd.exe`…) in the repository it scans, and Windows looks for a name in the working folder
+  before `PATH`: a repository holding a `git.exe` or a `pnpm.cmd` at a folder scanboard works in had it run, with the
+  user's rights, by just being scanned. scanboard now sets `NoDefaultCurrentDirectoryInExePath` when it starts, so
+  Windows (and `cmd.exe`, in every process scanboard starts) takes programs from `PATH` only. Every earlier version
+  on Windows is affected; Linux and macOS never look in the working folder. Scanning a repository you don't trust
+  with an earlier version: set `NoDefaultCurrentDirectoryInExePath=1` in the environment first.
+
 ### Added
 
 - **Kubernetes and Helm images, in `eol`.** After Dockerfiles and Compose files, the images a cluster runs: each

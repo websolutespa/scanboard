@@ -18,6 +18,8 @@
  * every command and the processes they start see it. init has its own --data-dir: the dataDir of the config it writes.
  * `--tmp`: the same, in <temporary folder>/scanboard/<project folder name>-<6 hex of its path> (config.mts tmpDataDir).
  */
+// first, before anything is started: programs from PATH only, never the scanned repository's (program-lookup.mts)
+import './program-lookup.mjs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { DATA_DIR_ENV, findRoot, SCANBOARD_VERSION, scannerArgs, SCANNERS, tmpDataDir } from './config.mjs';
