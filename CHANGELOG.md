@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.11.1
+
+A security fix for Windows, and Kubernetes and Helm images in `eol`. On Windows, a repository being scanned
+could have scanboard run a program of its own: every earlier version is affected, so upgrade (Security, below). No
+breaking change, no finding ID changed: the new findings have new IDs, but a project with Kubernetes manifests, Helm
+charts or an image tag naming only a major version (`redis:6`) may get findings it didn't, and a `--fail-on` gate
+may fail where it passed.
 
 ### Security
 
