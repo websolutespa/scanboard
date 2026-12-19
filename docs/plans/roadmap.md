@@ -483,23 +483,24 @@ from somewhere no audit can name.
 ### 18. WordPress outside Composer: listed, core's line checked
 
 **Status:** core and the inventory done 2026-12-18 (the fourth of the notes below): `src/wordpress.mts`, a
-`wordpress` project type. The plugins' and themes' vulnerabilities wait for a feed.
+`wordpress` project type. The plugins' and themes' vulnerabilities: dropped 2026-12-19, no feed is practicable.
 
 **Why.** Agency sites are often WordPress installed by hand or by its own updater: no lockfile, so neither `audit`
 nor `eol` saw them, and a board without them looked clean.
 
 **What was settled.**
 
-- The feed, not yet (the user's choice: core only for now). Wordfence Intelligence's v3 feed is free for commercial
-  use, but needs a key from a Wordfence account and acceptance of its Terms and Conditions, which a person has to
-  read (wordfence.com answers automated reads with an empty page). WPScan's API needs a paid licence for commercial
-  use. What the feed would be, from Wordfence's own CLI (`wordfence/api/intelligence.py`, GPL-3.0): a GET of
+- The feed, dropped 2026-12-19 (the user's choice: not practicable). Its terms, read that day: Wordfence
+  Intelligence's v3 feed is free "for personal and commercial use", downloadable whole, and its licence allows
+  redistribution, but each user needs a Wordfence account and a key of their own (sharing one is forbidden), which
+  Wordfence may revoke at any time, and every finding must carry the record's copyright notice, licence and link (and
+  MITRE's for CVEs). WPScan's needs a paid licence for commercial use and forbids caching; Patchstack's whole database
+  is for partners only. What the feed would have been, from Wordfence's own CLI (`wordfence/api/intelligence.py`,
+  GPL-3.0): a GET of
   `https://www.wordfence.com/api/intelligence/v3/vulnerabilities/scanner` (or `/production`, with CVE, CVSS, CWE
   and remediation), a bearer key, one JSON object keyed by record ID; each record's `software` (`core`, `plugin` or
   `theme`, the slug, `affected_versions` as from/to ranges with inclusiveness, `patched_versions`) and `copyrights`
-  (the notices and licences a display must keep). When decided: the key from an environment variable, the feed
-  downloaded whole and cached a day (it's rate-limited), the notices in each finding; plugins whose `Update URI`
-  points outside wordpress.org reported as not checked.
+  (the notices and licences a display must keep).
 - A project type (the user's choice: part of `audit`, as each ecosystem is): `wordpress`, a folder with
   `wp-includes/version.php` or with plugins or themes in `wp-content/`; a repository of `wp-content` alone is
   declared. Core and the uploads skipped by CodeQL (JavaScript stays on for the themes' scripts), `p/php` added.
@@ -753,14 +754,15 @@ Trivy has none (milestone 12): a privileged service or a mounted Docker socket w
 
 ## Out of scope, and why
 
-| Idea                                                                       | Why not (for now)                                                                                                                                                                        |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An LLM audit as a check (Cloudflare's skill, Claude Security)              | Sends the source to a model provider, gives different findings on each run (IDs and suppressions stop meaning anything), costs tokens per run. A separate, deliberate tool: milestone 8. |
-| Checking whether a leaked secret is live (as TruffleHog does)              | Means sending the secret to its provider. A leaked own secret is to rotate anyway.                                                                                                       |
-| Go, Java, Ruby                                                             | No project needs them yet. osv-scanner would make them cheaper when one does (milestone 6 chose the native audits for node).                                                             |
-| Poetry < 2 projects (dependencies only in `[tool.poetry]`)                 | Reported as not supported; a `uv.lock` or requirements file works.                                                                                                                       |
-| .NET secrets outside `.env*` (`appsettings.*.json`, user secrets) as own   | Would need a reliable rule for which values are secrets; gitleaks' generic rules already see committed ones.                                                                             |
-| A standalone binary or Docker image of scanboard for machines without Node | Node 22 is on every machine that runs it so far; `npx` covers the rest.                                                                                                                  |
+| Idea                                                                       | Why not (for now)                                                                                                                                                                                                                                                       |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An LLM audit as a check (Cloudflare's skill, Claude Security)              | Sends the source to a model provider, gives different findings on each run (IDs and suppressions stop meaning anything), costs tokens per run. A separate, deliberate tool: milestone 8.                                                                                |
+| Checking whether a leaked secret is live (as TruffleHog does)              | Means sending the secret to its provider. A leaked own secret is to rotate anyway.                                                                                                                                                                                      |
+| Go, Java, Ruby                                                             | No project needs them yet. osv-scanner would make them cheaper when one does (milestone 6 chose the native audits for node).                                                                                                                                            |
+| Poetry < 2 projects (dependencies only in `[tool.poetry]`)                 | Reported as not supported; a `uv.lock` or requirements file works.                                                                                                                                                                                                      |
+| .NET secrets outside `.env*` (`appsettings.*.json`, user secrets) as own   | Would need a reliable rule for which values are secrets; gitleaks' generic rules already see committed ones.                                                                                                                                                            |
+| The vulnerabilities of WordPress plugins and themes outside Composer       | No feed is practicable: Wordfence's free one needs each user's own account and key, revocable at any time, and its notices in every finding; WPScan's and Patchstack's need a paid or partner contract. The plugins are listed, reported as not checked (milestone 18). |
+| A standalone binary or Docker image of scanboard for machines without Node | Node 22 is on every machine that runs it so far; `npx` covers the rest.                                                                                                                                                                                                 |
 
 ## Notes: ideas to evaluate, in priority order (2026-12-17)
 
@@ -803,8 +805,9 @@ today against the cost, and puts first what runs locally and needs no one's deci
 
 ### Next: each needs a decision first
 
-4. **WordPress outside Composer.** Core and the inventory done 2026-12-18: milestone 18; the feed waits for its terms
-   to be read. Many agency sites are WordPress installed by hand or by its own updater, so neither
+4. **WordPress outside Composer.** Core and the inventory done 2026-12-18: milestone 18; the feed dropped 2026-12-19,
+   not practicable (milestone 18, and out of scope above). Many agency sites are WordPress installed by hand or by
+   its own updater, so neither
    `audit` nor `eol` sees them (milestone 4's "not done"). The core version from `wp-includes/version.php`, each
    plugin's and theme's from its header (`wp-content/plugins/<slug>/`, the theme's `style.css`), matched against a
    vulnerability feed downloaded whole, never queried per plugin (nothing about the site leaves the machine). The

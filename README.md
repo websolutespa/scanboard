@@ -462,9 +462,9 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
     none. A project with no `composer.lock` is reported as not audited.
   - **wordpress:** core's version (`wp-includes/version.php`), and each plugin's, must-use plugin's and theme's from
     its header (the plugin's main PHP file, the theme's `style.css`), read as WordPress reads them and listed in
-    `audit.log`. None is checked for vulnerabilities yet: scanboard has no WordPress vulnerability feed (the
-    candidates need an account and terms of their own), so the site is reported as not checked, never as clean (the
-    check is skipped when it's the only project). Core's release line is checked by `eol`.
+    `audit.log`. None is checked for vulnerabilities: scanboard has no WordPress vulnerability feed (none is
+    practicable: each needs every user's own account and key, or a paid contract), so the site is reported as not
+    checked, never as clean (the check is skipped when it's the only project). Core's release line is checked by `eol`.
   - **front-end libraries**, the whole repository's: the ones no lockfile lists, which the audits above never see:
     a jQuery copied into `wwwroot/lib` (LibMan, or by hand), a Bootstrap in a theme folder, a bundle that inlines one,
     an AngularJS a page loads from a CDN. Recognised as [retire.js](https://retirejs.github.io/retire.js/) recognises
