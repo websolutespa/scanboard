@@ -15,6 +15,9 @@
  *   the Alpine, Debian or Ubuntu release a tag names (node:18-bullseye).
  * - Compose services' images: every Compose file's `image:` (postgres:12, redis:6.2-alpine), but not a service's that
  *   it builds (its `image:` names what the build tags: its Dockerfile is read instead).
+ * - Kubernetes workloads' images: every `image:` of a manifest (a YAML document with `apiVersion` and `kind`), and a
+ *   Helm chart's values (`image.repository` and `image.tag`, or `image: redis:7`) beside its Chart.yaml. Not one
+ *   templated (`{{ … }}`, `${…}`): its tag is unknown.
  * - WordPress core: a wordpress project's wp-includes/version.php (WordPress installed by hand or by its updater).
  *
  * A version that runs (.nvmrc, a lockfile, a FROM tag) is checked as it is. WordPress's is also checked against its
@@ -335,8 +338,8 @@ export interface Pin {
   package?: { name: string; version: string; ecosystem: string; purl?: string };
   /** "node web", "php ." */
   project?: string;
-  /** a Compose service's image: pulled as it is, not built */
-  service?: string;
+  /** what runs the image, pulled as it is, not built: a Compose service, a Kubernetes workload, a Helm chart's values */
+  runs?: { by: 'compose' | 'kubernetes' | 'helm'; name: string };
 }
 
 /** Packages the catalogue has no identifier for, though they are the product: metapackages, the core of a CMS. */
@@ -432,7 +435,11 @@ function imageProduct(catalogue: EolCatalogue, repo: string): string | undefined
   const r = repo.replace(/^(docker\.io|index\.docker\.io)\//, '').replace(/^library\//, '');
   if (IMAGE_PRODUCTS[r] && catalogue.products.some((p) => p.name === IMAGE_PRODUCTS[r])) return IMAGE_PRODUCTS[r];
   const purl = r.includes('/') ? `pkg:docker/${r}` : `pkg:docker/library/${r}`;
-  return catalogue.products.find((p) => p.purls.includes(purl))?.name;
+  const found = catalogue.products.find((p) => p.purls.includes(purl))?.name;
+  // Bitnami's images, which Helm charts use most, are named after their product: bitnami/postgresql, bitnamilegacy/mongodb
+  const bitnami = /^bitnami(?:legacy)?\/([\w.-]+)$/.exec(r);
+  if (found || !bitnami) return found;
+  return catalogue.products.find((p) => p.name === bitnami[1])?.name ?? imageProduct(catalogue, bitnami[1]);
 }
 
 const lineAt = (text: string, index: number) => (index < 0 ? undefined : text.slice(0, index).split('\n').length);
@@ -673,19 +680,21 @@ function imagePins(repo: string, tag: string, base: Omit<Pin, 'product' | 'versi
   if (known && (versionParts(first) || known.releases.some((r) => codenameMatches(r, first))))
     pins.push({ ...base, product: known.name, version: first });
   // the OS under it: node:18-alpine3.17, python:3.8-slim-bullseye, php:7.4-fpm-buster
-  for (const part of rest) {
+  rest.forEach((part, i) => {
+    // Bitnami's: 13.4.0-debian-11-r0
+    if (part === 'debian' && /^\d+$/.test(rest[i + 1] ?? '')) pins.push({ ...base, product: 'debian', version: rest[i + 1] });
     const alpine = /^alpine(\d+\.\d+)$/.exec(part);
     if (alpine) pins.push({ ...base, product: 'alpine-linux', version: alpine[1] });
     for (const os of ['debian', 'ubuntu'])
       if (catalogue.products.find((p) => p.name === os)?.releases.some((r) => codenameMatches(r, part)))
         pins.push({ ...base, product: os, version: part });
-  }
+  });
   return pins;
 }
 
 const yamlScalar = (raw: string) => {
   const v = raw.trim();
-  const quoted = /^(["'])(.*)\1$/.exec(v);
+  const quoted = /^(["'])(.*?)\1\s*(#.*)?$/.exec(v);
   return quoted ? quoted[2] : cutComment(v).trim();
 };
 
@@ -733,19 +742,112 @@ export function composeServices(text: string): { name: string; line: number; ima
   return services;
 }
 
-// a development or test Compose file (compose.dev.yaml, docker-compose.test.yml): what it runs doesn't ship
-const COMPOSE_DEV = /(^|[._-])(dev|develop|development|local|test|tests|testing|ci|e2e)([._-]|$)/i;
+// a development or test file (compose.dev.yaml, values-test.yaml, k8s/overlays/dev/…): what it runs doesn't ship
+const DEV_WORD = /(^|[._-])(dev|develop|development|local|test|tests|testing|ci|e2e)([._-]|$)/i;
+const devFile = (file: string) =>
+  file
+    .replace(/\.ya?ml$/i, '')
+    .split('/')
+    .some((part) => DEV_WORD.test(part));
+
+/** An image as written, pinned: none for a templated one (its tag unknown) or one without a tag. */
+function runPins(image: string, base: Omit<Pin, 'product' | 'version' | 'what' | 'kind'>, catalogue: EolCatalogue): Pin[] {
+  if (/\{\{|\$/.test(image)) return [];
+  const { repo, tag } = splitImage(image);
+  if (!tag) return [];
+  return imagePins(repo, tag, { ...base, what: `image ${image}`, kind: 'image' }, catalogue);
+}
 
 /** Every Compose service's image that isn't built: its product and version, and the OS release its tag names. */
 export function composePins(text: string, file: string, catalogue: EolCatalogue): Pin[] {
-  const name = file.slice(file.lastIndexOf('/') + 1).replace(/\.ya?ml$/i, '');
-  const secondary = COMPOSE_DEV.test(name);
-  return composeServices(text).flatMap(({ name: service, image, imageLine, built }) => {
-    if (built || !image) return [];
-    const { repo, tag } = splitImage(image);
-    if (!tag) return [];
-    return imagePins(repo, tag, { file, line: imageLine, what: `image ${image}`, kind: 'image', secondary, service }, catalogue);
+  const secondary = devFile(file);
+  return composeServices(text).flatMap(({ name, image, imageLine, built }) =>
+    built || !image ? [] : runPins(image, { file, line: imageLine, secondary, runs: { by: 'compose', name } }, catalogue),
+  );
+}
+
+/**
+ * Every image of a Kubernetes manifest: each YAML document with a top-level `apiVersion` and `kind` (a file may hold
+ * several, split by `---`), its `image:` keys at any depth (containers, initContainers, a CronJob's template), with
+ * the workload's kind and name. Not a YAML parser: a flow-style container (`{image: x}`) isn't read.
+ */
+export function kubernetesImages(text: string): { workload: string; image: string; line: number }[] {
+  const images: { workload: string; image: string; line: number }[] = [];
+  const lines = text.split(/\r?\n/);
+  let start = 0;
+  for (let i = 0; i <= lines.length; i++) {
+    if (i < lines.length && !/^---(\s|$)/.test(lines[i])) continue;
+    const doc = lines.slice(start, i);
+    const offset = start;
+    start = i + 1;
+    const kind = doc.map((l) => /^kind:\s*["']?([\w.-]+)/.exec(l)?.[1]).find(Boolean);
+    if (!kind || !doc.some((l) => /^apiVersion:/.test(l))) continue;
+    const meta = doc.findIndex((l) => /^metadata:\s*(#.*)?$/.test(l));
+    let name: string | undefined;
+    for (let j = meta + 1; meta >= 0 && j < doc.length && !/^\S/.test(doc[j]); j++) {
+      const m = /^ {1,4}name:\s*(.+)$/.exec(doc[j]);
+      if (m) {
+        name = yamlScalar(m[1]);
+        break;
+      }
+    }
+    doc.forEach((l, j) => {
+      const m = /^\s*(?:-\s+)?image:\s*(\S.*)$/.exec(l);
+      const image = m && yamlScalar(m[1]);
+      if (image) images.push({ workload: name ? `${kind} ${name}` : kind, image, line: offset + j + 1 });
+    });
+  }
+  return images;
+}
+
+/** Every image of a Kubernetes manifest: its product and version, and the OS release its tag names. */
+export function kubernetesPins(text: string, file: string, catalogue: EolCatalogue): Pin[] {
+  const secondary = devFile(file);
+  return kubernetesImages(text).flatMap(({ workload, image, line }) =>
+    runPins(image, { file, line, secondary, runs: { by: 'kubernetes', name: workload } }, catalogue),
+  );
+}
+
+/**
+ * The images of a Helm chart's values file: each block with `repository` and `tag` (and `registry`, when it names
+ * one), as charts write them (`image: {repository: redis, tag: 7.2}`, `postgresql.image`), at the tag's line, or an
+ * `image:` that is the whole reference (`image: redis:7.2`). A tag left empty (the chart's appVersion) isn't read.
+ */
+export function helmImages(text: string): { path: string; image: string; line: number }[] {
+  type Block = { path: string; registry?: string; repository?: string; tag?: string; line?: number };
+  const blocks = new Map<number, Block>();
+  const images: { path: string; image: string; line: number }[] = [];
+  const stack: { indent: number; key: string; line: number }[] = [];
+  text.split(/\r?\n/).forEach((raw, i) => {
+    if (!raw.trim() || raw.trimStart().startsWith('#')) return;
+    const m = /^(\s*)([\w.-]+):(?:\s+(.*))?$/.exec(raw);
+    if (!m) return;
+    const indent = m[1].length;
+    while (stack.length && stack.at(-1)!.indent >= indent) stack.pop();
+    const path = stack.map((s) => s.key).join('.');
+    const value = m[3] === undefined ? '' : yamlScalar(m[3]);
+    const parent = stack.at(-1)?.line ?? -1;
+    if (value === '') stack.push({ indent, key: m[2], line: i });
+    else if (m[2] === 'image' && /:/.test(value)) images.push({ path: path ? `${path}.image` : 'image', image: value, line: i + 1 });
+    else if (['registry', 'repository', 'tag'].includes(m[2])) {
+      const block = blocks.get(parent) ?? { path };
+      blocks.set(parent, block);
+      if (m[2] === 'tag') Object.assign(block, { tag: value.replace(/^v(?=\d)/, ''), line: i + 1 });
+      else block[m[2] as 'registry' | 'repository'] = value;
+    }
   });
+  for (const b of blocks.values())
+    if (b.repository && b.tag && b.line)
+      images.push({ path: b.path, image: `${b.registry ? `${b.registry}/` : ''}${b.repository}:${b.tag}`, line: b.line });
+  return images.sort((a, b) => a.line - b.line);
+}
+
+/** Every image of a Helm chart's values file: its product and version, and the OS release its tag names. */
+export function helmPins(text: string, file: string, catalogue: EolCatalogue): Pin[] {
+  const secondary = devFile(file);
+  return helmImages(text).flatMap(({ path, image, line }) =>
+    runPins(image, { file, line, secondary, runs: { by: 'helm', name: path } }, catalogue),
+  );
 }
 
 // Dockerfile.<variant>, but not Dockerfile.fixture: a sample's stored copy (test/fixtures/), which nothing builds
@@ -1007,6 +1109,19 @@ export function collectPins(
   for (const f of files.filter((x) => COMPOSE_FILE.test(x))) {
     const text = read(f);
     if (text !== undefined) for (const pin of composePins(text, f, catalogue)) add(pin);
+  }
+  // a chart's values beside its Chart.yaml; its templates aren't manifests until rendered
+  const charts = files
+    .filter((x) => /(^|\/)Chart\.ya?ml$/.test(x))
+    .map((x) => x.slice(0, x.lastIndexOf('/') + 1))
+    .sort((a, b) => b.length - a.length); // a subchart's own folder before its parent's
+  const inChart = (f: string) => charts.find((dir) => f.startsWith(dir));
+  for (const f of files.filter((x) => /\.ya?ml$/i.test(x) && !COMPOSE_FILE.test(x))) {
+    const dir = inChart(f);
+    const text = dir === undefined || /^values([.-][^/]*)?\.ya?ml$/i.test(f.slice(dir.length)) ? read(f) : undefined;
+    if (text === undefined) continue;
+    if (dir !== undefined) for (const pin of helmPins(text, f, catalogue)) add(pin);
+    else if (/^apiVersion:/m.test(text) && /^kind:/m.test(text)) for (const pin of kubernetesPins(text, f, catalogue)) add(pin);
   }
   return pins;
 }

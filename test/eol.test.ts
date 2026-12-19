@@ -13,6 +13,9 @@ import {
   composePins,
   composeServices,
   dockerPins,
+  helmImages,
+  kubernetesImages,
+  kubernetesPins,
   evaluatePins,
   frameworkRuntime,
   loadCatalogue,
@@ -294,7 +297,8 @@ describe('Compose files', () => {
   });
 
   it("each image pulled as it is: its product and the OS its tag names; a built one isn't; a dev file's are secondary", () => {
-    const pins = (file: string) => composePins(compose, file, catalogue).map((p) => [p.product, p.version, p.line, p.service, p.secondary]);
+    const pins = (file: string) =>
+      composePins(compose, file, catalogue).map((p) => [p.product, p.version, p.line, p.runs?.name, p.secondary]);
     expect(pins('deploy/compose.yaml')).toEqual([
       ['postgresql', '14.12', 8, 'db', false],
       ['debian', 'bookworm', 8, 'db', false],
@@ -341,10 +345,135 @@ describe('Compose files', () => {
       ['docker-compose.test.yml:3', 'medium', 'image', 'PostgreSQL 13 reached its end of life on 2025-11-13'],
     ]);
     expect(found[0].fix).toBe(
-      "Move service db's image to PostgreSQL 15 (until 2027-11-11), the smallest step, or 19 (until 2031-11-19), the latest (image postgres:14 in compose.yaml), then pull it (docker compose pull) and run the tests: a service that keeps data (a database) may need it upgraded first, as PostgreSQL's upgrade guide says.",
+      "Move service db's image to PostgreSQL 15 (until 2027-11-11), the smallest step, or 19 (until 2031-11-19), the latest (image postgres:14 in compose.yaml), then pull it (docker compose pull) and run the tests: what keeps data (a database) may need it upgraded first, as PostgreSQL's upgrade guide says.",
     );
     expect(found[0].details).toBe('image postgres:14 14 · Compose service db');
     expect(found[1].details).toBe('image postgres:13 13 · Compose service db · a development or test Compose file');
+  });
+});
+
+describe('Kubernetes manifests and Helm values', () => {
+  const manifest = [
+    'apiVersion: apps/v1',
+    'kind: Deployment',
+    'metadata:',
+    '  name: web',
+    '  labels: {app: web}',
+    'spec:',
+    '  template:',
+    '    spec:',
+    '      initContainers:',
+    '        - name: migrate',
+    '          image: "shop/migrate:{{ .Values.tag }}"',
+    '      containers:',
+    '        - name: app',
+    '          image: shop/web:1.4',
+    '          imagePullPolicy: Always',
+    '        - image: redis:6.0-alpine3.17',
+    '          name: cache',
+    '---',
+    '# a second document',
+    'apiVersion: batch/v1',
+    'kind: CronJob',
+    'metadata:',
+    '  name: backup',
+    'spec:',
+    '  jobTemplate:',
+    '    spec:',
+    '      template:',
+    '        spec:',
+    '          containers:',
+    '            - name: dump',
+    '              image: postgres:14',
+    '---',
+    'kind: NotAManifest',
+    'image: mongo:6.0',
+  ].join('\n');
+
+  it("a manifest's images: every document with apiVersion and kind, at any depth, with the workload; templated ones too", () => {
+    expect(kubernetesImages(manifest)).toEqual([
+      { workload: 'Deployment web', image: 'shop/migrate:{{ .Values.tag }}', line: 11 },
+      { workload: 'Deployment web', image: 'shop/web:1.4', line: 14 },
+      { workload: 'Deployment web', image: 'redis:6.0-alpine3.17', line: 16 },
+      { workload: 'CronJob backup', image: 'postgres:14', line: 31 },
+    ]);
+    // pinned: a templated image isn't (its tag is unknown), nor one the catalogue doesn't know
+    const pins = kubernetesPins(manifest, 'deploy/k8s/web.yaml', catalogue).map((p) => [p.product, p.version, p.line, p.runs?.name]);
+    expect(pins).toEqual([
+      ['redis', '6.0', 16, 'Deployment web'],
+      ['alpine-linux', '3.17', 16, 'Deployment web'],
+      ['postgresql', '14', 31, 'CronJob backup'],
+    ]);
+  });
+
+  const values = [
+    'replicaCount: 2',
+    'image:',
+    '  repository: shop/web',
+    '  tag: ""  # the chart\'s appVersion',
+    'postgresql:',
+    '  enabled: true',
+    '  image:',
+    '    registry: docker.io',
+    '    repository: bitnami/postgresql',
+    '    tag: 13.4.0-debian-11-r0',
+    'redis:',
+    '  image: redis:6.0',
+    'mongo:',
+    '  image:',
+    '    tag: "{{ .Chart.AppVersion }}"',
+    '    repository: mongo',
+  ].join('\n');
+
+  it("a chart's values: each repository and tag (with a registry), or a whole reference; not an empty or templated tag", () => {
+    expect(helmImages(values)).toEqual([
+      { path: 'postgresql.image', image: 'docker.io/bitnami/postgresql:13.4.0-debian-11-r0', line: 10 },
+      { path: 'redis.image', image: 'redis:6.0', line: 12 },
+      { path: 'mongo.image', image: 'mongo:{{ .Chart.AppVersion }}', line: 15 },
+    ]);
+  });
+
+  it('in a repository: manifests outside charts, values beside a Chart.yaml (a subchart its own), not templates', () => {
+    const files: Record<string, string> = {
+      'deploy/k8s/web.yaml': manifest,
+      'deploy/k8s/overlays/dev/db.yaml':
+        'apiVersion: v1\nkind: Pod\nmetadata:\n  name: db\nspec:\n  containers:\n    - image: postgres:13\n',
+      'charts/shop/Chart.yaml': 'apiVersion: v2\nname: shop\nversion: 1.0.0\n',
+      'charts/shop/values.yaml': values,
+      'charts/shop/values-test.yaml': 'redis:\n  image: redis:5.0\n',
+      'charts/shop/templates/deployment.yaml':
+        'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: x\nspec:\n  containers:\n    - image: postgres:9.6\n',
+      'charts/shop/charts/cache/Chart.yaml': 'apiVersion: v2\nname: cache\nversion: 1.0.0\n',
+      'charts/shop/charts/cache/values.yaml': 'image:\n  repository: redis\n  tag: 5.0.14\n',
+      '.github/workflows/ci.yml': 'jobs:\n  test:\n    services:\n      db:\n        image: postgres:9.6\n',
+    };
+    const found = fromEol(
+      evaluatePins(
+        collectPins([], Object.keys(files), (f) => files[f], catalogue),
+        catalogue,
+        TODAY,
+      ),
+    );
+    expect(found.map((f) => [f.location, f.severity, f.title])).toEqual([
+      ['deploy/k8s/web.yaml:16', 'high', 'Redis 6.0 reached its end of life on 2022-05-31'],
+      ['deploy/k8s/web.yaml:16', 'high', 'Alpine Linux 3.17 reached its end of life on 2024-11-22'],
+      ['deploy/k8s/web.yaml:31', 'high', 'PostgreSQL 14 reached its end of life on 2026-11-12'],
+      ['deploy/k8s/overlays/dev/db.yaml:7', 'medium', 'PostgreSQL 13 reached its end of life on 2025-11-13'],
+      // Bitnami's image, and the Debian its tag names
+      ['charts/shop/values.yaml:10', 'high', 'PostgreSQL 13 reached its end of life on 2025-11-13'],
+      ['charts/shop/values.yaml:10', 'high', 'Debian 11 (Bullseye) reached its end of life on 2026-08-31'],
+      ['charts/shop/values.yaml:12', 'high', 'Redis 6.0 reached its end of life on 2022-05-31'],
+      ['charts/shop/values-test.yaml:2', 'medium', 'Redis 5.0 reached its end of life on 2022-04-27'],
+      ['charts/shop/charts/cache/values.yaml:3', 'high', 'Redis 5.0 reached its end of life on 2022-04-27'],
+    ]);
+    const [, , backup, dev, bitnami] = found;
+    expect(backup.fix).toMatch(
+      /^Move CronJob backup's image to PostgreSQL 15 .*\(image postgres:14 in deploy\/k8s\/web\.yaml\), roll it out \(kubectl apply, or the pipeline that deploys it\) and run the tests: what keeps data/,
+    );
+    expect(backup.details).toBe('image postgres:14 14 · Kubernetes CronJob backup');
+    expect(dev.details).toBe('image postgres:13 13 · Kubernetes Pod db · a development or test manifest');
+    expect(bitnami.fix).toMatch(/^Move postgresql\.image to PostgreSQL 15 .*, upgrade the release \(helm upgrade\) and run the tests/);
+    expect(bitnami.details).toBe('image docker.io/bitnami/postgresql:13.4.0-debian-11-r0 13.4.0 · Helm values postgresql.image');
   });
 });
 

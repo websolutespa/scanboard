@@ -1060,6 +1060,21 @@ const releaseName = (r: EolRelease) => `${r.name}${r.codename ? ` (${r.codename}
  * same Node line in .nvmrc and the Dockerfile is two places to change. Past its end of life `high`, ending within 90
  * days `low`; one step lower for a dev dependency, a test project or a build stage.
  */
+/** What runs an image as it is pulled: the fix says how to move it, the details what it is. */
+const RUNS_FIX: Record<'compose' | 'kubernetes' | 'helm', (name: string, target: string, where: string) => string> = {
+  compose: (name, target, where) =>
+    `Move service ${name}'s image to ${target} (${where}), then pull it (docker compose pull) and run the tests`,
+  kubernetes: (name, target, where) =>
+    `Move ${name}'s image to ${target} (${where}), roll it out (kubectl apply, or the pipeline that deploys it) and run the tests`,
+  helm: (name, target, where) => `Move ${name} to ${target} (${where}), upgrade the release (helm upgrade) and run the tests`,
+};
+const RUNS_LABEL: Record<'compose' | 'kubernetes' | 'helm', (name: string) => string> = {
+  compose: (name) => `Compose service ${name}`,
+  kubernetes: (name) => `Kubernetes ${name}`,
+  helm: (name) => `Helm values ${name}`,
+};
+const RUNS_FILE = { compose: 'Compose file', kubernetes: 'manifest', helm: 'values file' };
+
 export function fromEol(hits: EolHit[]): SecurityFinding[] {
   const byId = new Map<string, SecurityFinding>();
   for (const hit of hits) {
@@ -1091,8 +1106,8 @@ export function fromEol(hits: EolHit[]): SecurityFinding[] {
       ? `Allow ${target}: widen ${where} ("${pin.range.text}") once the project runs on it, then run the tests.`
       : pin.kind === 'framework'
         ? `Upgrade ${pin.what} to ${target}: a major upgrade, so follow ${product.label}'s upgrade guide one release at a time, then run the tests.`
-        : pin.service
-          ? `Move service ${pin.service}'s image to ${target} (${where}), then pull it (docker compose pull) and run the tests: a service that keeps data (a database) may need it upgraded first, as ${product.label}'s upgrade guide says.`
+        : pin.runs
+          ? `${RUNS_FIX[pin.runs.by](pin.runs.name, target, where)}: what keeps data (a database) may need it upgraded first, as ${product.label}'s upgrade guide says.`
           : pin.kind === 'image'
             ? `Move the image to ${target} (${where}), rebuild and run the tests.`
             : `Move to ${target}: change ${where}, and wherever else the version is set (CI, Dockerfile, hosting), then run the tests.`;
@@ -1115,10 +1130,10 @@ export function fromEol(hits: EolHit[]): SecurityFinding[] {
         pin.range
           ? `${pin.what} "${pin.range.text}" allows only releases past or near their end of life`
           : `${pin.what} ${pin.version ?? ''}`.trim(),
-        pin.service ? `Compose service ${pin.service}` : '',
+        pin.runs ? RUNS_LABEL[pin.runs.by](pin.runs.name) : '',
         pin.secondary
-          ? pin.service
-            ? 'a development or test Compose file'
+          ? pin.runs
+            ? `a development or test ${RUNS_FILE[pin.runs.by]}`
             : pin.kind === 'image'
               ? 'a build stage'
               : 'dev or test only'

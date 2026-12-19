@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- **Kubernetes and Helm images, in `eol`.** After Dockerfiles and Compose files, the images a cluster runs: each
+  `image:` of a Kubernetes manifest (a YAML document with `apiVersion` and `kind`), with its workload
+  (`StatefulSet db`), and each image of a Helm chart's values files beside its `Chart.yaml` (`repository` and
+  `tag`, with `registry`, or a whole reference). Bitnami's images (`bitnami/mongodb:5.0.24-debian-11-r1`), which
+  charts use most, are their product, and the Debian their tag names. Not a chart's templates, an image templated or
+  a tag left empty: their version is unknown until rendered. A development or test file or folder (`overlays/dev/`,
+  `values-test.yaml`) is one step lower, for Compose files too (`docker/dev/compose.yaml`, not only
+  `compose.dev.yaml`). The fix names the workload or the values' path and how to roll it out.
+
 ### Fixed
 
 - `eol` skipped an image tag that names only a major version where the catalogue's lines are finer: `rabbitmq:3`,
