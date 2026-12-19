@@ -642,6 +642,60 @@ it did as well, the `semgrep` check would depend on one company less.
 - To look at again if the registry rules stop working with another engine, Semgrep stops serving them without a
   sign-in, or Opengrep ships an image to pin.
 
+### 23. The base image: what a rebuild would clear, in image
+
+**Status:** planned 2026-12-19.
+
+**Why.** For an image's OS packages, the most common fix is the same for many findings: rebuild on today's release of
+the `FROM` tag. Each finding says so in its own words ("rebuild on a newer base image… or apk upgrade"), but nothing
+says which findings a rebuild clears, which the base still carries, and which our own layers added. Today the
+`scanboard-fix` skill works it out by hand (`docker pull` the base, compare).
+
+**Not from `docker scout recommendations` or `quickview`.** Tried on `scanboard:latest` (2026-12-19):
+
+- Text only: `-o` but no `--format`. A table to scrape breaks without warning when Scout changes it; a report that
+  isn't the expected shape must be an error, never "clean".
+- Wrong without provenance attestations: the image was on alpine 3.24.4, Scout took today's `node:26-alpine` (alpine
+  3.25) as its base and answered "This image version is up to date", while its three busybox findings were exactly
+  what a rebuild clears.
+- Scout only: a project scanning with Trivy alone would get nothing.
+
+**Scope.**
+
+- The final stage's `FROM`, read as `eol.mts` reads it (the file and the line). Build stages don't ship: left out.
+- That tag pulled and scanned with the scanners the check already runs (Scout, Trivy or both), cached by digest.
+- Each image finding in one of three:
+  - **a rebuild clears it**: not in today's base, or the base has the package at `fixedIn` or later. Its `fix`
+    names the note below: "Cleared by rebuilding on today's node:26-alpine (image-…): scanboard --build".
+  - **the base still has it**: in today's base too. Its `fix`: upgrade the package in the Dockerfile (`apk upgrade`,
+    `apt-get upgrade`), or move to another tag.
+  - **our layers added it**: the package isn't in the base. Its `fix`: our `apk add`, `npm install`.
+- One finding per image and `FROM`, while a rebuild would clear at least one: severity `note` (the assessment's own
+  meaning: "a maintenance concern"), `area: image`, `rule: image/base-refresh`, at `Dockerfile:<line>` (`file`,
+  `line`), `fixable`, no `package` and no `cve`. The title says how many it clears ("node:26-alpine has moved on:
+  rebuilding clears 3 of 3 vulnerabilities in scanboard:latest"); `details` lists their IDs.
+- Its ID key: the image, the Dockerfile and the `FROM` reference as written, plus `refresh`, never a digest or a
+  version, so it stays while the `FROM` line does. A new ID kind, no existing ID changes (rule 1). It comes back as
+  new when the base gets fixes upstream, and is fixed after the rebuild.
+- What a note gets for free: suppressions (a project that pins its base on purpose), new and fixed, a SARIF note on
+  the `FROM` line. Not counted twice: one finding, not the CVEs again; it only exists while those are open, so it never
+  changes the exit code alone; the VDR skips it (no `package`).
+- Edge cases, each said in the finding or the check's line: a base pinned by digest (the rebuild is a digest bump:
+  Dependabot's `docker` ecosystem); `FROM` through an `ARG`; `scratch` and distroless bases; an `image` in the
+  config with no Dockerfile in the repository (a prebuilt image: no note, said why); several images, a note each.
+- The skill: the note first, then per package what's left after the rebuild.
+- README: pulling the `FROM` image from its registry, in "What leaves your machine" (rule 3). No new setting (rule 2).
+
+**Open question.** The assessment leaves notes out of its key recommendations (`src/assessment.mts`): accept it, or
+let `image/base-refresh` through, as the one note worth a line there.
+
+**Not in this milestone.** Moving to another tag (a newer line, a slimmer variant, distroless): a judgement call;
+`eol` already flags a line ended or behind. Scout's own suggestions, as a hint marked as Scout's, could come later. The
+same "one action clears several findings" in `audit` (one parent upgrade, several advisories): not generalised now.
+
+**Estimate:** about 2 days: the base scan and the three-way split, the note and the `fix` texts, the report, the
+skill, tests on recorded Scout and Trivy output of an image and its base.
+
 ## Out of scope, and why
 
 | Idea                                                                       | Why not (for now)                                                                                                                                                                        |
