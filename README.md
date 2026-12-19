@@ -569,6 +569,22 @@ unseen. The git history is never allowlisted: whatever was committed is a findin
   repository, and is refreshed when a day old; a run with it fresh takes seconds. The target names the OS and says
   when the distribution no longer fixes it.
 
+  **Today's base image.** After Trivy's scan, each image whose Dockerfile scanboard knows (`image.dockerfile`, or
+  `Dockerfile` in `image.context`) is compared with today's release of its base: the final stage's `FROM`
+  (followed through the stages it names; `ARG` defaults filled in) is pulled for the image's platform, with your own
+  registry logins, as `--build` pulls it anyway, and listed by the same Trivy. Each OS package finding (apk, deb, rpm)
+  then says which it is: **cleared by a rebuild** (today's base has the fixed version: `scanboard --build`, no change
+  to the Dockerfile), **still in today's base** (upgrade it in the Dockerfile, or move to a tag that has the fix), or
+  **added by the Dockerfile's own steps**. While a rebuild clears any, one finding per image says so at the `FROM`
+  line: severity `note`, rule `image/base-refresh` ("node:26-alpine has moved on: rebuilding clears 3 of 3
+  vulnerabilities in shop:latest"), its details listing the IDs it clears, its ID keyed on the image, the Dockerfile
+  and the `FROM` reference (not its digest), so it can be suppressed. A base pinned by digest gets the same, with the
+  digest to move. Language packages aren't sorted (the npm a Node.js base ships can't be told from the app's by name),
+  and neither are bases `FROM scratch`, pinned by digest alone, or named by an `ARG` with no default: the target says
+  why, as it does when the pull fails; the findings then stay as the scanners give them. Not with
+  `"imageScanners": ["scout"]`: it needs Trivy. Not from `docker scout recommendations`: text only, and without
+  provenance attestations it guesses the base wrong.
+
   The reports are `trivy.json` (with several images, the list of Trivy's reports, each named after its image) and
   `scout.sarif` (a run per image). Before 0.10.0 these were two checks, `scout` and `trivy`, a project listing one:
   their IDs (`scout-…`, `trivy-…`) are now `image-…`, so suppressions and a baseline written for them must be
@@ -911,6 +927,7 @@ database and matches locally). The KEV and EPSS catalogues are downloaded whole.
 | `eol`                        | nothing about the project: the whole catalogue is downloaded                                                                                                                                                               | endoflife.date                                                                                  |
 | `image`, Docker Scout        | the image's package identifiers (PURLs) and layer digests, not the image; Docker [doesn't keep them](https://docs.docker.com/scout/deep-dive/data-handling/) after a local analysis; not with `"imageScanners": ["trivy"]` | Docker Scout                                                                                    |
 | `image`, Trivy               | nothing about the image: the vulnerability database is downloaded; telemetry and the version check off                                                                                                                     | mirror.gcr.io or ghcr.io; Docker Hub for its image                                              |
+| `image`, today's base        | the name of each image's base (its `FROM`), pulled as `docker pull` does, with your registry logins                                                                                                                        | the base image's registry (Docker Hub, mcr.microsoft.com…)                                      |
 | `iac`                        | nothing: the container has no network, its checks are built into the image                                                                                                                                                 | Docker Hub for Trivy's image                                                                    |
 | `secrets`                    | nothing: gitleaks reads the git history, the working tree and an export of the image locally                                                                                                                               |                                                                                                 |
 | `semgrep`                    | the rulesets' names, to download them (and the sign-in, with `SEMGREP_APP_TOKEN`); `semgrep scan` uploads no code and no results, and its metrics are off                                                                  | semgrep.dev; Docker Hub for the `semgrep/semgrep` image                                         |

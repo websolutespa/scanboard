@@ -267,9 +267,13 @@ By kind:
   code that uses it: jQuery Migrate covers part of jQuery's; otherwise escalate it, as a framework past its end of
   life. A copy only the tests or a script use (`area`) can be removed when nothing loads it. Then verify, and look
   at a page that uses it when the project can run.
-- **Image OS packages (image, apk / deb).** Find the base image in the Dockerfile (`FROM`). Check whether its
-  repository has the fixed version, asking for one of the binary packages its `details` list (`packages:`), or the
-  package itself when there is no such list:
+- **Image OS packages (image, apk / deb).** When the image check compared the image with today's base (its target
+  says `base <image> today`), the `fix` already says which case it is: start with the `image/base-refresh` note
+  when there is one, since one rebuild (`scanboard image --build`, no change to the Dockerfile) clears every finding
+  its details list; then the ones "still in today's base" (upgrade in the Dockerfile, or a tag with the fix), and the
+  ones "not from" the base (the Dockerfile's own install step). A base pinned by digest: move the digest. Otherwise,
+  find the base image in the Dockerfile (`FROM`), and check whether its repository has the fixed version, asking for
+  one of the binary packages its `details` list (`packages:`), or the package itself when there is no such list:
 
   ```
   docker pull <base image>

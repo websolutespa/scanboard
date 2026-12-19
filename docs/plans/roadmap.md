@@ -644,7 +644,20 @@ it did as well, the `semgrep` check would depend on one company less.
 
 ### 23. The base image: what a rebuild would clear, in image
 
-**Status:** planned 2026-12-19.
+**Status:** done 2026-12-19: `src/base-image.mts` (the final stage's base, today's packages, the version order, the
+sorting and the note), `baseComparisons` in `src/run.mts`. Changes from the plan below:
+
+- By package version, not by CVE: today's base is listed by Trivy (its package list, after the image's scan, so the
+  database is there), and a finding is cleared when today's base has its package at `fixedIn` or later. That sorts
+  the findings only Scout reports too. The order is dpkg's (Alpine's and RPM's versions order the same way for this).
+- Trivy only (`"imageScanners": ["scout"]` gets no comparison); the base pulled with `docker pull` for the image's
+  platform, so private registries work with the user's logins.
+- OS packages only: the npm a Node.js base ships can't be told from the app's by name. Not sorted, they keep the
+  scanners' fix.
+- A finding in several images sorted differently in each keeps the scanners' fix; each image gets its own note.
+- The open question: notes stay out of the assessment's key recommendations, for now.
+- Tried on an image built on alpine 3.24.0 under the `alpine:3.24` tag: 58 findings, 27 cleared by a rebuild
+  (openssl, musl, zlib), busybox still in today's 3.24.4, curl from the Dockerfile's own `apk add`.
 
 **Why.** For an image's OS packages, the most common fix is the same for many findings: rebuild on today's release of
 the `FROM` tag. Each finding says so in its own words ("rebuild on a newer base image… or apk upgrade"), but nothing

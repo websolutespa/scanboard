@@ -4,6 +4,13 @@
 
 ### Added
 
+- **What a rebuild would clear, in `image`.** After Trivy's scan, each image is compared with today's release of its
+  base: the final stage's `FROM` from the image's Dockerfile, pulled for the image's platform and listed by the same
+  pinned Trivy. Each OS package finding's fix then says whether a rebuild clears it (today's base has the fix), today's
+  base still has it, or a step of the Dockerfile installs it. While a rebuild clears any, a `note` finding at the
+  `FROM` line says how many (`image/base-refresh`), with the IDs it clears; a base pinned by digest gets the digest
+  to move. The target names today's base and its OS, or why it wasn't compared (`FROM scratch`, a failed pull…),
+  and the findings then stay as they were. New IDs only; the base's registry is in "What leaves your machine".
 - **Compose files, in `iac`.** Trivy has no checks for them and Semgrep's need a `version:` key current files leave
   out, so a Compose file got no finding from any check. scanboard now ships six Rego checks of its own
   (`rules/compose`), which the pinned Trivy runs, still with no network: a service that runs `privileged`

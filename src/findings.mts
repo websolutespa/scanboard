@@ -192,7 +192,7 @@ export interface Escalation {
 export const MIN_ACTION = 10;
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 8);
-const idOf = (check: Check, key: string) => `${check}-${hash(`${check}\0${key}`)}`;
+export const idOf = (check: Check, key: string) => `${check}-${hash(`${check}\0${key}`)}`;
 
 /** `cwe` when the tool names any: a finding without one has no empty list. */
 const withCwe = (raw: (string | undefined)[] | string | undefined): { cwe?: string[] } => {

@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { CHECK_NAMES, type GitleaksResults, type ScoutSarif, type SemgrepResults } from '../src/findings.mjs';
+import { CHECK_NAMES, type GitleaksResults, type ScoutSarif, type SecurityFinding, type SemgrepResults } from '../src/findings.mjs';
 import type { SonarqubeResults } from '../src/sonarqube-server.mjs';
 import { calls, fakeTools, tempDir, tempRepo, tool, type Call, type Handler, type Reply } from './harness.mjs';
 import { argAfter, butExploit, cachedCatalogue, config, isolate, json, results, sample, scan, security } from './run-helpers.mjs';
@@ -677,6 +677,92 @@ describe('image', () => {
     expect(result).toMatchObject({ tool: 'Trivy 0.76.2', report: '.scanboard/security/trivy.json' });
     expect(result.target).toMatch(/^image `web:1` built .* \(alpine 3\.16\.3, past its end of life\)$/);
     expect(json(security(repo, 'findings.json')).open.every((f: { check: string }) => f.check === 'image')).toBe(true);
+  });
+
+  /** today's alpine:3.16 as Trivy lists it: busybox fixed, musl not yet, no libcrypto1.1 (the sample's image's) */
+  const BASE_TRIVY = JSON.stringify({
+    SchemaVersion: 2,
+    Trivy: { Version: '0.77.0' },
+    Metadata: { OS: { Family: 'alpine', Name: '3.16.9' } },
+    Results: [
+      {
+        Target: 'alpine:3.16 (alpine 3.16.9)',
+        Class: 'os-pkgs',
+        Type: 'alpine',
+        Packages: [
+          { Name: 'busybox', Version: '1.35.0-r18', SrcName: 'busybox', SrcVersion: '1.35.0-r18' },
+          { Name: 'musl', Version: '1.2.3-r1', SrcName: 'musl', SrcVersion: '1.2.3-r1' },
+        ],
+      },
+    ],
+  });
+  /** Trivy on the image, then on today's base, which is pulled first (`pull`: its reply) */
+  const baseTools = (repo: string, pull: Reply = {}): Handler[] => {
+    let saved = '';
+    return [
+      ...docker().slice(0, 2),
+      tool('docker', { stdout: 'linux/amd64' }, (a) => a[0] === 'image' && a.some((x) => x.includes('{{.Os}}'))),
+      tool('docker', pull, (a) => a[0] === 'pull'),
+      tool(
+        'docker',
+        (c) => ({ effect: () => ((saved = c.args.at(-1)!), writeFileSync(argAfter(c, '-o'), 'tar')) }),
+        (a) => a[0] === 'save',
+      ),
+      tool(
+        'docker',
+        {
+          effect: () =>
+            writeFileSync(data(repo, 'trivy', 'results.json'), saved === 'alpine:3.16' ? BASE_TRIVY : sample('trivy-image.json')),
+        },
+        (a) => a[0] === 'run',
+      ),
+    ];
+  };
+
+  it("today's base: pulled for the image's platform, listed by Trivy; each OS finding sorted, the note at the FROM", async () => {
+    const repo = tempRepo({
+      'scanboard.json': config({ checks: ['image'], imageScanners: ['trivy'], image: { name: 'web:1' } }),
+      Dockerfile: 'FROM alpine:3.16\nRUN apk add --no-cache curl\n',
+    });
+    fakeTools(...baseTools(repo));
+    const r = await scan(repo, []);
+    expect(r.code).toBe(1);
+    expect(ran(/^docker pull/).map((c) => c.args)).toEqual([['pull', '--platform', 'linux/amd64', 'alpine:3.16']]);
+    expect(ran(/^docker save/).map((c) => c.args.at(-1))).toEqual(['web:1', 'alpine:3.16']);
+    // the database the image's scan just downloaded
+    const [image, base] = ran(/^docker run/);
+    expect(image.args).not.toContain('--skip-db-update');
+    expect(base.args).toContain('--skip-db-update');
+    const result = json(security(repo, 'checks', 'image.json'));
+    expect(result.target).toMatch(/ \(alpine 3\.16\.3, past its end of life\); base alpine:3\.16 today: alpine 3\.16\.9$/);
+    // trivy.json: the image's report only
+    expect(json(security(repo, 'trivy.json')).ArtifactName).toBe('web:1');
+    const findings = result.findings as SecurityFinding[];
+    const of = (name: string) => findings.find((f) => f.package?.name === name)!;
+    expect(of('busybox').fix).toMatch(
+      /^Cleared by rebuilding on today's alpine:3\.16, which has busybox 1\.35\.0-r18 \(image-[0-9a-f]{8}\)/,
+    );
+    expect(of('musl').fix).toMatch(/^Today's alpine:3\.16 still has musl 1\.2\.3-r1, short of 1\.2\.3-r4: upgrade it in Dockerfile/);
+    expect(of('libcrypto1.1').fix).toMatch(/^Not from alpine:3\.16: a step of Dockerfile installs it\./);
+    const note = findings.find((f) => f.rule === 'image/base-refresh')!;
+    expect(note).toMatchObject({ severity: 'note', location: 'Dockerfile:1', line: 1 });
+    expect(note.title).toMatch(/^alpine:3\.16 has moved on: rebuilding clears \d+ of \d+ vulnerabilities in web:1$/);
+    expect(of('busybox').fix).toContain(note.id);
+  });
+
+  it("today's base not pulled: said in the target, the findings as they were, no note", async () => {
+    const repo = tempRepo({
+      'scanboard.json': config({ checks: ['image'], imageScanners: ['trivy'], image: { name: 'web:1' } }),
+      Dockerfile: 'FROM alpine:3.16\n',
+    });
+    fakeTools(...baseTools(repo, { status: 1, stderr: 'pull access denied for alpine' }));
+    expect((await scan(repo, [])).code).toBe(1);
+    const result = json(security(repo, 'checks', 'image.json'));
+    expect(result.target).toMatch(/; web:1's base alpine:3\.16 not compared: docker pull failed: pull access denied for alpine$/);
+    expect(result.reason).toBeUndefined();
+    const findings = result.findings as SecurityFinding[];
+    expect(findings.some((f) => f.rule === 'image/base-refresh')).toBe(false);
+    expect(findings.every((f) => !f.fix.startsWith('Cleared by'))).toBe(true);
   });
 
   it('Trivy: a report with no OS and no version: the target as it is, the pinned Trivy version', async () => {

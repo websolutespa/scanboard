@@ -71,7 +71,7 @@ import {
   writeFileSync,
   type WriteStream,
 } from 'node:fs';
-import { basename, dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { parseArgs } from 'node:util';
 import { readFindingsFile, writeAssessment, type AssessmentFiles } from './assessment-write.mjs';
@@ -163,6 +163,7 @@ import { addExploitData, loadFeeds, type ExploitFeeds } from './exploit.mjs';
 import { lookupOsv } from './osv.mjs';
 import { bunAdvisories, bunLockGraph, checkBunReport, parseBunLock, type BunLock } from './bun.mjs';
 import { yarnBerryAdvisories, yarnBerryGraph, yarnClassicReport, yarnNpm6Report } from './yarn.mjs';
+import { basePackages, compareWithBase, finalBase, type BaseComparison } from './base-image.mjs';
 import {
   checkTrivyReport,
   composeLine,
@@ -1158,63 +1159,15 @@ async function scoutScan(ready: ReadyImage[], logFile: WriteStream): Promise<Ima
  */
 async function trivyScan(ready: ReadyImage[], logFile: WriteStream): Promise<ImageScan | string> {
   const many = ready.length > 1;
-  const work = join(project.dirs.data, 'trivy');
-  mkdirSync(work, { recursive: true });
-  const archive = join(work, 'image.tar');
-  const resultsPath = join(work, 'results.json');
   const failed = (reason: string, name: string) => (many ? reason.replace(/^(.+?): /, `$1 on ${name}: `) : reason);
   // one image after the other: each saved, scanned and removed (about 1 GB each)
   const reports: TrivyReport[] = [];
   const parts: string[] = [];
   const perImage: { image: string; findings: SecurityFinding[] }[] = [];
   for (const { name, target: built } of ready) {
-    rmSync(resultsPath, { force: true });
-    try {
-      const saved = await run('docker', ['save', '-o', archive, name], { logFile, keepOut: false });
-      if (saved.status !== 0) return failed(`docker save failed: ${tail(saved.err)}`, name);
-      // trivy exits 0 with findings too (no --exit-code): a failure is a failure
-      const r = await run(
-        'docker',
-        [
-          'run',
-          '--rm',
-          '--mount',
-          `type=bind,source=${work},target=/work`,
-          '--mount',
-          `type=volume,source=${TRIVY_CACHE_VOLUME},target=/root/.cache/trivy`,
-          TRIVY_IMAGE,
-          'image',
-          '--input',
-          '/work/image.tar',
-          '--scanners',
-          'vuln',
-          // nothing but the database download: no telemetry, no version check
-          '--disable-telemetry',
-          '--skip-version-check',
-          '--offline-scan',
-          '--format',
-          'json',
-          '--output',
-          '/work/results.json',
-        ],
-        { logFile, keepOut: false },
-      );
-      if (r.status !== 0) return failed(`trivy failed: ${tail(r.err)}`, name);
-    } finally {
-      rmSync(archive, { force: true });
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readFileSync(resultsPath, 'utf8'));
-    } catch (e) {
-      return failed(`trivy wrote no report: ${(e as Error).message}`, name);
-    } finally {
-      rmSync(resultsPath, { force: true }); // kept in trivy.json, next to the other reports
-    }
-    const report = checkTrivyReport(parsed);
-    if (typeof report === 'string') return failed(`trivy: ${report}`, name);
-    // Trivy names the archive it read (/work/image.tar): the image's name says which report this is
-    reports.push({ ...report, ArtifactName: name });
+    const report = await trivyImageReport(name, logFile);
+    if (typeof report === 'string') return failed(report, name);
+    reports.push(report);
     const os = trivyOs(report);
     parts.push(os ? `${built} (${os})` : built);
     perImage.push({ image: name, findings: fromTrivy(report, name) });
@@ -1228,6 +1181,110 @@ async function trivyScan(ready: ReadyImage[], logFile: WriteStream): Promise<Ima
     tool: `Trivy ${reports[0].Trivy?.Version ?? TRIVY_VERSION}`,
     parts,
   };
+}
+
+/**
+ * Trivy's report on one local image, saved with `docker save` and read from the archive (the Docker socket is never
+ * handed to a container); a string: why there's none. `extra`: more of Trivy's flags.
+ */
+async function trivyImageReport(name: string, logFile: WriteStream, extra: string[] = []): Promise<TrivyReport | string> {
+  const work = join(project.dirs.data, 'trivy');
+  mkdirSync(work, { recursive: true });
+  const archive = join(work, 'image.tar');
+  const resultsPath = join(work, 'results.json');
+  rmSync(resultsPath, { force: true });
+  try {
+    const saved = await run('docker', ['save', '-o', archive, name], { logFile, keepOut: false });
+    if (saved.status !== 0) return `docker save failed: ${tail(saved.err)}`;
+    // trivy exits 0 with findings too (no --exit-code): a failure is a failure
+    const r = await run(
+      'docker',
+      [
+        'run',
+        '--rm',
+        '--mount',
+        `type=bind,source=${work},target=/work`,
+        '--mount',
+        `type=volume,source=${TRIVY_CACHE_VOLUME},target=/root/.cache/trivy`,
+        TRIVY_IMAGE,
+        'image',
+        '--input',
+        '/work/image.tar',
+        '--scanners',
+        'vuln',
+        // nothing but the database download: no telemetry, no version check
+        '--disable-telemetry',
+        '--skip-version-check',
+        '--offline-scan',
+        ...extra,
+        '--format',
+        'json',
+        '--output',
+        '/work/results.json',
+      ],
+      { logFile, keepOut: false },
+    );
+    if (r.status !== 0) return `trivy failed: ${tail(r.err)}`;
+  } finally {
+    rmSync(archive, { force: true });
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(resultsPath, 'utf8'));
+  } catch (e) {
+    return `trivy wrote no report: ${(e as Error).message}`;
+  } finally {
+    rmSync(resultsPath, { force: true }); // kept in trivy.json, next to the other reports
+  }
+  const report = checkTrivyReport(parsed);
+  if (typeof report === 'string') return `trivy: ${report}`;
+  // Trivy names the archive it read (/work/image.tar): the image's name says which report this is
+  return { ...report, ArtifactName: name };
+}
+
+/**
+ * Each image against today's release of its base (base-image.mts): the final stage's FROM read from the image's
+ * Dockerfile, that reference pulled for the image's platform (`docker pull`, with the user's own registry logins: what
+ * `scanboard --build` pulls anyway) and listed by Trivy, after the image scan, so its database is there. What couldn't
+ * be compared, image by image, in words: the target says it, the findings stay as they are.
+ */
+async function baseComparisons(ready: ReadyImage[], logFile: WriteStream): Promise<{ comparisons: BaseComparison[]; notes: string[] }> {
+  const comparisons: BaseComparison[] = [];
+  const notes: string[] = [];
+  const listed = new Map<string, { packages: Map<string, string>; os?: string } | string>();
+  for (const { name } of ready) {
+    const spec = project.images.find((i) => i.name === name);
+    if (!spec) continue; // an image named with --image only: no Dockerfile known
+    const dockerfile = relative(root, resolve(root, spec.dockerfile ?? join(spec.context, 'Dockerfile'))).replace(/\\/g, '/');
+    const text = readIfThere(join(root, dockerfile));
+    if (text === undefined) continue; // built elsewhere
+    const base = finalBase(text);
+    if (typeof base === 'string') {
+      notes.push(`${name}'s base not compared: ${base}`);
+      continue;
+    }
+    const platform = runSync('docker', [
+      'image',
+      'inspect',
+      name,
+      '--format',
+      '{{.Os}}/{{.Architecture}}{{if .Variant}}/{{.Variant}}{{end}}',
+    ]).out;
+    const key = `${base.pull}\0${platform}`;
+    if (!listed.has(key)) {
+      const pulled = await run('docker', ['pull', ...(platform ? ['--platform', platform] : []), base.pull], { logFile, keepOut: false });
+      const report =
+        pulled.status !== 0 ? `docker pull failed: ${tail(pulled.err)}` : await trivyImageReport(base.pull, logFile, ['--skip-db-update']);
+      listed.set(key, typeof report === 'string' ? report : { packages: basePackages(report), os: trivyOs(report) });
+    }
+    const today = listed.get(key)!;
+    if (typeof today === 'string') notes.push(`${name}'s base ${base.pull} not compared: ${today}`);
+    else {
+      comparisons.push({ image: name, dockerfile, base, ...today });
+      notes.push(`base ${base.pull} today${today.os ? `: ${today.os}` : ''}`);
+    }
+  }
+  return { comparisons, notes };
 }
 
 const SCANNER_NAME: Record<ImageScanner, string> = { scout: 'Docker Scout', trivy: 'Trivy' };
@@ -1255,13 +1312,15 @@ const runImage: Runner = async (logFile) => {
     ...(noScout ? ['Docker Scout not run: its plugin is not installed ("imageScanners": ["trivy"] leaves it out on purpose)'] : []),
     ...problems,
   ];
+  // today's base, by the same Trivy: what a rebuild would clear
+  const based = trivy ? await baseComparisons(state.ready, logFile) : { comparisons: [], notes: [] };
   return withFindings({
     ...(missing.length ? { reason: `${missing.join('; ')}: ${ok.map((x) => SCANNER_NAME[x.scanner]).join(' and ')}'s findings only` } : {}),
-    target,
+    target: [target, ...based.notes].join('; '),
     tool: ok.map((x) => x.tool).join(', '),
     // Trivy's report when it ran (no login to read its links), else Scout's; the other is next to it
     report: (trivy ?? ok[0]).report,
-    findings: mergeImageScans(ok),
+    findings: compareWithBase(mergeImageScans(ok), based.comparisons),
   });
 };
 

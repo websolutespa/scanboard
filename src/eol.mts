@@ -594,10 +594,12 @@ export function frameworkRuntime(tfm: string): { product: string; version: strin
   return undefined;
 }
 
-/** Every `FROM` of a Dockerfile: the image's product and version, and the OS release its tag names. */
-export function dockerPins(text: string, file: string, catalogue: EolCatalogue): Pin[] {
+/**
+ * Every `FROM` of a Dockerfile, in order: the image as written, with the `ARG` defaults declared before it filled in
+ * (`${NODE_VERSION:-22}`), its line, and the stage it starts (`AS build`, lower case).
+ */
+export function dockerFroms(text: string): { image: string; line: number; stage?: string }[] {
   const args = new Map<string, string>();
-  const stages = new Set<string>();
   const froms: { image: string; line: number; stage?: string }[] = [];
   text.split(/\r?\n/).forEach((raw, i) => {
     const line = raw.trim();
@@ -609,6 +611,13 @@ export function dockerPins(text: string, file: string, catalogue: EolCatalogue):
       froms.push({ image, line: i + 1, stage: from[2]?.toLowerCase() });
     }
   });
+  return froms;
+}
+
+/** Every `FROM` of a Dockerfile: the image's product and version, and the OS release its tag names. */
+export function dockerPins(text: string, file: string, catalogue: EolCatalogue): Pin[] {
+  const stages = new Set<string>();
+  const froms = dockerFroms(text);
   const pins: Pin[] = [];
   froms.forEach(({ image, line, stage }, index) => {
     const secondary = index < froms.length - 1; // a build stage: not what ships
