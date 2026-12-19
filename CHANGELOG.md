@@ -13,6 +13,14 @@
   `values-test.yaml`) is one step lower, for Compose files too (`docker/dev/compose.yaml`, not only
   `compose.dev.yaml`). The fix names the workload or the values' path and how to roll it out.
 
+### Changed
+
+- `report.html` looks more like `assessment.html`, and both carry scanboard's mark atop: the icon, inline (the pages
+  stay one file, with no request), and the name.
+- `report.html` has a theme switch beside the mark: Auto (the system's, as before), Light or Dark. CSS applies it,
+  so it works without script; the page's own script remembers the choice (the browser's storage) for its reloads and
+  the next reports, applied before the page draws. Printed, the report is light whatever the choice.
+
 ### Fixed
 
 - `iac` read a `Dockerfile.fixture`, a sample's stored copy that nothing builds, as a Dockerfile (Trivy takes any

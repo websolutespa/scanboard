@@ -17,6 +17,7 @@ import {
   type FindingsFile,
 } from '../src/assessment.mjs';
 import { CHECK_NAMES } from '../src/findings.mjs';
+import { BRAND_HTML } from '../src/icon.mjs';
 
 const f = (o: Partial<Entry> & Pick<Entry, 'id'>): Entry => ({
   check: 'codeql',
@@ -300,6 +301,11 @@ describe('the document', () => {
     expect(escalated).toContain('Custom rule _escalated_');
     expect(md).toMatch(/3\.3 Waiting for a person[^]*?None\./);
     expect(md).not.toContain('_escalated_');
+  });
+
+  it("scanboard's mark atop the cover, in the page only (GitHub drops a data: image from Markdown)", () => {
+    expect(page).toContain(`<main>\n${BRAND_HTML}\n<h1 id="cover">Vulnerability Assessment Report</h1>`);
+    expect(md).not.toContain('scanboard</span>');
   });
 
   it('one self-contained page: no script, its own style only', () => {

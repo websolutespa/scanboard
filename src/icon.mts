@@ -15,3 +15,10 @@ export const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 51
 
 /** The icon as a data: URL, for an HTML page's favicon. */
 export const ICON_DATA_URL = `data:image/svg+xml;base64,${Buffer.from(ICON_SVG).toString('base64')}`;
+
+/**
+ * scanboard's mark at the top of a page (the report, the assessment): the icon, inline (the page is one file and its
+ * CSP takes data: images only), and the name beside it, so the image needs no text of its own. Each page's style has
+ * a `.brand` rule.
+ */
+export const BRAND_HTML = `<p class="brand"><img src="${ICON_DATA_URL}" alt="" width="28" height="28"><span>scanboard</span></p>`;

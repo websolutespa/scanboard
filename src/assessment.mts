@@ -36,7 +36,7 @@ import {
 } from './findings.mjs';
 import { BASE_REFRESH_RULE, clearedBy } from './base-image.mjs';
 import { epssText, kevText, type Epss } from './exploit.mjs';
-import { ICON_DATA_URL } from './icon.mjs';
+import { BRAND_HTML, ICON_DATA_URL } from './icon.mjs';
 import { compareVersions } from './osv.mjs';
 import { cweUrl, OWASP_TOP10, owaspCategory, owaspOf } from './owasp.mjs';
 import { esc, html, Raw, webUrl } from './report-html.mjs';
@@ -904,6 +904,8 @@ h2 { font-size: 16pt; margin: 28px 0 10px; padding-bottom: 4px; border-bottom: 2
 h3 { font-size: 12.5pt; margin: 20px 0 8px; break-after: avoid; }
 h4 { font-size: 11pt; margin: 18px 0 6px; break-after: avoid; }
 h1 { font-size: 26pt; margin: 0 0 10mm; line-height: 1.2; }
+.brand { display: flex; align-items: center; gap: 8px; margin: 0 0 14mm; font-size: 12pt; font-weight: 600; letter-spacing: 0.01em; }
+.brand img { display: block; }
 p { margin: 6px 0 10px; }
 .muted { color: var(--muted); font-size: 9.5pt; }
 a { color: var(--accent); text-decoration: none; }
@@ -951,6 +953,7 @@ export function renderAssessmentHtml(a: Assessment): string {
 </head>
 <body>
 <main>
+${BRAND_HTML}
 ${a.blocks.map((b) => blockHtml(b).s).join('\n')}
 </main>
 </body>

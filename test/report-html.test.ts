@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CHECK_NAMES, type CheckResult, type SecurityFinding, type SuppressionCheck } from '../src/findings.mjs';
-import { ICON_SVG } from '../src/icon.mjs';
+import { BRAND_HTML, ICON_DATA_URL, ICON_SVG } from '../src/icon.mjs';
 import { editorHref, renderHtmlReport } from '../src/report-html.mjs';
 
 const f = (o: Partial<SecurityFinding>): SecurityFinding => ({
@@ -56,7 +56,11 @@ describe('report.html', () => {
       package: { name: '<i>pkg</i>', version: '1', ecosystem: 'npm', via: ['<u>a</u>'] },
     });
     const page = renderHtmlReport(result([evil]), { ...none, open: [evil] }, { ...ctx, branch: '<b>main</b>' });
-    const markup = page.slice(0, ownBlock(page, 'script').start); // all but the page's own script, checked by its hash below
+    // all but the page's own script, checked by its hash below, and its own mark (one image, the icon)
+    const page0 = page.slice(0, ownBlock(page, 'script').start);
+    // and the theme's script in the head, its own too (its hash is in the CSP: the test below)
+    expect(page0.split(BRAND_HTML)).toHaveLength(2);
+    const markup = page0.replace(BRAND_HTML, '').replace(/<script>try \{ const t = localStorage[^<]*<\/script>\n<\/head>/, '');
     expect(markup).not.toMatch(/<(img|svg|i|u|b)[\s>]/);
     expect(markup).not.toContain('<script');
     expect(markup).not.toContain('href="javascript:');
@@ -69,7 +73,10 @@ describe('report.html', () => {
     const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(page)![1].replace(/&#39;/g, "'");
     const sha = (s: string) => `'sha256-${createHash('sha256').update(s).digest('base64')}'`;
     expect(csp).toContain(`style-src ${sha(ownBlock(page, 'style').inner)};`);
-    expect(csp).toContain(`script-src ${sha(ownBlock(page, 'script').inner)};`);
+    // two scripts of its own: the theme's in the head, before the page draws, and the page's at the end
+    const head = /<script>(.*?)<\/script>\n<\/head>/s.exec(page)![1];
+    expect(csp).toContain(`script-src ${sha(head)} ${sha(ownBlock(page, 'script').inner)};`);
+    expect(page.match(/<script>/g)).toHaveLength(2);
     expect(csp).toMatch(/^default-src 'none';/);
     // images: only data: ones (the favicon, inline), never from the network
     expect(csp).toContain(' img-src data:;');
@@ -80,6 +87,27 @@ describe('report.html', () => {
     const page = renderHtmlReport(result([]), none, ctx);
     const href = /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml;base64,([^"]+)">/.exec(page)?.[1];
     expect(Buffer.from(href!, 'base64').toString()).toBe(ICON_SVG);
+  });
+
+  it("scanboard's mark atop the header: the icon, inline, and the name", () => {
+    const page = renderHtmlReport(result([]), none, ctx);
+    expect(page).toContain(`<header>\n      <div class="masthead">${BRAND_HTML}<div class="theme"`);
+    expect(page).toMatch(/<\/div><\/div>\n      <h1>Security report<\/h1>/);
+    expect(BRAND_HTML).toContain(`<img src="${ICON_DATA_URL}" alt=""`);
+    expect(BRAND_HTML).toContain('<span>scanboard</span>');
+  });
+
+  it('the theme: Auto, Light or Dark beside the mark, applied by CSS; the saved one set in the head; light in print', () => {
+    const page = renderHtmlReport(result([]), none, ctx);
+    const radios = [...page.matchAll(/<input type="radio" name="theme" value="(\w+)"( checked)? \/>/g)];
+    expect(radios.map((m) => m[1] + (m[2] ?? ''))).toEqual(['auto checked', 'light', 'dark']);
+    const style = ownBlock(page, 'style').inner;
+    expect(style).toContain(':root[data-theme="dark"], :root:has(.theme input[value="dark"]:checked) { color-scheme: dark;');
+    expect(style).toContain(
+      '@media screen and (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"]):not(:has(.theme input[value="light"]:checked))',
+    );
+    expect(style).not.toMatch(/@media \(prefers-color-scheme/); // never in print
+    expect(page).toMatch(/<script>try \{ const t = localStorage\.getItem\('scanboard-theme'\); if \(t === 'light' \|\| t === 'dark'\)/);
   });
 
   it('docs/icon.svg: the same icon as src/icon.mts', () => {
