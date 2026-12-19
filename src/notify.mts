@@ -202,7 +202,24 @@ export async function postWebhook(url: string, d: Digest, where: Where, fetchImp
 
 /** Marks the issue scanboard keeps, in its body (invisible on GitHub). */
 export const ISSUE_MARKER = '<!-- scanboard:notify -->';
+/**
+ * The label of the issue scanboard keeps. Anyone can write the marker in an issue of a public repository, but GitHub
+ * drops the labels of whoever opens an issue without triage or write access: only one the repository's people (or its
+ * workflow) labelled is taken.
+ */
+export const ISSUE_LABEL = 'scanboard';
 export const ISSUE_TITLE = 'scanboard: new findings';
+
+/** An issue, as much of it as the REST API's answer gives and scanboard reads. */
+interface Issue {
+  number: number;
+  html_url: string;
+  body?: string | null;
+  labels?: (string | { name?: string })[];
+  pull_request?: unknown;
+}
+
+const labelled = (i: Issue) => !!i.labels?.some((l) => (typeof l === 'string' ? l : l.name) === ISSUE_LABEL);
 
 export interface GitHub {
   /** https://api.github.com, or GITHUB_API_URL on GitHub Enterprise Server */
@@ -214,7 +231,8 @@ export interface GitHub {
 
 /**
  * The open issue scanboard keeps, commented; or a new one. The issue's URL (and whether it's new), or why not. Found by
- * its marker among the open issues, whoever opened it (the workflow's token, or a person's).
+ * its marker and its label (ISSUE_LABEL), whoever opened it (the workflow's token, or a person's): never an outsider's
+ * issue holding the marker, nor a flood of them hiding the real one, as GitHub lists the labelled issues only.
  */
 export async function notifyIssue(
   gh: GitHub,
@@ -237,10 +255,10 @@ export async function notifyIssue(
   try {
     let kept: { number: number; html_url: string } | undefined;
     for (let page = 1; page <= 10 && !kept; page++) {
-      const r = await call(`/issues?state=open&per_page=100&page=${page}`);
+      const r = await call(`/issues?state=open&labels=${ISSUE_LABEL}&per_page=100&page=${page}`);
       if (!r.ok) return await refused('list the issues', r);
-      const issues = (await r.json()) as { number: number; html_url: string; body?: string | null; pull_request?: unknown }[];
-      kept = issues.find((i) => !i.pull_request && i.body?.includes(ISSUE_MARKER));
+      const issues = (await r.json()) as Issue[];
+      kept = issues.find((i) => !i.pull_request && i.body?.includes(ISSUE_MARKER) && labelled(i));
       if (issues.length < 100) break;
     }
     if (kept) {
@@ -252,10 +270,14 @@ export async function notifyIssue(
       '\n---\nscanboard keeps this issue: each scheduled run with something new comments here. Close it once handled: the next new findings open another.';
     const r = await call('/issues', {
       method: 'POST',
-      body: JSON.stringify({ title: ISSUE_TITLE, body: `${ISSUE_MARKER}\n${body}${footer}` }),
+      body: JSON.stringify({ title: ISSUE_TITLE, body: `${ISSUE_MARKER}\n${body}${footer}`, labels: [ISSUE_LABEL] }),
     });
     if (!r.ok) return await refused('open an issue', r);
-    return { url: ((await r.json()) as { html_url: string }).html_url, opened: true };
+    const opened = (await r.json()) as Issue;
+    // GitHub drops a label the token may not set, without an error: the next run, not finding the issue, would open another
+    if (!labelled(opened))
+      return `GitHub opened ${opened.html_url} but dropped its "${ISSUE_LABEL}" label (the token can't set labels): label it, or the next run opens another`;
+    return { url: opened.html_url, opened: true };
   } catch (e) {
     return unreachable(gh.api, e);
   }

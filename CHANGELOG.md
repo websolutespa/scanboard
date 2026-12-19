@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Security
+
+- **`scanboard notify --issue` could comment an issue an outsider opened.** It took the first open issue whose text
+  held its hidden marker, and anyone can open an issue in a public repository: one with the marker took the
+  notifications (the digest went to that thread, not the team's), and enough of them hid the real issue past the 100
+  scanboard reads. The issue is now labelled `scanboard` when opened and only a labelled one is commented, as GitHub
+  drops the labels of whoever opens an issue without triage or write access. **An issue opened before isn't
+  labelled:** label it `scanboard` to keep it, or the next run opens a new one. A token GitHub won't let set the label
+  is told, not left opening an issue at each run.
+
 ### Fixed
 
 - **`init --schedule` wrote global.json's path into the workflow unquoted.** The path comes from the repository's

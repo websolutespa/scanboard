@@ -896,8 +896,10 @@ the run before. The other checks find nothing new without a code change. It's no
   says so. A run with nothing new and every check done tells nothing.
 - **Where:** a GitHub issue, `scanboard: new findings`, opened at the first run with something to tell, then commented
   while it stays open (a comment notifies whoever watches the issue or the repository). Closing it means "handled": the
-  next new findings open another. The issue and the job summary list each finding's title and location, which anyone who
-  can read the repository could find in it anyway. With the `SCANBOARD_WEBHOOK_URL` secret, a [Teams
+  next new findings open another. The issue is labelled `scanboard`, and only a labelled one is commented: anyone can
+  open an issue in a public repository, but only its people can label one. The issue and the job summary list each
+  finding's title and location, which anyone who can read the repository could find in it anyway. With the
+  `SCANBOARD_WEBHOOK_URL` secret, a [Teams
   workflow](https://support.microsoft.com/en-us/workflows/send-messages-in-teams-using-incoming-webhooks) or a Slack
   incoming webhook also gets the counts, the IDs and the run's link, never a title: the message goes to another service.
   Any other URL gets the same as JSON.

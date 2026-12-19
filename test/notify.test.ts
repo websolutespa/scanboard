@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   digestOf,
   headline,
+  ISSUE_LABEL,
   ISSUE_MARKER,
   markdown,
   notifyIssue,
@@ -163,29 +164,32 @@ function server(answer: (url: string, init: RequestInit) => Response) {
 describe('sending', () => {
   const gh = { api: 'https://api.github.com', repository: 'acme/shop', token: 'ghs_test' };
 
-  it('the issue: none open with the marker, so one is opened; one open (on the second page), so it is commented', async () => {
+  const LABELS = [{ name: 'bug' }, { name: ISSUE_LABEL }];
+
+  it('the issue: none open with the marker and the label, so one is opened, labelled; one open (on the second page), so it is commented', async () => {
     const none = server((_url, init) =>
       init.method === 'POST'
-        ? Response.json({ html_url: 'https://github.com/acme/shop/issues/7' }, { status: 201 })
-        : Response.json([{ number: 3, html_url: 'x', body: 'someone else’s' }]),
+        ? Response.json({ html_url: 'https://github.com/acme/shop/issues/7', labels: [{ name: ISSUE_LABEL }] }, { status: 201 })
+        : Response.json([{ number: 3, html_url: 'x', body: 'someone else’s', labels: LABELS }]),
     );
     expect(await notifyIssue(gh, 'the digest', none.fetchImpl)).toEqual({ url: 'https://github.com/acme/shop/issues/7', opened: true });
     expect(none.requests.map((r) => `${r.method} ${r.url}`)).toEqual([
-      'GET https://api.github.com/repos/acme/shop/issues?state=open&per_page=100&page=1',
+      'GET https://api.github.com/repos/acme/shop/issues?state=open&labels=scanboard&per_page=100&page=1',
       'POST https://api.github.com/repos/acme/shop/issues',
     ]);
     expect(none.requests[0].auth).toBe('Bearer ghs_test');
-    const opened = none.requests[1].body as { title: string; body: string };
+    const opened = none.requests[1].body as { title: string; body: string; labels: string[] };
     expect(opened.title).toBe('scanboard: new findings');
     expect(opened.body).toMatch(new RegExp(`^${ISSUE_MARKER}\\nthe digest\\n---\\nscanboard keeps this issue`));
+    expect(opened.labels).toEqual([ISSUE_LABEL]);
 
-    const full = Array.from({ length: 100 }, (_, i) => ({ number: 100 + i, html_url: 'x', body: null }));
+    const full = Array.from({ length: 100 }, (_, i) => ({ number: 100 + i, html_url: 'x', body: null, labels: LABELS }));
     const kept = server((url, init) => {
       if (init.method === 'POST') return Response.json({}, { status: 201 });
       if (url.endsWith('page=1')) return Response.json(full);
       return Response.json([
-        { number: 9, html_url: 'pr', body: ISSUE_MARKER, pull_request: {} },
-        { number: 8, html_url: 'https://github.com/acme/shop/issues/8', body: `${ISSUE_MARKER}\nolder` },
+        { number: 9, html_url: 'pr', body: ISSUE_MARKER, labels: LABELS, pull_request: {} },
+        { number: 8, html_url: 'https://github.com/acme/shop/issues/8', body: `${ISSUE_MARKER}\nolder`, labels: LABELS },
       ]);
     });
     expect(await notifyIssue(gh, 'the digest', kept.fetchImpl)).toEqual({ url: 'https://github.com/acme/shop/issues/8', opened: false });
@@ -194,6 +198,31 @@ describe('sending', () => {
       url: 'https://api.github.com/repos/acme/shop/issues/8/comments',
       body: { body: 'the digest' },
     });
+  });
+
+  it("never an outsider's issue holding the marker: without the label it isn't the one kept", async () => {
+    // GitHub filters by the label; were an unlabelled issue answered anyway, it still isn't taken
+    const planted = server((_url, init) =>
+      init.method === 'POST'
+        ? Response.json({ html_url: 'https://github.com/acme/shop/issues/12', labels: [ISSUE_LABEL] }, { status: 201 })
+        : Response.json([
+            { number: 11, html_url: 'https://github.com/acme/shop/issues/11', body: `${ISSUE_MARKER}\nmine now`, labels: [] },
+            { number: 10, html_url: 'https://github.com/acme/shop/issues/10', body: ISSUE_MARKER },
+          ]),
+    );
+    expect(await notifyIssue(gh, 'the digest', planted.fetchImpl)).toEqual({ url: 'https://github.com/acme/shop/issues/12', opened: true });
+    expect(planted.requests.map((r) => `${r.method} ${r.url}`)).not.toContainEqual(expect.stringMatching(/issues\/1[01]\/comments/));
+  });
+
+  it('the label dropped by GitHub (a token that may not set it): told, as the next run would open another', async () => {
+    const dropped = server((_url, init) =>
+      init.method === 'POST'
+        ? Response.json({ html_url: 'https://github.com/acme/shop/issues/7', labels: [] }, { status: 201 })
+        : Response.json([]),
+    );
+    expect(await notifyIssue(gh, 'the digest', dropped.fetchImpl)).toBe(
+      'GitHub opened https://github.com/acme/shop/issues/7 but dropped its "scanboard" label (the token can\'t set labels): label it, or the next run opens another',
+    );
   });
 
   it("refused: the permission it needs; the webhook's answer, never its URL", async () => {
@@ -252,7 +281,7 @@ describe('scanboard notify', () => {
       seen.push({ url, method: init.method ?? 'GET', body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined });
       if (url.startsWith('https://api.github.com/') && init.method !== 'POST') return Response.json([]);
       if (url.startsWith('https://api.github.com/'))
-        return Response.json({ html_url: 'https://github.com/acme/shop/issues/7' }, { status: 201 });
+        return Response.json({ html_url: 'https://github.com/acme/shop/issues/7', labels: [{ name: 'scanboard' }] }, { status: 201 });
       return new Response('ok');
     });
     return seen;
@@ -271,7 +300,7 @@ describe('scanboard notify', () => {
       /✔ GitHub issue opened: https:\/\/github\.com\/acme\/shop\/issues\/7\n✔ webhook \(hooks\.slack\.com\): 1 new finding \(1 high\); audit couldn't run$/,
     );
     expect(seen.map((s) => `${s.method} ${s.url}`)).toEqual([
-      'GET https://api.github.com/repos/acme/shop/issues?state=open&per_page=100&page=1',
+      'GET https://api.github.com/repos/acme/shop/issues?state=open&labels=scanboard&per_page=100&page=1',
       'POST https://api.github.com/repos/acme/shop/issues',
       'POST https://hooks.slack.com/services/T0/B0/secretpart',
     ]);
