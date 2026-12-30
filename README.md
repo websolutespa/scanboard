@@ -717,6 +717,11 @@ scratch`, pinned by digest alone, or named by an `ARG` with no default aren't co
   `scanboard.json`, not with a `// NOSONAR` comment. `scanboard tool sonarqube --open` opens SonarQube's own UI on the
   project, the best way to explore duplications and complexity file by file.
 
+  **pnpm projects on Windows** can get slightly fewer issues than on Linux: pnpm links packages in `node_modules` with
+  junctions, which don't resolve inside the scanner's Linux container, so rules that need a dependency's types may stay
+  silent (scanboard itself: 62 issues on Windows, 63 on Linux, and a reliability rating of C instead of D). Compare
+  ratings between scans from the same system.
+
   **C# and VB.NET** need a build, so a repository with dotnet projects is analyzed by
   [SonarScanner for .NET](https://github.com/SonarSource/sonar-scanner-msbuild) on this machine instead, with the
   .NET SDK the project uses (its `global.json`) and its NuGet feeds. scanboard installs the scanner at a pinned
