@@ -5,8 +5,9 @@
  *
  * One server for every repository on the machine: the container `scanboard-sonarqube` (SonarQube Community Build, its
  * embedded H2 database in the volume `scanboard-sonarqube-data`), on a Docker network of the same name, its port
- * published on 127.0.0.1 only, on a port Docker picks. The scanner (SonarScanner CLI) reaches it on that network, the
- * analyzers it downloads from it kept in the volume `scanboard-sonarqube-cache`.
+ * published on 127.0.0.1 only, on a port Docker picks. The scanner (SonarScanner CLI, sonar-scanner.mts, in Node.js'
+ * image: the JavaScript and TypeScript analysis runs on it) reaches it on that network; the analyzers and the Java it
+ * downloads from it are kept in the volume `scanboard-sonarqube-cache`.
  *
  * The server is disposable: scanboard computes its own finding IDs and keeps its own history. H2 can't be upgraded
  * (not even by one monthly release: "Upgrade is not supported on embedded database"), so both images are pinned by
@@ -29,10 +30,17 @@ import { byCodeUnit } from './text.mjs';
 /** SonarQube Community Build: its image is multi-arch (amd64, arm64). */
 export const SONARQUBE_VERSION = '26.12.0.136340';
 export const SONARQUBE_IMAGE = `sonarqube:${SONARQUBE_VERSION}-community@sha256:823d10b1fb7b1524c9abd339f13caefbe52a5d1e26f5b3d436099b0aa7e941dc`;
-/** SonarScanner CLI, the version its image's Dockerfile installs (amd64 only: emulated on Apple silicon). */
+/** The architectures SonarQube's image exists for, by Docker's names. */
+export type ScannerArch = 'amd64' | 'arm64';
+/** SonarScanner CLI, and the SHA-256 of its zip for each architecture (its own image is amd64 only: sonar-scanner.mts). */
 export const SONAR_SCANNER_VERSION = '8.5.0.16571';
-export const SONAR_SCANNER_IMAGE =
-  'sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84';
+export const SONAR_SCANNER_SHA256: Record<ScannerArch, string> = {
+  amd64: '62a200079f5ed38682e59ce5fb507f75b7a3c8dd672cfaf647be15a2406422cd',
+  arm64: '7f6e2d95375765edcf02f370185f5d5976da55b3f8f3ef594d46f207abefb9d8',
+};
+/** The image it runs in, multi-arch: Node.js, on Debian (the scanner's Java needs glibc, which Alpine doesn't have). */
+export const SONAR_SCANNER_NODE_VERSION = '26.15.1';
+export const SONAR_SCANNER_IMAGE = `node:${SONAR_SCANNER_NODE_VERSION}-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e`;
 
 /** The container, and the Docker network the scanner reaches it on. */
 export const SERVER = 'scanboard-sonarqube';
@@ -92,6 +100,8 @@ export function testGlobs(tests: string[]): string[] {
 
 export interface ScanTarget {
   root: string;
+  /** the scanner's folder on this machine (sonar-scanner.mts) */
+  scanner: string;
   key: string;
   /** sonarqube.exclusions: tracked files that aren't ours to judge */
   exclusions: string[];
@@ -108,8 +118,14 @@ const COVERAGE_MOUNT = '/tmp/coverage';
 /** The coverage report scanboard writes for the scanner (genericCoverageXml), in that folder. */
 export const COVERAGE_FILE = 'coverage.xml';
 
+/** Where the scanner is mounted in its container. */
+const SCANNER_MOUNT = '/opt/sonar-scanner';
+/** The image's own user's folder: a new volume mounted on it becomes that user's, so the scanner can write its cache. */
+const SCANNER_HOME = '/home/node';
+
 /**
- * `docker run` for the scanner: the repository mounted read-only, the analyzers' cache, the token by name only.
+ * `docker run` for the scanner: the repository mounted read-only, the analyzers' cache, the token by name only. The
+ * locale is set because Java reads file names by it: without one, a name that isn't ASCII is a file it can't open.
  * Sources and tests are the whole repository, told apart by testGlobs; git's ignore rules apply (SCM stays on: without
  * it SonarQube reads git-ignored files, and `.git/` itself). Its working files stay inside the container.
  */
@@ -123,13 +139,25 @@ export function scannerRunArgs(t: ScanTarget): string[] {
     '--rm',
     '--network',
     SERVER,
+    '--user',
+    'node',
     '-e',
     'SONAR_TOKEN',
+    '-e',
+    `SONAR_USER_HOME=${SCANNER_HOME}`,
+    '-e',
+    'LC_ALL=C.UTF-8',
     '--mount',
     `type=bind,source=${t.root},target=/usr/src,readonly`,
     '--mount',
-    `type=volume,source=${CACHE_VOLUME},target=/opt/sonar-scanner/.sonar/cache`,
+    `type=bind,source=${t.scanner},target=${SCANNER_MOUNT},readonly`,
+    '--mount',
+    `type=volume,source=${CACHE_VOLUME},target=${SCANNER_HOME}`,
     ...(t.coverageDir ? ['--mount', `type=bind,source=${t.coverageDir},target=${COVERAGE_MOUNT},readonly`] : []),
+    '--workdir',
+    '/usr/src',
+    '--entrypoint',
+    `${SCANNER_MOUNT}/bin/sonar-scanner`,
     SONAR_SCANNER_IMAGE,
     prop('host.url', `http://${SERVER}:9000`),
     prop('projectKey', t.key),

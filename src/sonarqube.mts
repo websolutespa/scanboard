@@ -20,8 +20,9 @@
  * wasn't analyzed and why.
  *
  * Nothing leaves the machine: the server and the scanner run locally, telemetry and the update centre off; the two
- * images come from Docker Hub, pinned by digest, SonarScanner for .NET from nuget.org (once, at its pinned version), and
- * its Java from the SonarQube server. The sources are mounted read-only.
+ * images (SonarQube's, and Node.js' for the scanner) come from Docker Hub, pinned by digest, the SonarScanner CLI from
+ * SonarSource (sonar-scanner.mts: once, pinned by SHA-256), SonarScanner for .NET from nuget.org (once, at its pinned
+ * version), and their Java from the SonarQube server. The sources are mounted read-only.
  *
  * Coverage comes from the reports the project's tests wrote (sonarqube.coverage, LCOV or Cobertura): scanboard doesn't
  * run the tests. They're merged into one SonarQube generic coverage report, <dataDir>/sonarqube/coverage/coverage.xml,
@@ -40,6 +41,7 @@ import { createSteps, fmt, openInBrowser } from './cli-steps.mjs';
 import { codeKeys } from './code-key.mjs';
 import { loadProjectOrExit, repositoryFiles } from './config.mjs';
 import { areaOfFile } from './findings.mjs';
+import { installedScanner, installScanner, isScannerArch } from './sonar-scanner.mjs';
 import {
   backoff,
   buildOutputGlobs,
@@ -135,7 +137,7 @@ class Failure extends Error {
 }
 
 if (docker(['version', '--format', '{{.Server.Version}}']).status !== 0) {
-  console.error('Docker is not running: SonarQube runs in containers (sonarqube, sonarsource/sonar-scanner-cli).');
+  console.error('Docker is not running: SonarQube runs in containers (sonarqube, and node for its scanner).');
   process.exit(2);
 }
 
@@ -161,6 +163,23 @@ function ensureImage(image: string): void {
   log(`  pulling ${image.replace(/@.*/, '')} (once: it's pinned)`);
   const r = docker(['pull', '--quiet', image]);
   if (r.status !== 0) throw new Failure(`couldn't pull ${image}: ${r.stderr.trim()}`);
+}
+
+/**
+ * The SonarScanner CLI's folder, downloaded once, for the architecture of the image it runs in: Docker's, whatever this
+ * process's is (or DOCKER_DEFAULT_PLATFORM's).
+ */
+async function ensureScanner(): Promise<string> {
+  ensureImage(SONAR_SCANNER_IMAGE);
+  const arch = docker(['image', 'inspect', SONAR_SCANNER_IMAGE, '--format', '{{.Architecture}}']).stdout.trim();
+  if (!isScannerArch(arch)) throw new Failure(`there's no SonarScanner for Docker's architecture here (${arch || 'unknown'})`);
+  if (!installedScanner(out, arch).installed)
+    log(`  downloading SonarScanner ${SONAR_SCANNER_VERSION} for ${arch} (once, about 60 MB, from binaries.sonarsource.com)`);
+  try {
+    return await installScanner(out, arch);
+  } catch (e) {
+    throw new Failure((e as Error).message);
+  }
 }
 
 /** The server stops when this process ends, if this scan started it and it isn't to be kept: whatever ends it. */
@@ -598,9 +617,9 @@ async function main(): Promise<number> {
         scanner = `SonarScanner for .NET ${SONAR_SCANNER_DOTNET_VERSION}`;
         return previous;
       }
-      ensureImage(SONAR_SCANNER_IMAGE);
       const dockerArgs = scannerRunArgs({
         root,
+        scanner: await ensureScanner(),
         key,
         exclusions: project.config.sonarqube.exclusions,
         tests: project.config.areas.tests,

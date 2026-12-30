@@ -12,12 +12,23 @@
   labelled:** label it `scanboard` to keep it, or the next run opens a new one. A token GitHub won't let set the label
   is told, not left opening an issue at each run.
 
+### Changed
+
+- **`sonarqube` downloads less:** Node.js' image (0.3 GB) and the scanner (60 MB) instead of a 1.4 GB image. The old one
+  can go: `docker image ls sonarsource/sonar-scanner-cli`, then `docker image rm`. The first scan now needs to reach
+  `binaries.sonarsource.com` (from this machine, not through Docker).
+
 ### Fixed
 
 - **`init --schedule` wrote global.json's path into the workflow unquoted.** The path comes from the repository's
   folders: a `#` or a `: ` in a folder's name changed the generated workflow, and a line break could add a step of its
   own. The path is now a quoted YAML string, whatever the name holds. A workflow written before is left as it is:
   delete it and run `scanboard init --schedule` again if a folder's name has one of those characters.
+- **`sonarqube` on arm64 Linux.** SonarSource's image of its scanner is amd64 only: on an arm64 Linux machine without
+  emulation the scan ended with `exec format error`, while `doctor` said all was ready (on Apple silicon it ran
+  emulated). scanboard now downloads SonarSource's own build of the same scanner (8.5.0) for Docker's architecture,
+  once per repository into the data folder (about 60 MB, checked against a pinned SHA-256), and runs it in Node.js'
+  official image, multi-arch and pinned by digest. Nothing to install or change.
 
 ## 0.11.1
 
