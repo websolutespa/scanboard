@@ -10,18 +10,19 @@
  * A release is ready when it's the highest stable one out for at least `--min-age` days (14, as Dependabot's cooldown
  * in .github/dependabot.yml: a compromised release is usually withdrawn by then), its image is on Docker Hub, and the
  * second registry the project publishes to (ghcr.io for Trivy and syft; Amazon's public copy of Docker's official
- * images for SonarQube) serves the same digest. The digest is the multi-platform index's, read with the registries'
+ * images for SonarQube and Node.js) serves the same digest. The digest is the multi-platform index's, read with the registries'
  * HTTP API (a HEAD request, no image pulled, no Docker needed).
  *
  * It also checks what's pinned now. The tag of the pinned version pointing to another digest is an alarm, and nothing
  * moves for that scanner: Trivy's Docker Hub tags were re-pushed by an attacker in March 2026 (GHSA-69fq-xp46-6x23).
- * The exception is Docker's official images (SonarQube's), which Docker rebuilds under the same tag when their base
+ * The exception is Docker's official images (SonarQube's, Node.js'), which Docker rebuilds under the same tag when their base
  * image changes: a rebuild is offered as an update. A pinned digest the registry no longer has is an alarm too: scans
- * couldn't pull it.
+ * couldn't pull it. The SonarScanner CLI is a zip per architecture, pinned by the SHA-256 SonarSource publishes beside
+ * it: another one for the pinned version is an alarm as well.
  *
- * Reads GitHub's releases API (GH_TOKEN or GITHUB_TOKEN when set, else anonymous: 60 requests an hour, it makes five),
- * Docker Hub, ghcr.io, public.ecr.aws, raw.githubusercontent.com (the SonarScanner image's Dockerfile, for the CLI
- * version inside it), nuget.org and nodejs.org's release list. Nothing about the repository is sent.
+ * Reads GitHub's releases API (GH_TOKEN or GITHUB_TOKEN when set, else anonymous: 60 requests an hour, it makes six),
+ * Docker Hub, ghcr.io, public.ecr.aws, binaries.sonarsource.com (the SonarScanner CLI's checksums), nuget.org and
+ * nodejs.org's release list. Nothing about the repository is sent.
  */
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -50,8 +51,21 @@ export interface ImagePin {
   versionAt: RegExp;
   /** the digest in the source, its first group */
   digestAt: RegExp;
-  /** more to write for a version: each regex's first group gets the value */
-  also?: (version: string) => Promise<{ at: RegExp; value: string }[]>;
+  /** only the releases of the pinned major: another one is a person's choice */
+  sameMajor?: boolean;
+}
+
+/** A download pinned by the SHA-256 its publisher gives beside it, one file per architecture. */
+export interface FilePin {
+  kind: 'file';
+  name: string;
+  file: string;
+  /** the GitHub repository whose releases date the versions */
+  releases: string;
+  version: (releaseTag: string) => string | undefined;
+  versionAt: RegExp;
+  /** each file: where its SHA-256 is published for a version, and where it is in the source (the first group) */
+  files: { url: (version: string) => string; at: RegExp }[];
 }
 
 export interface NugetPin {
@@ -75,7 +89,10 @@ export interface NodePin {
   tag: (version: string) => string;
 }
 
-export type Pin = ImagePin | NugetPin | NodePin;
+export type Pin = ImagePin | FilePin | NugetPin | NodePin;
+
+const scannerSha256 = (build: string) => (v: string) =>
+  `https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${v}-${build}.zip.sha256`;
 
 const semver = (tag: string) => (/^v?(\d+\.\d+\.\d+)$/.exec(tag) ?? [])[1];
 
@@ -130,22 +147,32 @@ export const PINS: Pin[] = [
     digestAt: /sonarqube:\$\{SONARQUBE_VERSION\}-community@sha256:([0-9a-f]{64})/,
   },
   {
-    // the image's tag is its own version and the CLI's (12.5.0.4351_8.5.0); the CLI's full one is in its Dockerfile
-    kind: 'image',
+    // the zips, not SonarSource's image of it, which is amd64 only
+    kind: 'file',
     name: 'SonarScanner CLI',
     file: 'src/sonarqube-server.mts',
-    releases: 'SonarSource/sonar-scanner-cli-docker',
-    image: 'sonarsource/sonar-scanner-cli',
-    version: (t) => (/^\d+(\.\d+)+_\d+(\.\d+)+$/.test(t) ? t : undefined),
-    tag: (v) => v,
-    versionAt: /sonarsource\/sonar-scanner-cli:([\d._]+)@sha256/,
-    digestAt: /sonarsource\/sonar-scanner-cli:[\d._]+@sha256:([0-9a-f]{64})/,
-    also: async (v) => {
-      const res = await fetch(`https://raw.githubusercontent.com/SonarSource/sonar-scanner-cli-docker/${v}/Dockerfile`);
-      const cli = res.ok ? /^ARG SONAR_SCANNER_VERSION=([\d.]+)$/m.exec(await res.text())?.[1] : undefined;
-      if (!cli) throw new Error(`no SONAR_SCANNER_VERSION in the Dockerfile of ${v} (HTTP ${res.status})`);
-      return [{ at: /SONAR_SCANNER_VERSION = '([^']+)'/, value: cli }];
-    },
+    releases: 'SonarSource/sonar-scanner-cli',
+    version: (t) => (/^\d+\.\d+\.\d+\.\d+$/.test(t) ? t : undefined),
+    versionAt: /SONAR_SCANNER_VERSION = '([^']+)'/,
+    files: [
+      { url: scannerSha256('linux-x64'), at: /amd64: '([0-9a-f]{64})'/ },
+      { url: scannerSha256('linux-aarch64'), at: /arm64: '([0-9a-f]{64})'/ },
+    ],
+  },
+  {
+    // the image the SonarScanner CLI runs in
+    kind: 'image',
+    name: "SonarScanner's Node.js",
+    file: 'src/sonarqube-server.mts',
+    releases: 'nodejs/node',
+    image: 'library/node',
+    mirror: 'public.ecr.aws/docker/library/node',
+    official: true,
+    sameMajor: true,
+    version: semver,
+    tag: (v) => `${v}-slim`,
+    versionAt: /SONAR_SCANNER_NODE_VERSION = '([^']+)'/,
+    digestAt: /node:\$\{SONAR_SCANNER_NODE_VERSION\}-slim@sha256:([0-9a-f]{64})/,
   },
   {
     kind: 'nuget',
@@ -275,8 +302,8 @@ export type Status = 'current' | 'update' | 'rebuilt' | 'alarm';
 
 export interface Decision {
   status: Status;
-  /** what to write: the version and, for an image, the digest */
-  to?: { version: string; digest?: string };
+  /** what to write: the version and, for an image, the digest, for files their SHA-256s in the pin's order */
+  to?: { version: string; digest?: string; sha256s?: string[] };
   /** said under the pin's line */
   notes: string[];
 }
@@ -337,6 +364,32 @@ export function decideImage(
   };
 }
 
+/**
+ * A file pin's state: `pinned`, the SHA-256s in the source, against the ones published for the current version and for
+ * the ready one (null: not published), all in the pin's order.
+ */
+export function decideFiles(pin: FilePin, pinned: string[], choice: Choice, now: (string | null)[], next: (string | null)[]): Decision {
+  const notes = waitingNotes(choice);
+  if (now.some((sha, i) => sha !== pinned[i]))
+    return {
+      status: 'alarm',
+      notes: [
+        ...notes,
+        `the SHA-256s published for the pinned version aren't the pinned ones: files replaced or gone. Nothing moves for ${pin.name} until a person has checked the project's announcements.`,
+      ],
+    };
+  const ready = choice.ready;
+  if (!ready) return { status: 'current', notes };
+  const sha256s = next.filter((sha) => sha !== null);
+  if (sha256s.length !== pin.files.length)
+    return { status: 'current', notes: [...notes, `${ready.version} is released but not all its files are published yet`] };
+  return {
+    status: 'update',
+    to: { version: ready.version, sha256s },
+    notes: [...notes, `released ${ready.published.slice(0, 10)}; the SHA-256s its publisher gives`],
+  };
+}
+
 // ---------- the network
 
 const ACCEPT = [
@@ -367,7 +420,17 @@ async function digestOf(repository: string, ref: string): Promise<string | null>
   return res.headers.get('docker-content-digest');
 }
 
-async function githubReleases(repo: string, pin: ImagePin): Promise<Release[]> {
+/** The SHA-256 published at `url`, null when there's none. */
+async function publishedSha256(url: string): Promise<string | null> {
+  const res = await fetch(url);
+  // the bucket answers 403 for a file it doesn't have
+  if (res.status === 404 || res.status === 403) return null;
+  const sha = res.ok ? /^[0-9a-f]{64}\b/.exec(await res.text())?.[0] : undefined;
+  if (!sha) throw new Error(`${url}: no SHA-256 (HTTP ${res.status})`);
+  return sha;
+}
+
+async function githubReleases(repo: string, pin: ImagePin | FilePin): Promise<Release[]> {
   const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
   const res = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=30`, {
     headers: {
@@ -450,8 +513,21 @@ async function plan(pin: Pin, read: (file: string) => string, now: number, minAg
           : { status: 'current', notes },
       };
     }
+    const releases = await githubReleases(pin.releases, pin);
+    if (pin.kind === 'file') {
+      const choice = choose(current, releases, now, minAge);
+      const published = (v: string) => Promise.all(pin.files.map((f) => publishedSha256(f.url(v))));
+      const pinned = pin.files.map((f) => readGroup(source, f.at));
+      return {
+        pin,
+        current,
+        decision: decideFiles(pin, pinned, choice, await published(current), choice.ready ? await published(choice.ready.version) : []),
+      };
+    }
     const digest = readGroup(source, pin.digestAt);
-    const choice = choose(current, await githubReleases(pin.releases, pin), now, minAge);
+    const major = (v: string) => v.split('.')[0];
+    const eligible = pin.sameMajor ? releases.filter((r) => major(r.version) === major(current)) : releases;
+    const choice = choose(current, eligible, now, minAge);
     const refs = [pin.tag(current), `sha256:${digest}`, ...(choice.ready ? [pin.tag(choice.ready.version)] : [])];
     const hub: Lookup = {};
     const mirror: Lookup = {};
@@ -511,10 +587,10 @@ async function main(): Promise<number> {
     source = writeGroup(source, pin.versionAt, to.version);
     if (pin.kind === 'image') {
       source = writeGroup(source, pin.digestAt, to.digest!);
-      for (const x of (await pin.also?.(to.version)) ?? []) source = writeGroup(source, x.at, x.value);
       const name = pin.image.replace(/^library\//, '');
       readme = readme.split(`${name}:${pin.tag(current)}@sha256:`).join(`${name}:${pin.tag(to.version)}@sha256:`);
     }
+    if (pin.kind === 'file') for (const [i, f] of pin.files.entries()) source = writeGroup(source, f.at, to.sha256s![i]);
     files.set(pin.file, source);
   }
   for (const [f, s] of files) writeFileSync(join(root, f), s);

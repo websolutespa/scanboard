@@ -166,6 +166,8 @@ interface FakeDocker {
   container?: { running: boolean; labels: Record<string, string> };
   images: Set<string>;
   network: boolean;
+  /** the architecture of the images: Docker's */
+  arch?: string;
   /** the docker run answering for the scanner */
   scanner?: Reply;
   /** answers instead of the usual success */
@@ -198,7 +200,8 @@ function fakeDocker(d: FakeDocker, s: FakeSonar): Handler[] {
     ),
     tool(
       'docker',
-      (c) => (d.images.has(c.args[2]) ? { stdout: 'sha256:x' } : { status: 1 }),
+      (c) =>
+        d.images.has(c.args[2]) ? { stdout: c.args[4] === '{{.Architecture}}' ? `${d.arch ?? 'arm64'}\n` : 'sha256:x' } : { status: 1 },
       (a) => a[0] === 'image' && a[1] === 'inspect',
     ),
     tool(
@@ -341,6 +344,10 @@ function setup(
   const repo = tempRepo({ '.gitignore': '/.scanboard/\n', 'package.json': '{}', 'src/a.ts': 'export const a = 1;\n', ...o.files });
   const key = projectKey(repo);
   const s = fakeSonar({ issues: issuesFor(key), ...o.sonar });
+  // the scanner downloaded by an earlier scan (its download: sonar-scanner.test.ts)
+  const scanner = join(repo, '.scanboard', 'sonarqube', `scanner-cli-${SONAR_SCANNER_VERSION}-arm64`);
+  mkdirSync(join(scanner, 'bin'), { recursive: true });
+  writeFileSync(join(scanner, 'bin', 'sonar-scanner'), '');
   const d: FakeDocker = { images: new Set([SONARQUBE_IMAGE, SONAR_SCANNER_IMAGE]), network: true, ...o.docker };
   if (d.container?.labels['scanboard.password'] && !o.sonar?.password) s.password = d.container.labels['scanboard.password'];
   stubFetch(s);
@@ -350,7 +357,7 @@ function setup(
   const results = join(repo, '.scanboard', 'sonarqube', 'results.json');
   const dockerCalls = () => calls().filter((c) => c.cmd === 'docker');
   const did = (...prefix: string[]) => dockerCalls().some((c) => prefix.every((p, i) => c.args[i] === p));
-  return { repo, key, s, d, n, run, results, dockerCalls, did };
+  return { repo, scanner, key, s, d, n, run, results, dockerCalls, did };
 }
 
 const scannerCall = () => calls().find((c) => c.cmd === 'docker' && c.args[0] === 'run' && c.args[1] === '--rm')!;
@@ -402,17 +409,29 @@ describe('scanboard tool sonarqube: a scan', () => {
 
     // the scanner: the repository read-only, the token by name only, revoked at the end
     const scan = scannerCall();
-    expect(scan.args.slice(0, 11)).toEqual([
+    expect(scan.args.slice(0, scan.args.indexOf(SONAR_SCANNER_IMAGE) + 1)).toEqual([
       'run',
       '--rm',
       '--network',
       SERVER,
+      '--user',
+      'node',
       '-e',
       'SONAR_TOKEN',
+      '-e',
+      'SONAR_USER_HOME=/home/node',
+      '-e',
+      'LC_ALL=C.UTF-8',
       '--mount',
       `type=bind,source=${t.repo},target=/usr/src,readonly`,
       '--mount',
-      `type=volume,source=${CACHE_VOLUME},target=/opt/sonar-scanner/.sonar/cache`,
+      `type=bind,source=${t.scanner},target=/opt/sonar-scanner,readonly`,
+      '--mount',
+      `type=volume,source=${CACHE_VOLUME},target=/home/node`,
+      '--workdir',
+      '/usr/src',
+      '--entrypoint',
+      '/opt/sonar-scanner/bin/sonar-scanner',
       SONAR_SCANNER_IMAGE,
     ]);
     expect(scan.args).toContain(`-Dsonar.projectKey=${t.key}`);
@@ -611,6 +630,23 @@ describe('scanboard tool sonarqube: a scan', () => {
     r = await t.run();
     expect(r.code, r.out + r.err).toBe(3);
     expect(r.out).toMatch(/✖ couldn't start the SonarQube server: port is already allocated/);
+  });
+
+  it("no scanner for Docker's architecture, or its download failing: exit 3, said, the token revoked", async () => {
+    let t = setup({ docker: { container: ours(true), arch: 's390x' } });
+    let r = await t.run();
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/✖ there's no SonarScanner for Docker's architecture here \(s390x\)/);
+    expect(t.s.revoked).toEqual(t.s.tokens);
+
+    // amd64: only the arm64 one is there; the fake fetch knows SonarQube alone
+    t = setup({ docker: { container: ours(true), arch: 'amd64' } });
+    r = await t.run();
+    expect(r.code).toBe(3);
+    expect(r.out).toMatch(/downloading SonarScanner .* for amd64 \(once, about 60 MB/);
+    expect(r.out).toMatch(/✖ couldn't download https:\/\/binaries\.sonarsource\.com\/.*-linux-x64\.zip/);
+    expect(scannerCall()).toBeUndefined();
+    expect(t.s.revoked).toEqual(t.s.tokens);
   });
 
   it('the scanner failing: exit 3, the token revoked, the server stopped, the previous results gone', async () => {
@@ -1091,12 +1127,12 @@ describe('sonarqube-server: the pure parts', () => {
   });
 
   it('scannerRunArgs: no data folder in the project, nothing more left out than node_modules', () => {
-    const args = scannerRunArgs({ root: '/r', key: 'r-abc123', exclusions: [], tests: [] });
+    const args = scannerRunArgs({ root: '/r', scanner: '/s', key: 'r-abc123', exclusions: [], tests: [] });
     expect(args).toContain('-Dsonar.test.exclusions=**/node_modules/**');
     expect(args.find((a) => a.startsWith('-Dsonar.exclusions='))).toBe(
       '-Dsonar.exclusions=**/node_modules/**,**/*.test.*,**/*.spec.*,**/test_*.py,**/*_test.py,**/conftest.py',
     );
-    expect(scannerRunArgs({ root: '/', key: 'k', exclusions: [], tests: [] })).toContain('-Dsonar.projectName=k');
+    expect(scannerRunArgs({ root: '/', scanner: '/s', key: 'k', exclusions: [], tests: [] })).toContain('-Dsonar.projectName=k');
   });
 
   it('the .NET path: build output left out per project, begin without the token, a full build with the analysis targets', () => {
@@ -1168,7 +1204,7 @@ describe('sonarqube-server: the pure parts', () => {
       'not measured: SonarQube analyzed none of the files in coverage/lcov.info',
     );
     // the scanner and SonarScanner for .NET: the report, when there is one
-    expect(scannerRunArgs({ root: '/r', key: 'k', exclusions: [], tests: [], coverageDir: '/d/cov' })).toEqual(
+    expect(scannerRunArgs({ root: '/r', scanner: '/s', key: 'k', exclusions: [], tests: [], coverageDir: '/d/cov' })).toEqual(
       expect.arrayContaining([
         'type=bind,source=/d/cov,target=/tmp/coverage,readonly',
         '-Dsonar.coverageReportPaths=/tmp/coverage/coverage.xml',

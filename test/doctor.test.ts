@@ -5,7 +5,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { SONAR_SCANNER_IMAGE, SONARQUBE_IMAGE } from '../src/sonarqube-server.mjs';
+import { SONAR_SCANNER_IMAGE, SONAR_SCANNER_VERSION, SONARQUBE_IMAGE } from '../src/sonarqube-server.mjs';
 import { fakeTools, runScript, tempDir, tempRepo, tool, type Handler } from './harness.mjs';
 
 vi.mock('node:child_process', async (real) => (await import('./harness.mjs')).childProcessMock(await real()));
@@ -410,11 +410,14 @@ describe('scanboard doctor', () => {
     let r = await doctor(repo);
     expect(line(r.out, 'docker memory')).toMatch(/^✔ docker memory +16\.0 GB$/);
     expect(line(r.out, 'sonarqube')).toMatch(
-      /created at the first scan .*pulled at the first scan: the server, 2\.4 GB, the scanner, 1\.4 GB/,
+      /created at the first scan .*downloaded at the first scan: the server, 2\.4 GB, the scanner's Node\.js, 0\.3 GB, the scanner, 60 MB$/,
     );
     expect(problems(r.out)).toEqual([]);
 
-    // pulled, stopped; 5 GB: a note
+    // all there, stopped; 5 GB: a note
+    const scanner = join(repo, '.scanboard', 'sonarqube', `scanner-cli-${SONAR_SCANNER_VERSION}-arm64`, 'bin');
+    mkdirSync(scanner, { recursive: true });
+    writeFileSync(join(scanner, 'sonar-scanner'), '');
     fakeTools(
       tool('docker', { stdout: gib(5) }, (a) => a[0] === 'info'),
       has(SONARQUBE_IMAGE),

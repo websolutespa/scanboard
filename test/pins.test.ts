@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   choose,
   compareVersions,
+  decideFiles,
   decideImage,
   decideNode,
   nodeVersion,
@@ -17,17 +18,26 @@ import {
   waitingNotes,
   writeGroup,
   writeGroups,
+  type FilePin,
   type ImagePin,
   type NodePin,
   type Release,
 } from '../scripts/pins.mjs';
 import { SYFT_IMAGE, SYFT_VERSION } from '../src/sbom.mjs';
-import { SONAR_SCANNER_DOTNET_VERSION, SONAR_SCANNER_IMAGE, SONARQUBE_IMAGE, SONARQUBE_VERSION } from '../src/sonarqube-server.mjs';
+import {
+  SONAR_SCANNER_DOTNET_VERSION,
+  SONAR_SCANNER_IMAGE,
+  SONAR_SCANNER_SHA256,
+  SONAR_SCANNER_VERSION,
+  SONARQUBE_IMAGE,
+  SONARQUBE_VERSION,
+} from '../src/sonarqube-server.mjs';
 import { TRIVY_IMAGE, TRIVY_VERSION } from '../src/trivy.mjs';
 
 const root = join(import.meta.dirname, '..');
 const source = (f: string) => readFileSync(join(root, f), 'utf8');
 const pin = (name: string) => PINS.find((p) => p.name === name)! as ImagePin;
+const cli = PINS.find((p) => p.kind === 'file') as FilePin;
 const NOW = Date.parse('2026-12-18T12:00:00Z');
 const rel = (version: string, published: string): Release => ({ version, published: `${published}T10:00:00Z` });
 const D = (c: string) => c.repeat(64);
@@ -46,9 +56,10 @@ describe('the pins in the sources', () => {
     expect(SYFT_IMAGE).toBe(`anchore/syft:v${SYFT_VERSION}@sha256:${read.syft.digest}`);
     expect(read.SonarQube.version).toBe(SONARQUBE_VERSION);
     expect(SONARQUBE_IMAGE).toBe(`sonarqube:${SONARQUBE_VERSION}-community@sha256:${read.SonarQube.digest}`);
-    expect(SONAR_SCANNER_IMAGE).toBe(
-      `sonarsource/sonar-scanner-cli:${read['SonarScanner CLI'].version}@sha256:${read['SonarScanner CLI'].digest}`,
-    );
+    const node = read["SonarScanner's Node.js"];
+    expect(SONAR_SCANNER_IMAGE).toBe(`node:${node.version}-slim@sha256:${node.digest}`);
+    expect(read['SonarScanner CLI'].version).toBe(SONAR_SCANNER_VERSION);
+    expect(cli.files.map((f) => readGroup(source(cli.file), f.at))).toEqual([SONAR_SCANNER_SHA256.amd64, SONAR_SCANNER_SHA256.arm64]);
     expect(read['SonarScanner for .NET'].version).toBe(SONAR_SCANNER_DOTNET_VERSION);
     expect(read.Semgrep.version).toMatch(/^\d+\.\d+\.\d+$/);
   });
@@ -69,8 +80,13 @@ describe('the pins in the sources', () => {
     expect(pin('Trivy').version('v0.77.0-rc1')).toBeUndefined();
     expect(pin('syft').tag('1.58.0')).toBe('v1.58.0');
     expect(pin('SonarQube').tag('26.12.0.136340')).toBe('26.12.0.136340-community');
-    expect(pin('SonarScanner CLI').version('12.5.0.4351_8.5.0')).toBe('12.5.0.4351_8.5.0');
-    expect(pin('SonarScanner CLI').version('v1')).toBeUndefined();
+    expect(pin("SonarScanner's Node.js").tag('26.16.0')).toBe('26.16.0-slim');
+    expect(cli.version('8.5.0.16571')).toBe('8.5.0.16571');
+    expect(cli.version('v1')).toBeUndefined();
+    expect(cli.files.map((f) => f.url('8.5.0.16571').split('/').pop())).toEqual([
+      'sonar-scanner-cli-8.5.0.16571-linux-x64.zip.sha256',
+      'sonar-scanner-cli-8.5.0.16571-linux-aarch64.zip.sha256',
+    ]);
   });
 });
 
@@ -118,7 +134,7 @@ describe('the Node.js pin: the Dockerfile and .nvmrc', () => {
 });
 
 describe('the choice of a release', () => {
-  it('versions compare by number, the scanner image tags too', () => {
+  it('versions compare by number, underscores too', () => {
     expect(compareVersions('1.190.0', '1.99.0')).toBe(1);
     expect(compareVersions('12.10.0.1_8.10.0', '12.5.0.4351_8.5.0')).toBe(1);
     expect(compareVersions('0.76.2', '0.76.2')).toBe(0);
@@ -188,6 +204,29 @@ describe("the registries' answers", () => {
       status: 'update',
       to: { version: '26.13.0.1', digest: D('4') },
     });
+  });
+
+  it('files pinned by SHA-256: an update once all are published; the pinned version published with others: an alarm', () => {
+    const pinned = [D('1'), D('2')];
+    const newer = { ready: rel('8.6.0.17000', '2026-12-01'), waiting: [] };
+    expect(decideFiles(cli, pinned, { waiting: [] }, pinned, [])).toEqual({ status: 'current', notes: [] });
+    expect(decideFiles(cli, pinned, newer, pinned, [D('3'), D('4')])).toEqual({
+      status: 'update',
+      to: { version: '8.6.0.17000', sha256s: [D('3'), D('4')] },
+      notes: ['released 2026-12-01; the SHA-256s its publisher gives'],
+    });
+    expect(decideFiles(cli, pinned, newer, pinned, [D('3'), null])).toEqual({
+      status: 'current',
+      notes: ['8.6.0.17000 is released but not all its files are published yet'],
+    });
+    for (const now of [
+      [D('1'), D('9')],
+      [null, D('2')],
+    ]) {
+      const d = decideFiles(cli, pinned, newer, now, [D('3'), D('4')]);
+      expect(d.status).toBe('alarm');
+      expect(d.to).toBeUndefined();
+    }
   });
 
   it('nothing newer: current; a release without its image yet: current, said', () => {
