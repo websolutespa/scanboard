@@ -24,6 +24,7 @@ import {
   type Project,
   type ProjectSpec,
 } from './config.mjs';
+import { installedScanner } from './sonar-scanner.mjs';
 import {
   SERVER,
   serverState,
@@ -343,8 +344,14 @@ if (docker.ok && uses('sonarqube')) {
   }
   const missing = [
     [SONARQUBE_IMAGE, 'the server, 2.4 GB'],
-    [SONAR_SCANNER_IMAGE, 'the scanner, 1.4 GB'],
-  ].filter(([image]) => !run('docker', ['image', 'inspect', image, '--format', '{{.Id}}']).ok);
+    [SONAR_SCANNER_IMAGE, "the scanner's Node.js, 0.3 GB"],
+  ]
+    .filter(([image]) => !run('docker', ['image', 'inspect', image, '--format', '{{.Id}}']).ok)
+    .map(([, what]) => what);
+  // the scanner itself, in the project's data folder
+  const { dirs } = project ?? {};
+  if (!dirs || !(['amd64', 'arm64'] as const).some((arch) => installedScanner(dirs.sonarqube, arch).installed))
+    missing.push('the scanner, 60 MB');
   const server = serverState();
   const state = !server.exists
     ? 'its server is created at the first scan (about 30 s more)'
@@ -356,7 +363,7 @@ if (docker.ok && uses('sonarqube')) {
   add(
     'ok',
     'sonarqube',
-    `${SONARQUBE_VERSION}, its images pinned by digest; ${state}${missing.length ? `; pulled at the first scan: ${missing.map(([, what]) => what).join(', ')}` : ''}`,
+    `${SONARQUBE_VERSION}, its images pinned by digest; ${state}${missing.length ? `; downloaded at the first scan: ${missing.join(', ')}` : ''}`,
   );
   if (hasDotnet)
     add(

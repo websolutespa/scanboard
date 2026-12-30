@@ -409,13 +409,14 @@ for some weeks, the same digest on two registries) easy to skip.
 
 **What was settled.**
 
-- What's pinned: Trivy, syft, Semgrep, SonarQube and its CLI scanner (images), SonarScanner for .NET (a NuGet
+- What's pinned: Trivy, syft, Semgrep, SonarQube and the Node.js its CLI scanner runs in (images), that scanner (a zip
+  per architecture, by SHA-256), SonarScanner for .NET (a NuGet
   package). Not Docker Scout or CodeQL: installed by the user, not pinned by scanboard.
 - Ready: the highest stable release out for two weeks (`--min-age`), as Dependabot's cooldown; its image on Docker
   Hub; the same digest on the project's second registry (ghcr.io for Trivy and syft, public.ecr.aws for Docker's
-  official images). Semgrep and the SonarScanner image have none: Docker Hub only, said so.
+  official images). Semgrep has none: Docker Hub only, said so.
 - Read with the registries' HTTP API (HEAD requests: no pull, no Docker, no rate limit spent on Docker Hub), the
-  versions' dates from GitHub's releases, the CLI version inside the scanner's image from its Dockerfile at the tag.
+  versions' dates from GitHub's releases, the scanner's SHA-256s from SonarSource.
 - Alarms, and that scanner doesn't move: the pinned tag pointing to another digest (Trivy's tags were re-pushed by an
   attacker in March 2026), a mirror disagreeing, the pinned digest gone. Docker's official images are rebuilt under the
   same tag when their base image changes: SonarQube's rebuild is an update, not an alarm.

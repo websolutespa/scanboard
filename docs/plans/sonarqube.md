@@ -103,7 +103,8 @@ the plan below:
   password that doesn't log in (a scan stopped before setting it: admin/admin still works) is set then; otherwise the
   server is recreated.
 - **The scanner's image is amd64 only** (12.5.0.4351, SonarScanner CLI 8.5.0): emulated on Apple silicon. The server's
-  is multi-arch.
+  is multi-arch. (Changed since: on arm64 Linux it didn't start at all. The scanner is now SonarSource's zip for
+  Docker's architecture, run in Node.js' image: `src/sonar-scanner.mts`.)
 - **Config ahead of phase 5:** `sonarqube.exclusions` and `sonarqube.keepServer` in `scanboard.json` and its schema
   (a comma in a glob refused: SonarQube reads them as one comma-separated list), `dirs.sonarqube`, and `sonarqube` among
   the tools of `scanboard tool`. The check itself joins `checks` in phase 4, with its runner.
